@@ -4327,7 +4327,7 @@ function setupPwa() {
   if (!('serviceWorker' in navigator) || !/^https?:$/.test(location.protocol)) return;
   window.addEventListener('load', async () => {
     try {
-      const registration = await navigator.serviceWorker.register('sw.js');
+      const registration = await navigator.serviceWorker.register('./sw.js', { scope: './' });
       const hadController = Boolean(navigator.serviceWorker.controller);
       registration.addEventListener('updatefound', () => {
         const worker = registration.installing;

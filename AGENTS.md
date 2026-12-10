@@ -122,3 +122,9 @@ Playwright + Python (ثبّتها بعد أي إعادة تشغيل للبيئة
 - الصور تُحفظ في IndexedDB؛ النسخ الاحتياطي JSON يتضمنها (بما فيها صور الأجزاء).
 - تعديل بيان من نموذج «بيان الحافلات» يحافظ على `visitId` و`itemPhotos`، ويحذف صور الجزء عند تحويل حالته إلى «سليم».
 - التصدير PDF يعتمد html2canvas (صفحة A4 أفقية بصورة)، فلا يحتوي طبقة نص قابلة للاستخراج.
+
+## النشر على GitHub Pages (مسار فرعي)
+- كل المسارات المحلية نسبية تبدأ بـ`./` (لا مسار مطلق يبدأ بـ`/`): `index.html` (`./app.css`, `./app.js`, `./manifest.webmanifest`, `./icons/…`, `./vendor/…`)، و`manifest.webmanifest` (`start_url`/`scope` = `./`، أيقونات `./icons/…`)، و`sw.js` (`SHELL` كلها `./…`).
+- تسجيل عامل الخدمة في `app.js`: `navigator.serviceWorker.register('./sw.js', { scope: './' })` — نطاقه مجلد التطبيق لا جذر النطاق، فلا تتعارض نسخ على مسارات مختلفة.
+- ملف `.nojekyll` موجود لمنع معالجة Jekyll على GitHub Pages.
+- للاختبار محليًا على مسار فرعي: `mkdir -p /tmp/ghsite/inspection-vehicles-app && cp -r . /tmp/ghsite/inspection-vehicles-app` ثم `cd /tmp/ghsite && python3 -m http.server 12001` وافتح `http://127.0.0.1:12001/inspection-vehicles-app/`.
