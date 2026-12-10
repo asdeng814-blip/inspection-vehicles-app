@@ -128,3 +128,12 @@ Playwright + Python (ثبّتها بعد أي إعادة تشغيل للبيئة
 - تسجيل عامل الخدمة في `app.js`: `navigator.serviceWorker.register('./sw.js', { scope: './' })` — نطاقه مجلد التطبيق لا جذر النطاق، فلا تتعارض نسخ على مسارات مختلفة.
 - ملف `.nojekyll` موجود لمنع معالجة Jekyll على GitHub Pages.
 - للاختبار محليًا على مسار فرعي: `mkdir -p /tmp/ghsite/inspection-vehicles-app && cp -r . /tmp/ghsite/inspection-vehicles-app` ثم `cd /tmp/ghsite && python3 -m http.server 12001` وافتح `http://127.0.0.1:12001/inspection-vehicles-app/`.
+
+## الدخول بالبصمة (WebAuthn)
+- يُخزَّن لكل مستخدم داخل `diesel.users.v1`: `bio = { id, rp, at }` حيث `id` = معرّف الاعتماد بترميز base64url، و`rp` = `location.hostname` لحظة التفعيل. `normalizeUser` يحفظ الحقل، و`bioOn(user)` يشترطه أن يطابق `rp` المضيف الحالي.
+- التفعيل من بطاقة المستخدم: `[data-act="bio-toggle"]` ← يطلب الرقم السري عبر `askPin(user,'bio',…)` ← `bioRegister()` ينشئ اعتمادًا على المصادق المدمج (`authenticatorAttachment:'platform'`, `userVerification:'required'`) ← `bioVerify()` يفتح عبر `navigator.credentials.get` مع `allowCredentials`.
+- شاشة القفل: زر `#lockBio` يظهر فقط إذا كان `bioOn(user)` و`bioCapable()` (أي `isUserVerifyingPlatformAuthenticatorAvailable()`).
+- لا يُخزَّن أي سر في الاعتماد: لا مفاتيح خاصة ولا بصمات، فقط معرّف الاعتماد؛ والتحقق يجري داخل مصادق النظام.
+- قيود المتصفح: يعمل فقط على HTTPS أو `localhost` — لا يعمل على `file://` ولا على عناوين IP (`bioHostValid()` يمنع ذلك). لذلك يعمل على GitHub Pages ونسخة المعاينة عبر `localhost`، ولا يظهر زر البصمة عند فتح الملف مباشرة.
+- الرقم السري يبقى شرطًا للتفعيل وبديلًا للدخول؛ إزالة الرقم السري (`pin-clear`) تحذف `bio` تلقائيًا لمنع فقدان الوصول.
+- `askPin` يقبل معامل `onCancel`، وزر `#lockCancel` يظهر في أوضاع التأكيد (غير `lock`) ويستدعي `cancelLock()`.

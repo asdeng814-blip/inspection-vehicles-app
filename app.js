@@ -3644,6 +3644,9 @@ function normalizeUser(raw) {
     active: raw.active !== false,
     perms: normalizePerms(role, raw.perms),
   };
+  if (raw.bio && typeof raw.bio.id === 'string' && raw.bio.id) {
+    user.bio = { id: raw.bio.id, rp: String(raw.bio.rp || ''), at: String(raw.bio.at || '') };
+  }
   if (legacyPin) user.legacyPin = legacyPin;
   return user;
 }
@@ -3898,6 +3901,13 @@ function renderUserList() {
             </span>
           </label>
           <button class="btn ghost sm" type="button" data-act="perm-reset"${custom ? '' : ' disabled'}>صلاحيات الدور</button>
+          <div class="user-bio">
+            <span class="user-bio-text">
+              <strong>الدخول بالبصمة</strong>
+              <small>${user.bio ? (user.bio.rp === bioHost() ? 'مفعّلة على هذا الجهاز' : 'مفعّلة على جهاز آخر — أعد التفعيل هنا') : 'غير مفعّلة'}</small>
+            </span>
+            <button class="btn ghost sm" type="button" data-act="bio-toggle">${user.bio ? 'إزالة' : 'تفعيل'}</button>
+          </div>
         </div>
       </div>
     </div>`;
@@ -3914,8 +3924,102 @@ async function switchUser(id, options = {}) {
   if (!options.silent) toast(`مرحبًا، ${user.name} — ${roleOf(user.role).label}`);
 }
 
-function askPin(user, mode, onSuccess, titleText = '') {
-  lockRequest = { user, mode, onSuccess };
+/* ---------------- الدخول بالبصمة (WebAuthn) ---------------- */
+const bioHost = () => location.hostname;
+const bioOn = (user) => Boolean(user?.bio && user.bio.rp === bioHost());
+
+function b64urlEncode(buffer) {
+  return btoa(String.fromCharCode(...new Uint8Array(buffer)))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+}
+
+function b64urlDecode(value) {
+  const base64 = value.replace(/-/g, '+').replace(/_/g, '/');
+  return Uint8Array.from(atob(base64 + '='.repeat((4 - (base64.length % 4)) % 4)), (ch) => ch.charCodeAt(0));
+}
+
+function bioHostValid() {
+  const host = location.hostname;
+  if (!host || /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':')) return false;
+  return host === 'localhost' || host.includes('.');
+}
+
+let bioCapability = null;
+function bioCapable() {
+  if (!bioCapability) {
+    bioCapability = (async () => {
+      if (!window.PublicKeyCredential || !navigator.credentials || !window.isSecureContext || !bioHostValid()) return false;
+      try {
+        return await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+      } catch {
+        return false;
+      }
+    })();
+  }
+  return bioCapability;
+}
+
+async function bioRegister(user) {
+  const credential = await navigator.credentials.create({
+    publicKey: {
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      rp: { name: 'فحص المركبات' },
+      user: {
+        id: new TextEncoder().encode(`diesel:${user.id}`),
+        name: user.name || user.id,
+        displayName: user.name || user.id,
+      },
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+      authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' },
+      attestation: 'none',
+      timeout: 60000,
+    },
+  });
+  if (!credential) throw new Error('no-credential');
+  user.bio = { id: b64urlEncode(credential.rawId), rp: bioHost(), at: new Date().toISOString() };
+  saveUsers();
+  renderUserList();
+  toast(`تم تفعيل الدخول بالبصمة لـ${user.name}`);
+}
+
+async function bioVerify(user) {
+  const assertion = await navigator.credentials.get({
+    publicKey: {
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      allowCredentials: [{ type: 'public-key', id: b64urlDecode(user.bio.id), transports: ['internal'] }],
+      userVerification: 'required',
+      timeout: 60000,
+    },
+  });
+  return Boolean(assertion);
+}
+
+async function refreshLockBio(user) {
+  const button = $('#lockBio');
+  if (!button) return;
+  button.hidden = !bioOn(user) || !(await bioCapable());
+}
+
+async function unlockWithBio() {
+  const request = lockRequest;
+  if (!request || !bioOn(request.user)) return;
+  const button = $('#lockBio');
+  if (button) button.disabled = true;
+  try {
+    if (await bioVerify(request.user)) completeUnlock(request);
+  } catch (error) {
+    toast(error && error.name === 'NotAllowedError'
+      ? 'لم يتم التحقق من البصمة — يمكنك استخدام الرقم السري'
+      : 'تعذّر الفتح بالبصمة — استخدم الرقم السري');
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+function askPin(user, mode, onSuccess, titleText = '', onCancel = null) {
+  lockRequest = { user, mode, onSuccess, onCancel };
   const title = $('#lockTitle');
   const label = $('#lockUser');
   if (title) title.textContent = titleText || (mode === 'lock' ? 'الشاشة مقفلة' : 'تأكيد المستخدم');
@@ -3926,6 +4030,9 @@ function askPin(user, mode, onSuccess, titleText = '') {
   if (screen) screen.hidden = false;
   const switchButton = $('#lockSwitch');
   if (switchButton) switchButton.hidden = mode !== 'lock';
+  const cancelButton = $('#lockCancel');
+  if (cancelButton) cancelButton.hidden = mode === 'lock';
+  refreshLockBio(user);
   setTimeout(() => pin?.focus(), 40);
 }
 
@@ -3942,6 +4049,20 @@ async function submitPin() {
     toast('الرقم السري غير صحيح');
     return;
   }
+  completeUnlock(request);
+}
+
+function cancelLock() {
+  const request = lockRequest;
+  lockRequest = null;
+  const screen = $('#lockScreen');
+  if (screen) screen.hidden = true;
+  const field = $('#lockPin');
+  if (field) field.value = '';
+  request?.onCancel?.();
+}
+
+function completeUnlock(request) {
   lockRequest = null;
   const screen = $('#lockScreen');
   if (screen) screen.hidden = true;
@@ -3951,7 +4072,7 @@ async function submitPin() {
     /* تجاهل */
   }
   request.onSuccess?.();
-  if (request.user) toast(`مرحبًا، ${request.user.name}`);
+  if (request.user && request.mode !== 'bio') toast(`مرحبًا، ${request.user.name}`);
 }
 
 function logout() {
@@ -4040,6 +4161,8 @@ function wireUsers() {
   $('#btnLogoutTop')?.addEventListener('click', logout);
 
   $('#lockUnlock')?.addEventListener('click', submitPin);
+  $('#lockBio')?.addEventListener('click', unlockWithBio);
+  $('#lockCancel')?.addEventListener('click', cancelLock);
   $('#lockPin')?.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') {
       event.preventDefault();
@@ -4209,10 +4332,50 @@ function wireUsers() {
       if (!user) return;
       user.pinHash = '';
       user.pinSalt = '';
+      delete user.bio;
       saveUsers();
       renderUserList();
       renderUserPick();
       toast(`أُزيل الرقم السري عن ${user.name}`);
+      return;
+    }
+
+    const bioToggle = event.target.closest('[data-act="bio-toggle"]');
+    if (bioToggle) {
+      const card = bioToggle.closest('.user-card');
+      const user = card && usersState.users.find((item) => item.id === card.dataset.id);
+      if (!user) return;
+      if (bioOn(user)) {
+        delete user.bio;
+        saveUsers();
+        renderUserList();
+        toast(`أُوقف الدخول بالبصمة لـ${user.name}`);
+        return;
+      }
+      if (!user.pinHash) {
+        toast('عيّن رقمًا سريًا أولًا — البصمة بديل سريع ويبقى الرقم السري للتجاوز');
+        return;
+      }
+      if (!(await bioCapable())) {
+        toast('البصمة غير متاحة على هذا الجهاز أو المتصفح');
+        return;
+      }
+      const dialog = $('#usersDialog');
+      const reopen = () => {
+        if (dialog && !dialog.open) {
+          renderUserList();
+          dialog.showModal();
+        }
+      };
+      if (dialog?.open) dialog.close();
+      askPin(user, 'bio', () => {
+        reopen();
+        bioRegister(user).catch((error) => {
+          toast(error && error.name === 'NotAllowedError'
+            ? 'أُلغيت عملية البصمة'
+            : 'تعذّر تفعيل البصمة على هذا الجهاز');
+        });
+      }, 'أدخل الرقم السري لتفعيل البصمة', reopen);
       return;
     }
 
