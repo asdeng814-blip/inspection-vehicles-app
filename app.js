@@ -4275,10 +4275,9 @@ function isStandalone() {
 }
 
 function setInstallVisible(visible) {
-  const button = $('#btnInstall');
-  const badge = $('#installState');
   const installed = isStandalone();
-  if (button) button.hidden = !visible || installed;
+  $$('#btnInstall, #btnInstallApp').forEach((button) => { button.hidden = !visible || installed; });
+  const badge = $('#installState');
   if (badge) badge.hidden = !installed;
 }
 
@@ -4302,22 +4301,20 @@ function setupPwa() {
     toast('تم تثبيت التطبيق على جهازك');
   });
 
-  const button = $('#btnInstall');
-  if (button) {
-    button.addEventListener('click', async () => {
-      if (promptEvent) {
-        promptEvent.prompt();
-        const choice = await promptEvent.userChoice.catch(() => null);
-        if (choice && choice.outcome === 'accepted') setInstallVisible(false);
-        promptEvent = null;
-        return;
-      }
-      const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
-      toast(ios
-        ? 'من زر المشاركة ⤴ اختر «إضافة إلى الشاشة الرئيسية»'
-        : 'من قائمة المتصفح ⋮ اختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية»');
-    });
-  }
+  const runInstall = async () => {
+    if (promptEvent) {
+      promptEvent.prompt();
+      const choice = await promptEvent.userChoice.catch(() => null);
+      if (choice && choice.outcome === 'accepted') setInstallVisible(false);
+      promptEvent = null;
+      return;
+    }
+    const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+    toast(ios
+      ? 'من زر المشاركة ⤴ اختر «إضافة إلى الشاشة الرئيسية»'
+      : 'من قائمة المتصفح ⋮ اختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية»');
+  };
+  $$('#btnInstall, #btnInstallApp').forEach((button) => button.addEventListener('click', runInstall));
 
   setInstallVisible(true);
   window.matchMedia('(display-mode: standalone)').addEventListener('change', (event) => {

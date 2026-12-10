@@ -72,7 +72,7 @@ cd /workspace/project && python3 -m http.server 12000 --bind 0.0.0.0 &
 
 ## قائمة الإعدادات والتحكم (الدرج الجانبي)
 - كل أوامر التحكم في درج جانبي `#controlMenu` يفتح من **الحافة اليمنى**، ويُفتح بزر واحد في الطرف الأيمن من الشريط العلوي `#btnMenu` (قبل الشعار في DOM؛ على الشاشات <430px يظهر أيقونة فقط).
-- داخل الدرج 7 بنود: بطاقة المستخدم الحالي `#userChip` ثم `#btnSettings` / `#btnUsers` / `#btnPrint` / `#btnBackup` / `#btnRestore` / `#btnPdf` / `#btnExport` (بأصناف `.drawer-item`، و`is-primary` لتصدير Excel). «المستخدمون والصلاحيات» بند مستقل خارج الإعدادات ويُخفى لمن ليست له صلاحية `users` عبر `body[data-can-users="0"] #btnUsers`، ومُعالجه يعيد التحقق بـ`can('users')`.
+- داخل الدرج بند «تثبيت التطبيق» `#btnInstallApp` (بعد الإعدادات، بلا صلاحية خاصة، يُخفى إذا كان التطبيق مثبَّتًا) ويعمل بنفس منطق زر الإعدادات عبر `runInstall()`، ثم 8 بنود: بطاقة المستخدم الحالي `#userChip` ثم `#btnSettings` / `#btnUsers` / `#btnPrint` / `#btnBackup` / `#btnRestore` / `#btnPdf` / `#btnExport` (بأصناف `.drawer-item`، و`is-primary` لتصدير Excel). «المستخدمون والصلاحيات» بند مستقل خارج الإعدادات ويُخفى لمن ليست له صلاحية `users` عبر `body[data-can-users="0"] #btnUsers`، ومُعالجه يعيد التحقق بـ`can('users')`.
 - `openDrawer()`/`closeDrawer()` في `app.js`: خلفية معتمة `#drawerBackdrop`، إغلاق بـ Esc أو بالنقر على الخلفية أو زر الإغلاق أو بعد اختيار أي أمر، وقفل تمرير الصفحة عبر `body.drawer-open`. على ≤520px يصبح الدرج بعرض الشاشة.
 - تصدير لكل تبويب: زر `#btnViewExport` في `.topline` (بعد `.pricebar`) يصدّر بيانات التبويب الحالي عبر `exportViewExcel()`: المركبات → ورقة «المركبات» (`vehicleSheet`)، جولة الحافلة → «جولات الحافلات» (`filteredRecords().filter(r => r.visitId)`)، جرد الديزل → «جرد الديزل» + «ملخص الوحدات»، بيان الحافلات → «بيان الحافلات». `renderViewExport()` تُحدّث النص/`aria-label` من `VIEW_EXPORT` داخل `setView()`، ويُخفى الزر عبر `body[data-can-export="0"]`، وعلى ≤760px يظهر أيقونة فقط. أما تصدير الدرج `exportExcel()` فيبقى شاملًا (كل الأوراق). بُني الملف بمُولِّد `buildXlsx` المحلي: `dieselDetailSheet` / `dieselSummarySheet` / `inspectionSheet` / `vehicleSheet`.
 - الطباعة: `@media print` يخفي الدرج والخلفية، و`#btnPrint` يغلق الدرج قبل `window.print()` كي لا يُقتطع الناتج بسبب `overflow:hidden`.
@@ -96,7 +96,7 @@ cd /workspace/project && python3 -m http.server 12000 --bind 0.0.0.0 &
 
 ## الشعار
 - الشعار ثابت: `<img id="brandLogo" src="icons/nogr-logo.png">` داخل `.logo.has-img` في الترويسة (ملف العلامة بخلفية شفافة مقصوصة، 210×101، ارتفاع 44px على الكمبيوتر و36px تحت 400px). لا يوجد أي تعديل للشعار من داخل التطبيق، ولا يُقرأ أي مفتاح شعار من التخزين.
-- أيقونات التثبيت (`icons/icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`) مولَّدة من نفس الشعار على خلفية بيضاء (الشعار 78% من الضلع الأطول، و55% للـ maskable)، و`sw.js` (VERSION=`v16`) يخزّن `icons/nogr-logo.png` ضمن SHELL ليعمل الشعار دون إنترنت.
+- أيقونات التثبيت (`icons/icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`) مولَّدة من نفس الشعار على خلفية بيضاء (الشعار 78% من الضلع الأطول، و55% للـ maskable)، و`sw.js` (VERSION=`v17`) يخزّن `icons/nogr-logo.png` ضمن SHELL ليعمل الشعار دون إنترنت.
 
 ## PWA والتثبيت
 - `manifest.webmanifest`: `display: standalone`، `dir: rtl`، `start_url: ./`، اختصارات تفتح تبويبًا مباشرة عبر `?view=fleet|visit|diesel|buses` (يقرأها `init` قبل `setView`).
