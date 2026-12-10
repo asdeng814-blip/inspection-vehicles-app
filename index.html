@@ -1,0 +1,855 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0e7490">
+<meta name="color-scheme" content="light">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="icon" type="image/png" sizes="512x512" href="icons/icon-512.png">
+<title>فحص المركبات</title>
+<meta name="application-name" content="فحص المركبات">
+<meta name="apple-mobile-web-app-title" content="فحص المركبات">
+<meta name="description" content="فحص المركبات: جولة الحافلة، جرد الديزل، وبيان حالة المركبات — يعمل دون إنترنت ويحفظ البيانات على الجهاز.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<header class="topbar">
+  <input id="fileRestore" type="file" accept="application/json,.json" hidden>
+  <div class="brand">
+    <span class="logo has-img" aria-hidden="true">
+      <img id="brandLogo" src="icons/nogr-logo.png" alt="شعار إدارة الصيانة">
+    </span>
+    <div class="brand-text">
+      <h1>فحص المركبات</h1>
+      <p>جولة الحافلة وجرد الوقود وبيان الحالة — الكميات والمرفقات والملاحظات</p>
+    </div>
+  </div>
+</header>
+
+<div class="drawer-backdrop" id="drawerBackdrop"></div>
+<aside class="drawer" id="controlMenu" role="dialog" aria-modal="true" aria-labelledby="drawerTitle" aria-hidden="true">
+  <div class="drawer-head">
+    <h2 id="drawerTitle">الإعدادات والتحكم</h2>
+    <button class="icon-btn" id="btnDrawerClose" type="button" aria-label="إغلاق القائمة">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
+
+  <button class="user-chip drawer-user" id="userChip" type="button" title="المستخدم الحالي والصلاحيات">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.4"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg>
+    <span class="user-chip-text">
+      <strong id="userName">مدير النظام</strong>
+      <small id="userRole">مدير</small>
+    </span>
+    <span class="drawer-user-hint">تبديل</span>
+  </button>
+
+  <nav class="drawer-list" aria-label="أوامر التحكم">
+    <p class="drawer-note" id="drawerNote" hidden>لا توجد أدوات متاحة لدورك الحالي — يمكنك تبديل المستخدم من الأعلى.</p>
+    <button class="drawer-item" id="btnSettings" type="button">
+      <span class="di-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z"/></svg></span>
+      <span class="di-text"><strong>الإعدادات</strong><small>الوحدات والعملة وتثبيت التطبيق</small></span>
+    </button>
+    <button class="drawer-item" id="btnUsers" type="button">
+      <span class="di-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 5.5a3 3 0 0 1 0 5.8"/><path d="M17.5 20a5.6 5.6 0 0 0-2-4.3"/></svg></span>
+      <span class="di-text"><strong>المستخدمون والصلاحيات</strong><small>إضافة المستخدمين وتحديد صلاحياتهم</small></span>
+    </button>
+    <button class="drawer-item" id="btnPrint" type="button">
+      <span class="di-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V3h12v6"/><rect x="4" y="9" width="16" height="8" rx="2"/><path d="M8 17h8v4H8z"/></svg></span>
+      <span class="di-text"><strong>طباعة</strong><small>طباعة الجداول الحالية</small></span>
+    </button>
+    <button class="drawer-item" id="btnBackup" type="button">
+      <span class="di-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg></span>
+      <span class="di-text"><strong>نسخة احتياطية</strong><small>تنزيل كل البيانات والصور</small></span>
+    </button>
+    <button class="drawer-item" id="btnRestore" type="button">
+      <span class="di-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 8l5-5 5 5"/><path d="M12 3v12"/></svg></span>
+      <span class="di-text"><strong>استعادة</strong><small>استيراد نسخة محفوظة</small></span>
+    </button>
+    <button class="drawer-item" id="btnPdf" type="button">
+      <span class="di-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></svg></span>
+      <span class="di-text"><strong>تصدير PDF</strong><small>تقرير جاهز للطباعة والمشاركة</small></span>
+    </button>
+    <button class="drawer-item is-primary" id="btnExport" type="button">
+      <span class="di-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg></span>
+      <span class="di-text"><strong>تصدير Excel</strong><small>ملف بكل السجلات وبيانات الفحص</small></span>
+    </button>
+    <button class="drawer-item is-danger" id="btnLogout" type="button">
+      <span class="di-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg></span>
+      <span class="di-text"><strong>تسجيل الخروج</strong><small>إنهاء الجلسة والعودة لشاشة الدخول</small></span>
+    </button>
+  </nav>
+</aside>
+
+<main class="wrap">
+
+  <div class="topline">
+    <div class="topline-main">
+    <button class="btn ghost menu-trigger" id="btnMenu" type="button" aria-haspopup="dialog" aria-controls="controlMenu" aria-expanded="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      <span class="menu-label">القائمة</span>
+    </button>
+    <nav class="modulenav" aria-label="أقسام التطبيق">
+    <button class="mod active" type="button" data-view="fleet">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17V7a1 1 0 0 1 1-1h9v11"/><path d="M13 10h4l3 3v4h-7"/><circle cx="7" cy="18" r="1.8"/><circle cx="17" cy="18" r="1.8"/></svg>
+      المركبات
+    </button>
+    <button class="mod" type="button" data-view="visit">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg>
+      جولة الحافلة
+    </button>
+    <button class="mod" type="button" data-view="diesel">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 22V6a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16"/><path d="M13 10h5a3 3 0 0 1 3 3v9"/><path d="M2 22h20"/><path d="M6 8h4M6 12h4M6 16h4"/></svg>
+      جرد الديزل
+    </button>
+    <button class="mod" type="button" data-view="buses">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4h6a2 2 0 0 1 2 2v14H7V6a2 2 0 0 1 2-2z"/><path d="M7 8h10M7 12h10"/><path d="M10 20v-3h4v3"/><path d="M4 8v8M20 8v8"/></svg>
+      بيان الحافلات
+    </button>
+    </nav>
+    <button class="filter-toggle" id="filterToggle" type="button" aria-expanded="false" aria-controls="filterFields">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg>
+      فلتر
+    </button>
+    <div class="pricebar" title="سعر واحد يُطبّق على كل جولة وتعبئة — عدّله هنا عند تغيّر السعر">
+      <label for="globalPrice">تكلفة سعر اللتر</label>
+      <div class="pricebar-field">
+        <input id="globalPrice" type="number" min="0" step="0.001" inputmode="decimal" placeholder="0.000" autocomplete="off">
+        <span class="pricebar-unit" id="globalPriceUnit">ر.س</span>
+        <span class="price-lock" id="priceLock" hidden title="سعر اللتر للعرض فقط — لا تملك صلاحية تعديله">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+          <span>للعرض فقط</span>
+        </span>
+      </div>
+    </div>
+    <button class="btn ghost view-export" id="btnViewExport" type="button" data-view="fleet" title="تصدير المركبات — Excel" aria-label="تصدير المركبات">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v11"/><path d="m7.5 10 4.5 4.5 4.5-4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+      <span class="ve-label">تصدير المركبات</span>
+    </button>
+    </div>
+
+    <div class="filterbar" id="filterBar">
+      <div class="filter-fields" id="filterFields">
+        <div class="search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="gSearch" type="search" placeholder="بحث: لوحة، سائق، ملاحظات…" autocomplete="off">
+        </div>
+        <select id="gType" aria-label="تصفية بالنوع"><option value="">كل الأنواع</option></select>
+        <select id="gStatus" class="filter-status" aria-label="تصفية بالحالة" hidden>
+          <option value="">كل الحالات</option>
+          <option value="ok">سليمة بالكامل</option>
+          <option value="note">بها ملاحظات</option>
+          <option value="bad">بها أعطال</option>
+        </select>
+        <select id="gItem" aria-label="تصفية بالبند" hidden><option value="">كل البنود</option></select>
+        <select id="gItemStatus" aria-label="حالة البند" hidden disabled>
+          <option value="">حالة البند</option>
+          <option value="issue">بها ملاحظة أو تلف</option>
+          <option value="ok">سليم</option>
+          <option value="note">ملاحظة</option>
+          <option value="bad">تالف</option>
+          <option value="all">أي حالة</option>
+        </select>
+        <label class="date-filter">من <input id="gFrom" type="date"></label>
+        <label class="date-filter">إلى <input id="gTo" type="date"></label>
+        <button class="btn ghost sm filter-clear" id="gClear" type="button">فك الفلتر</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="welcome" id="welcomeBar">
+    <span class="welcome-avatar" id="welcomeAvatar" aria-hidden="true">م</span>
+    <span class="welcome-text">مرحبًا، <strong id="welcomeName">مدير النظام</strong></span>
+    <span class="welcome-role" id="welcomeRole">مدير</span>
+    <button class="btn ghost sm welcome-logout" id="btnLogoutTop" type="button">تسجيل الخروج</button>
+  </div>
+
+  <div id="viewVisit" class="view">
+
+  <p class="view-note">وضع المشاهدة: يمكنك عرض البيانات والطباعة فقط.</p>
+
+  <section class="card visit">
+    <div class="visit-head">
+      <div>
+        <h2>جولة الحافلة</h2>
+        <p class="muted">ديزل + فحص خارجي في جولة واحدة</p>
+      </div>
+      <span class="visit-date" id="visitDateLabel"></span>
+    </div>
+
+    <div class="visit-saved" id="visitSaved" role="status" hidden></div>
+
+    <ol class="stepper" id="visitStepper">
+      <li class="on" data-step="1"><span>1</span> الحافلة والديزل</li>
+      <li data-step="2"><span>2</span> الفحص</li>
+      <li data-step="3"><span>3</span> المراجعة</li>
+    </ol>
+
+    <div class="step" id="visitStep1">
+      <div class="grid triple">
+        <div class="field">
+          <label for="visitPlate">رقم الحافلة / اللوحة <span class="req">*</span></label>
+          <input id="visitPlate" type="text" list="visitPlateList" placeholder="ابحث برقم الحافلة أو السائق" autocomplete="off" enterkeyhint="next">
+          <datalist id="visitPlateList"></datalist>
+          <div class="suggest" id="visitSuggest" hidden></div>
+          <p class="type-note" id="visitTypeNote" hidden></p>
+        </div>
+        <div class="field">
+          <label for="visitDriver">اسم السائق</label>
+          <input id="visitDriver" type="text" placeholder="اسم السائق" autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="visitDate">وقت الجولة <span class="hint-auto" id="visitDateHint">تلقائي</span></label>
+          <input id="visitDate" type="datetime-local">
+        </div>
+      </div>
+
+      <div class="step-divider"><span>الديزل</span></div>
+
+      <div class="grid pair">
+        <div class="field">
+          <label for="visitLiters">كمية الديزل (لتر) <span class="req">*</span></label>
+          <input id="visitLiters" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00">
+        </div>
+        <div class="field">
+          <label for="visitOdometer">قراءة العداد (كم)</label>
+          <input id="visitOdometer" type="number" min="0" step="1" inputmode="numeric" placeholder="0">
+        </div>
+      </div>
+
+      <div class="visit-pair">
+        <div class="field">
+          <label for="visitNotes">ملاحظات التعبئة</label>
+          <textarea id="visitNotes" rows="2" placeholder="مثال: تعبئة كامل الخزان…"></textarea>
+        </div>
+        <div class="shot" id="visitOdoBox">
+          <div class="shot-head">
+            <strong>صورة شاشة العداد</strong>
+            <span class="muted">صوّر العداد بعد التعبئة</span>
+          </div>
+          <div class="shot-body" id="visitOdoPreview">
+            <span class="shot-empty">لم تُضف صورة بعد</span>
+          </div>
+          <div class="shot-actions">
+            <button class="btn primary" type="button" id="visitOdoCamera">التقاط صورة العداد</button>
+            <button class="btn ghost" type="button" id="visitOdoPick">اختيار من الجهاز</button>
+            <button class="btn ghost" type="button" id="visitOdoClear" hidden>حذف الصورة</button>
+          </div>
+          <input id="visitOdoFile" type="file" accept="image/*" capture="environment" hidden>
+          <input id="visitOdoPickFile" type="file" accept="image/*" hidden>
+        </div>
+
+      </div>
+
+      <div class="visit-actions">
+        <button class="btn primary lg" type="button" id="visitNext1">التالي: الفحص</button>
+      </div>
+    </div>
+
+    <div class="step" id="visitStep2" hidden>
+      <p class="muted visit-hint">افحص الحافلة من الخارج. اضغط «ملاحظة» أو «تالف» عند وجود ضرر، ثم أضف صورة للجزء.</p>
+      <div class="vparts" id="visitParts"></div>
+      <div class="field">
+        <label for="visitInspNotes">ملاحظات عامة على الفحص</label>
+        <textarea id="visitInspNotes" rows="2" placeholder="أي ملاحظة إضافية على حالة الحافلة…"></textarea>
+      </div>
+      <div class="visit-actions">
+        <button class="btn ghost" type="button" id="visitBack2">السابق</button>
+        <button class="btn primary lg" type="button" id="visitNext2">التالي: المراجعة</button>
+      </div>
+    </div>
+
+    <div class="step" id="visitStep3" hidden>
+      <div id="visitSummary"></div>
+      <div class="visit-actions">
+        <button class="btn ghost" type="button" id="visitBack3">السابق</button>
+        <button class="btn primary lg" type="button" id="visitSave">حفظ الجولة</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" id="visitTodayCard">
+    <div class="card-head">
+      <h2>جولات اليوم</h2>
+      <span class="muted" id="visitTodayCount"></span>
+    </div>
+    <div class="visit-list" id="visitTodayList"></div>
+  </section>
+  </div>
+
+  <div id="viewFleet" class="view" hidden>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>إضافة المركبات</h2>
+        <span class="muted">ارفع ملف Excel أو CSV — يمكن إضافة مئات المركبات دفعة واحدة</span>
+      </div>
+      <div class="fleet-import">
+        <div class="dropzone" id="fleetDrop" tabindex="0" role="button" aria-label="رفع ملف المركبات">
+          <svg class="dz-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+          <div class="dz-text">
+            <p>اسحب ملف Excel هنا أو اضغط للاختيار</p>
+            <small>الصيغ: xlsx, xls, csv — الأعمدة: رقم الحافلة، النوع، السائق، ملاحظات</small>
+          </div>
+          <input id="fleetFile" type="file" accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+        </div>
+        <div class="fleet-import-actions">
+          <button class="btn primary" type="button" id="fleetPick">اختيار ملف</button>
+          <button class="btn ghost" type="button" id="fleetTemplate">تنزيل قالب Excel</button>
+          <button class="btn ghost" type="button" id="fleetExport">تصدير القائمة</button>
+        </div>
+      </div>
+      <p class="fleet-import-note" id="fleetImportNote" hidden></p>
+      <ol class="import-steps">
+        <li>نزّل <b>قالب Excel</b> واملأ عمود «رقم الحافلة» — وأضف النوع والسائق إن أردت.</li>
+        <li>ارفع الملف هنا: تُضاف كل الصفوف مرة واحدة (حتى آلاف المركبات).</li>
+        <li>رفع الملف نفسه مرة أخرى يحدّث البيانات فقط دون تكرار المركبات.</li>
+      </ol>
+      <div class="import-result" id="fleetResult" role="status" hidden></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>قائمة المركبات</h2>
+        <span class="muted" id="fleetCount"></span>
+      </div>
+      <div class="fleet-kpis" id="fleetKpis"></div>
+      <div class="tools fleet-tools">
+        <button class="btn ghost" id="fleetResetOrder" type="button" hidden title="إرجاع الترتيب الافتراضي: كوتش ثم سيتي ثم تويوتا ثم الفيات ثم الونش ثم الشاحنة">الترتيب الافتراضي</button>
+        <button class="btn primary" id="fleetAdd" type="button">+ إضافة مركبة</button>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table" id="fleetTable">
+          <thead>
+            <tr>
+              <th class="num idx hide-sm" title="المسلسل">م</th>
+              <th>رقم الحافلة</th>
+              <th>النوع</th>
+              <th class="hide-sm">السائق</th>
+              <th class="hide-sm">آخر جولة</th>
+              <th class="num">الجولات</th>
+              <th class="hide-md">ملاحظات</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="fleetBody"></tbody>
+        </table>
+      </div>
+      <p class="empty-state" id="fleetEmpty" hidden>لا توجد مركبات مطابقة — ارفع ملف Excel أو أضف مركبة.</p>
+      <button class="btn ghost" id="fleetMore" type="button" hidden>عرض المزيد</button>
+    </section>
+  </div>
+
+  <div id="viewDiesel" class="view">
+
+    <p class="view-note">وضع المشاهدة: يمكنك عرض البيانات والطباعة فقط.</p>
+
+  <div class="print-only" aria-hidden="true">
+    <strong>تقرير جرد الديزل</strong>
+    <span class="print-filter" data-print-filter></span>
+    <span id="printDate"></span>
+  </div>
+
+  <section class="kpis" id="dieselKpis" aria-label="ملخص الأرقام"></section>
+
+  <section class="card entry">
+    <div class="card-head">
+      <h2 id="formTitle">تسجيل تعبئة جديدة</h2>
+      <span class="badge-edit" id="editBadge" hidden>وضع التعديل</span>
+    </div>
+
+    <form id="entryForm" novalidate>
+      <div class="grid">
+        <div class="field">
+          <label for="plate">رقم الوحدة / اللوحة <span class="req">*</span></label>
+          <input id="plate" name="plate" type="text" list="plateList" placeholder="مثال: ١٢٣٤ — أ ب ج" autocomplete="off" required>
+          <datalist id="plateList"></datalist>
+          <p class="type-note" id="dieselTypeNote" hidden></p>
+        </div>
+
+        <div class="field">
+          <label for="driver">اسم السائق</label>
+          <input id="driver" name="driver" type="text" list="driverList" placeholder="اسم السائق" autocomplete="off">
+          <datalist id="driverList"></datalist>
+        </div>
+
+        <div class="field">
+          <label for="date">تاريخ ووقت التعبئة <span class="req">*</span></label>
+          <input id="date" name="date" type="datetime-local" required>
+        </div>
+
+        <div class="field">
+          <label for="station">المحطة / المصدر</label>
+          <input id="station" name="station" type="text" list="stationList" placeholder="اسم محطة الوقود" autocomplete="off">
+          <datalist id="stationList"></datalist>
+        </div>
+
+        <div class="field">
+          <label for="liters">كمية الديزل (لتر) <span class="req">*</span></label>
+          <input id="liters" name="liters" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00" required>
+        </div>
+
+        <div class="field">
+          <label for="total">الإجمالي (يُحسب تلقائيًا)</label>
+          <input id="total" name="total" type="text" readonly tabindex="-1" placeholder="—">
+        </div>
+
+        <div class="field">
+          <label for="odometer">قراءة العداد (كم)</label>
+          <input id="odometer" name="odometer" type="number" min="0" step="1" inputmode="numeric" placeholder="0">
+        </div>
+
+        <div class="field">
+          <span class="label">حساب الاستهلاك</span>
+          <p class="field-hint">يُحسب لتر/100كم تلقائيًا عند وجود قراءة عداد سابقة لنفس الوحدة.</p>
+        </div>
+
+        <div class="field full">
+          <label for="notes">ملاحظات</label>
+          <textarea id="notes" name="notes" rows="2" placeholder="مثال: تعبئة كامل الخزان، فرق في العداد، ملاحظة على الفاتورة…"></textarea>
+        </div>
+
+        <div class="field full">
+          <span class="label">مرفقات الصور</span>
+          <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="إضافة صور">
+            <svg class="dz-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+              <circle cx="12" cy="13" r="4"/>
+            </svg>
+            <div class="dz-text">
+              <p>اسحب الصور هنا أو <span class="link">اختر من الجهاز</span></p>
+              <small>عداد، فاتورة، استمارة… حتى 6 صور لكل عملية — تُضغط الصور تلقائيًا</small>
+            </div>
+            <input id="filePhotos" type="file" accept="image/*" multiple hidden>
+          </div>
+          <div class="dz-actions">
+            <button class="btn ghost sm" id="btnCamera" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+              التقاط صورة
+            </button>
+            <input id="fileCamera" type="file" accept="image/*" capture="environment" hidden>
+            <span class="dz-count" id="photoCount">0 / 6 صور</span>
+          </div>
+          <div class="thumbs" id="photoList"></div>
+        </div>
+      </div>
+
+      <div class="form-actions">
+        <button class="btn primary lg" type="submit" id="btnSave">حفظ العملية</button>
+        <button class="btn ghost" type="button" id="btnReset">تفريغ النموذج</button>
+        <button class="btn danger-ghost" type="button" id="btnCancelEdit" hidden>إلغاء التعديل</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="card list">
+    <div class="card-head list-head">
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-tab="records" role="tab" aria-selected="true">السجلات</button>
+        <button class="tab" data-tab="buses" role="tab" aria-selected="false">ملخص الوحدات</button>
+      </div>
+      <button class="filter-chip" type="button" data-clear-filter hidden>مفلتر — فك الفلتر</button>
+    </div>
+
+    <div id="tabRecords">
+      <div class="table-wrap">
+        <table class="data-table" id="recordsTable">
+          <thead>
+            <tr>
+              <th>التاريخ</th>
+              <th>النوع</th>
+              <th>الوحدة</th>
+              <th>السائق</th>
+              <th class="num">الكمية (ل)</th>
+              <th class="num">الإجمالي</th>
+              <th class="num hide-sm">العداد (كم)</th>
+              <th class="num hide-md">ل/100كم</th>
+              <th>الصور</th>
+              <th class="hide-sm">ملاحظات</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="recordsBody"></tbody>
+          <tfoot id="recordsFoot"></tfoot>
+        </table>
+      </div>
+      <div class="empty" id="emptyState" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 22V6a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16"/><path d="M13 10h5a3 3 0 0 1 3 3v9"/><path d="M2 22h20"/><path d="M6 9h4M6 13h4"/>
+        </svg>
+        <h3>لا توجد عمليات مسجّلة بعد</h3>
+        <p data-when-add>سجّل أول عملية تعبئة من النموذج بالأعلى، وأضف صور العداد والفاتورة.</p>
+        <p data-when-view hidden>لا توجد عمليات معروضة حاليًا.</p>
+      </div>
+    </div>
+
+    <div id="tabBuses" hidden>
+      <div class="table-wrap">
+        <table class="data-table" id="busesTable">
+          <thead>
+            <tr>
+              <th>الوحدة</th>
+              <th>النوع</th>
+              <th class="num">عدد العمليات</th>
+              <th class="num">إجمالي اللترات</th>
+              <th class="num">إجمالي التكلفة</th>
+              <th class="num hide-sm">آخر عداد</th>
+              <th class="hide-sm">آخر تعبئة</th>
+              <th class="num hide-md">متوسط ل/100كم</th>
+            </tr>
+          </thead>
+          <tbody id="busesBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  </div>
+
+  <div id="viewBuses" class="view" hidden>
+
+    <p class="view-note view-note-insp">وضع المشاهدة: يمكنك عرض البيانات والطباعة فقط.</p>
+
+    <div class="print-only" aria-hidden="true">
+      <strong>تقرير بيان حالة الحافلات</strong>
+      <span class="print-filter" data-print-filter></span>
+      <span id="printDateBuses"></span>
+    </div>
+
+    <section class="kpis" aria-label="ملخص بيانات الحافلات">
+      <article class="kpi kpi-a">
+        <div class="kpi-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6a2 2 0 0 1 2 2v14H7V6a2 2 0 0 1 2-2z"/><path d="M7 8h10M7 12h10"/><path d="M10 20v-3h4v3"/></svg>
+        </div>
+        <div class="kpi-body">
+          <span class="kpi-label">بيانات الحافلات</span>
+          <strong class="kpi-value"><span id="kpiInspTotal">0</span><small>بيان</small></strong>
+          <span class="kpi-sub"><span id="kpiInspBuses">0</span> حافلة مختلفة</span>
+        </div>
+      </article>
+
+      <article class="kpi kpi-ok">
+        <div class="kpi-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>
+        </div>
+        <div class="kpi-body">
+          <span class="kpi-label">سليمة بالكامل</span>
+          <strong class="kpi-value"><span id="kpiInspOk">0</span><small>بيان</small></strong>
+          <span class="kpi-sub">كل الأجزاء سليمة</span>
+        </div>
+      </article>
+
+      <article class="kpi kpi-warn">
+        <div class="kpi-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2.5 20h19L12 3z"/><path d="M12 9v5M12 17.2v.1"/></svg>
+        </div>
+        <div class="kpi-body">
+          <span class="kpi-label">بها ملاحظات فقط</span>
+          <strong class="kpi-value"><span id="kpiInspNote">0</span><small>بيان</small></strong>
+          <span class="kpi-sub">ملاحظة بدون أعطال</span>
+        </div>
+      </article>
+
+      <article class="kpi kpi-bad">
+        <div class="kpi-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/></svg>
+        </div>
+        <div class="kpi-body">
+          <span class="kpi-label">بها أعطال</span>
+          <strong class="kpi-value"><span id="kpiInspBad">0</span><small>بيان</small></strong>
+          <span class="kpi-sub">تحتاج صيانة</span>
+        </div>
+      </article>
+    </section>
+
+    <section class="card entry insp-entry">
+      <div class="card-head">
+        <h2 id="inspFormTitle">بيان حالة حافلة</h2>
+        <span class="badge-edit" id="inspEditBadge" hidden>وضع التعديل</span>
+      </div>
+
+      <form id="inspectionForm" novalidate>
+        <div class="grid">
+          <div class="field">
+            <label for="inspPlate">رقم الحافلة / اللوحة <span class="req">*</span></label>
+            <input id="inspPlate" name="inspPlate" type="text" list="plateList" placeholder="مثال: ١٢٣٤ — أ ب ج" autocomplete="off" required>
+            <p class="type-note" id="inspTypeNote" hidden></p>
+          </div>
+
+          <div class="field">
+            <label for="inspDriver">اسم السائق</label>
+            <input id="inspDriver" name="inspDriver" type="text" list="driverList" placeholder="اسم السائق" autocomplete="off">
+          </div>
+
+          <div class="field">
+            <label for="inspDate">تاريخ البيان <span class="req">*</span></label>
+            <input id="inspDate" name="inspDate" type="datetime-local" required>
+          </div>
+
+          <div class="field">
+            <label for="inspLiters">كمية الديزل (لتر)</label>
+            <input id="inspLiters" name="inspLiters" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00">
+          </div>
+
+          <div class="field">
+            <label for="inspOdometer">قراءة العداد (كم)</label>
+            <input id="inspOdometer" name="inspOdometer" type="number" min="0" step="1" inputmode="numeric" placeholder="0">
+          </div>
+
+          <div class="field">
+            <span class="label">طريقة التقييم</span>
+            <p class="field-hint">كل جزء يبدأ «سليم». اختر «ملاحظة» أو «تالف» فيظهر حقل ملاحظة للبند نفسه، ويُحفظ مع البيان.</p>
+          </div>
+        </div>
+
+        <fieldset class="parts-field">
+          <legend>حالة الأجزاء</legend>
+          <div class="parts-grid" id="partsGrid"></div>
+        </fieldset>
+
+        <div class="grid">
+          <div class="field full">
+            <label for="inspNotes">ملاحظات</label>
+            <textarea id="inspNotes" name="inspNotes" rows="2" placeholder="مثال: تجريح بسيط في الباب الخلفي، إشارة يمين لا تعمل، حاجة الصاج إلى دهان…"></textarea>
+          </div>
+
+          <div class="field full">
+            <span class="label">مرفقات الصور</span>
+            <div class="dropzone" id="inspDropzone" tabindex="0" role="button" aria-label="إضافة صور للبيان">
+              <svg class="dz-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+                <circle cx="12" cy="13" r="4"/>
+              </svg>
+              <div class="dz-text">
+                <p>اسحب الصور هنا أو <span class="link">اختر من الجهاز</span></p>
+                <small>صور الأجزاء المتضررة أو العداد… حتى 6 صور لكل بيان — تُضغط تلقائيًا</small>
+              </div>
+              <input id="inspPhotos" type="file" accept="image/*" multiple hidden>
+            </div>
+            <div class="dz-actions">
+              <button class="btn ghost sm" id="inspCamera" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                التقاط صورة
+              </button>
+              <input id="inspCameraInput" type="file" accept="image/*" capture="environment" hidden>
+              <span class="dz-count" id="inspPhotoCount">0 / 6 صور</span>
+            </div>
+            <div class="thumbs" id="inspPhotoList"></div>
+          </div>
+        </div>
+
+        <div class="form-actions">
+          <button class="btn primary lg" type="submit" id="inspSave">حفظ البيان</button>
+          <button class="btn ghost" type="button" id="inspReset">تفريغ النموذج</button>
+          <button class="btn danger-ghost" type="button" id="inspCancelEdit" hidden>إلغاء التعديل</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="card list">
+      <div class="card-head list-head">
+        <div class="tabs" role="tablist">
+          <button class="tab active" type="button">بيانات الحافلات</button>
+        </div>
+        <button class="filter-chip" type="button" data-clear-filter hidden>مفلتر — فك الفلتر</button>
+      </div>
+
+      <div class="table-wrap">
+        <table class="data-table table-compact table-fixed" id="inspectionsTable">
+          <colgroup>
+            <col style="width:88px">
+            <col style="width:102px">
+            <col style="width:112px">
+            <col style="width:70px">
+            <col style="width:70px">
+            <col span="7" style="width:70px">
+            <col style="width:104px">
+            <col style="width:78px">
+            <col style="width:78px">
+          </colgroup>
+          <thead>
+            <tr>
+              <th>التاريخ</th>
+              <th>النوع</th>
+              <th>الحافلة</th>
+              <th class="num">كمية الديزل</th>
+              <th class="num">قراءة العداد</th>
+              <th class="num">زجاج</th>
+              <th class="num">صاج</th>
+              <th class="num">تجريح</th>
+              <th class="num">اكصدام</th>
+              <th class="num">فوانيس</th>
+              <th class="num">مرايا</th>
+              <th class="num">إشارة</th>
+              <th class="hide-sm">ملاحظات</th>
+              <th>مرفقات</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="inspectionsBody"></tbody>
+        </table>
+      </div>
+
+      <div class="empty" id="inspEmptyState" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9 4h6a2 2 0 0 1 2 2v14H7V6a2 2 0 0 1 2-2z"/><path d="M7 8h10M7 12h10"/><path d="M10 20v-3h4v3"/>
+        </svg>
+        <h3>لا توجد بيانات حالة بعد</h3>
+        <p data-when-inspect>سجّل أول بيان حالة من النموذج بالأعلى: كمية الديزل، قراءة العداد، حالة الأجزاء، الملاحظات والصور.</p>
+        <p data-when-view-inspect hidden>لا توجد بيانات حالة معروضة حاليًا.</p>
+      </div>
+    </section>
+  </div>
+
+  <p class="footnote">
+    البيانات والصور تُحفظ داخل هذا الجهاز فقط (IndexedDB). «نسخة احتياطية» تحفظ السجلات والصور معًا،
+    و«تصدير Excel» يُنشئ تقريرًا بالأرقام والملاحظات دون الصور، و«تصدير PDF» تقريرًا جاهزًا للمشاركة مع الصور المصغّرة.
+  </p>
+</main>
+
+<dialog id="vehicleDialog" class="modal">
+    <h2 id="vehicleDialogTitle">إضافة مركبة</h2>
+    <form id="vehicleForm" novalidate>
+      <div class="grid">
+        <div class="field">
+          <label for="vehPlate">رقم الحافلة / اللوحة <span class="req">*</span></label>
+          <input id="vehPlate" type="text" maxlength="40" required autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="vehType">النوع</label>
+          <select id="vehType"></select>
+        </div>
+        <div class="field">
+          <label for="vehDriver">السائق</label>
+          <input id="vehDriver" type="text" maxlength="40" autocomplete="off">
+        </div>
+      </div>
+      <div class="field">
+        <label for="vehNotes">ملاحظات</label>
+        <input id="vehNotes" type="text" maxlength="80" autocomplete="off">
+      </div>
+      <div class="modal-actions">
+        <button class="btn ghost" type="button" id="vehicleCancel">إلغاء</button>
+        <button class="btn primary" type="submit">حفظ</button>
+      </div>
+    </form>
+  </dialog>
+
+<dialog id="visitDialog" class="modal">
+    <h2>تفاصيل الجولة</h2>
+    <div id="visitDialogBody"></div>
+    <div class="modal-actions">
+      <button class="btn primary" type="button" id="visitDialogClose">إغلاق</button>
+    </div>
+  </dialog>
+
+<dialog id="lightbox" class="lightbox">
+  <div class="lb-stage">
+    <img id="lbImg" alt="مرفق">
+  </div>
+  <div class="lb-bar">
+    <button class="lb-nav" id="lbPrev" type="button" aria-label="السابق">‹</button>
+    <div class="lb-meta">
+      <span id="lbCaption"></span>
+      <small id="lbCounter"></small>
+    </div>
+    <button class="lb-nav" id="lbNext" type="button" aria-label="التالي">›</button>
+    <a class="btn ghost sm" id="lbDownload" download>تنزيل</a>
+    <button class="btn ghost sm" id="lbClose" type="button">إغلاق</button>
+  </div>
+</dialog>
+
+<dialog id="settingsDialog" class="modal">
+  <form method="dialog" id="settingsForm">
+    <h2>الإعدادات</h2>
+    <p class="muted">أضف أو عدّل الوحدات (حافلات، ورش، معدات). علّم «حافلة» على الوحدات التي تظهر في بيان الحافلات.</p>
+    <div class="cat-list" id="catList"></div>
+    <button class="btn ghost sm" type="button" id="btnAddCat">+ إضافة وحدة</button>
+    <div class="field" style="margin-top:14px">
+      <label for="currency">العملة</label>
+      <input id="currency" name="currency" type="text" maxlength="8" required>
+    </div>
+    <div class="settings-install">
+      <div>
+        <strong>تثبيت التطبيق</strong>
+        <p class="muted">ثبّت «فحص المركبات» على شاشة جهازك ليفتح بضغطة واحدة ويعمل دون إنترنت.</p>
+      </div>
+      <button class="btn install" id="btnInstall" type="button" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v11"/><path d="M8 10l4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+        تثبيت التطبيق
+      </button>
+      <span class="install-state" id="installState" hidden>التطبيق مثبَّت على هذا الجهاز</span>
+    </div>
+    <div class="modal-actions">
+      <button class="btn primary" value="save" type="submit">حفظ</button>
+      <button class="btn ghost" value="cancel" type="submit" formnovalidate>إلغاء</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="usersDialog" class="modal">
+  <form method="dialog" id="usersForm">
+    <h2>المستخدمون والصلاحيات</h2>
+    <div class="users-panel" id="usersPanel">
+      <p class="muted" id="usersIntro">لكل مستخدم دور جاهز، ويمكنك فتح «الصلاحيات» لتخصيصها له على حدة. التعديلات تُحفظ فورًا وتُسجَّل العمليات باسم المستخدم الحالي.</p>
+      <div class="users-head">
+        <span class="users-summary" id="usersSummary"></span>
+        <span class="users-note">الأدوار قوالب جاهزة — والتخصيص يتجاوزها</span>
+      </div>
+      <div class="user-list" id="userList"></div>
+      <button class="btn ghost sm" type="button" id="btnAddUser">+ إضافة مستخدم</button>
+    </div>
+    <div class="modal-actions">
+      <button class="btn primary" value="close" type="submit">إغلاق</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="userDialog" class="modal">
+  <form method="dialog" id="userForm">
+    <h2>المستخدم الحالي</h2>
+    <p class="muted">اختر المستخدم لتُسجَّل العمليات باسمه وتُطبَّق صلاحياته على الأزرار والجداول.</p>
+    <div class="user-pick" id="userPick"></div>
+    <p class="muted user-hint" id="userHint"></p>
+    <div class="modal-actions">
+      <button class="btn ghost" id="btnLock" type="button">قفل الشاشة</button>
+      <button class="btn primary" value="cancel" type="submit" formnovalidate>إغلاق</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="lock-screen" id="lockScreen" hidden>
+  <div class="lock-card">
+    <span class="lock-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+    </span>
+    <h2 id="lockTitle">الشاشة مقفلة</h2>
+    <p class="muted" id="lockUser"></p>
+    <input id="lockPin" type="password" maxlength="40" autocomplete="current-password" placeholder="الرقم السري" aria-label="الرقم السري">
+    <div class="lock-actions">
+      <button class="btn primary" type="button" id="lockUnlock">فتح</button>
+      <button class="btn ghost" type="button" id="lockSwitch">تبديل المستخدم</button>
+    </div>
+  </div>
+</div>
+
+<div id="pdfReport" class="pdf-report" aria-hidden="true"></div>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+<script src="vendor/html2canvas.min.js" defer></script>
+<script src="vendor/jspdf.umd.min.js" defer></script>
+<script src="vendor/xlsx.full.min.js"></script>
+<script src="app.js" defer></script>
+</body>
+</html>

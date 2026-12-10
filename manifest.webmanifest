@@ -1,0 +1,26 @@
+{
+  "name": "فحص المركبات",
+  "short_name": "فحص المركبات",
+  "description": "جولة الحافلة وجرد الديزل وبيان حالة المركبات — يعمل دون إنترنت ويحفظ البيانات على الجهاز.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#f4f6f9",
+  "theme_color": "#0e7490",
+  "categories": ["productivity", "utilities"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "المركبات", "short_name": "المركبات", "url": "./?view=fleet", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "جولة الحافلة", "short_name": "الجولة", "url": "./?view=visit", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "جرد الديزل", "short_name": "الديزل", "url": "./?view=diesel", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "بيان الحافلات", "short_name": "البيان", "url": "./?view=buses", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

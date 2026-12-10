@@ -1,0 +1,27 @@
+# أسرار وملفات بيئة — لا تُرفع أبدًا
+.env
+.env.*
+!.env.example
+
+# حزم وبيئات تشغيل
+node_modules/
+venv/
+.venv/
+env/
+__pycache__/
+*.py[cod]
+
+# مخرجات بناء وأدوات
+dist/
+build/
+*.log
+.DS_Store
+Thumbs.db
+
+# مخرجات الاختبار والأدوات المساعدة
+.agent_tmp/
+playwright-report/
+test-results/
+
+# حزمة التوزيع المولّدة
+diesel-vehicles-pwa.zip

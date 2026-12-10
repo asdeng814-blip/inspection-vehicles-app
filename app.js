@@ -1,0 +1,4347 @@
+'use strict';
+
+/* ============================================================
+   فحص المركبات — تطبيق محلي يعمل دون خادم
+   البيانات: IndexedDB (سجلات + صور) — الإعدادات: localStorage
+   ============================================================ */
+
+const DB_NAME = 'diesel-inventory';
+const DB_VERSION = 3;
+const SETTINGS_KEY = 'diesel.settings.v2';
+const LEGACY_SETTINGS_KEY = 'diesel.settings.v1';
+
+const DEFAULT_CATEGORIES = [
+  { id: 'A', name: 'كوتش', bus: true },
+  { id: 'B', name: 'سيتي', bus: true },
+  { id: 'C', name: 'ورشة مجهزة فيات', bus: false },
+  { id: 'D', name: 'ورشة تويوتا', bus: false },
+  { id: 'E', name: 'سيارة تانك ديزل', bus: false },
+  { id: 'F', name: 'أوناش حافلات', bus: false },
+];
+const MAX_PHOTOS = 6;
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+const state = {
+  db: null,
+  records: [],
+  inspections: [],
+  vehicles: [],
+  fleetPage: 120,
+  editingVehicleId: null,
+  settings: { categories: DEFAULT_CATEGORIES.map((category) => ({ ...category })), currency: 'ر.س', price: null },
+  editingId: null,
+  editingPrice: null,
+  editingInspId: null,
+  filters: { q: '', type: '', status: '', item: '', itemStatus: '', from: '', to: '' },
+  lightbox: { photos: [], index: 0, url: null, record: null },
+};
+
+let dieselPhotos = null;
+let inspectionPhotos = null;
+
+const nf = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
+const money = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+const uid = () =>
+  crypto.randomUUID ? crypto.randomUUID() : `id-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+
+const esc = (value) =>
+  String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+
+const pad = (n) => String(n).padStart(2, '0');
+
+const categoryOf = (id) => state.settings.categories.find((category) => category.id === id) || null;
+const categoryName = (record) => categoryOf(record.type)?.name || record.typeName || '—';
+const busCategories = () => {
+  const list = state.settings.categories.filter((category) => category.bus);
+  return list.length ? list : state.settings.categories;
+};
+
+function categoryChip(record) {
+  const index = state.settings.categories.findIndex((category) => category.id === record.type);
+  const cls = index >= 0 ? `chip-c${(index % 4) + 1}` : 'chip-c4';
+  return `<span class="chip ${cls}">${esc(categoryName(record))}</span>`;
+}
+
+function localDateKey(value) {
+  const d = new Date(value);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function formatDateTime(value) {
+  const d = new Date(value);
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function formatTime(value) {
+  const d = new Date(value);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function formatDate(value) {
+  const d = new Date(value);
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
+}
+
+const compareRecords = (a, b) =>
+  new Date(a.date) - new Date(b.date) || new Date(a.createdAt || 0) - new Date(b.createdAt || 0);
+
+function nowInputValue(d = new Date()) {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/* ---------------- IndexedDB ---------------- */
+function openDB() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, DB_VERSION);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains('records')) db.createObjectStore('records', { keyPath: 'id' });
+      if (!db.objectStoreNames.contains('photos')) db.createObjectStore('photos', { keyPath: 'id' });
+      if (!db.objectStoreNames.contains('inspections')) db.createObjectStore('inspections', { keyPath: 'id' });
+      if (!db.objectStoreNames.contains('vehicles')) db.createObjectStore('vehicles', { keyPath: 'id' });
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => reject(new Error('قاعدة البيانات مفتوحة في تبويب آخر'));
+  });
+}
+
+const idb = {
+  req(request) {
+    return new Promise((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  },
+  store(name, mode = 'readonly') {
+    return state.db.transaction(name, mode).objectStore(name);
+  },
+  all(name) { return this.req(this.store(name).getAll()); },
+  get(name, key) { return this.req(this.store(name).get(key)); },
+  put(name, value) { return this.req(this.store(name, 'readwrite').put(value)); },
+  del(name, key) { return this.req(this.store(name, 'readwrite').delete(key)); },
+  clear(name) { return this.req(this.store(name, 'readwrite').clear()); },
+  putMany(name, items) {
+    if (!items.length) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const tx = state.db.transaction(name, 'readwrite');
+      const store = tx.objectStore(name);
+      items.forEach((item) => store.put(item));
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error('transaction aborted'));
+    });
+  },
+};
+
+/* ---------------- images ---------------- */
+async function loadBitmap(file) {
+  if ('createImageBitmap' in window) {
+    try { return await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch (_) { /* fall through */ }
+    try { return await createImageBitmap(file); } catch (_) { /* fall through */ }
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    return img;
+  } catch (error) {
+    URL.revokeObjectURL(url);
+    throw error;
+  }
+}
+
+function scaleCanvas(source, maxSide) {
+  const width = source.width || source.naturalWidth;
+  const height = source.height || source.naturalHeight;
+  const ratio = Math.min(1, maxSide / Math.max(width, height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(width * ratio));
+  canvas.height = Math.max(1, Math.round(height * ratio));
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+
+const toBlob = (canvas, quality) =>
+  new Promise((resolve) => canvas.toBlob((blob) => resolve(blob), 'image/jpeg', quality));
+
+function blobToDataURL(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+function dataURLToBlob(dataURL) {
+  const [meta, base64] = String(dataURL).split(',');
+  const mime = /data:([^;]+)/.exec(meta)?.[1] || 'image/jpeg';
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
+
+async function processImage(file) {
+  const bitmap = await loadBitmap(file);
+  const full = scaleCanvas(bitmap, 1600);
+  const thumb = scaleCanvas(bitmap, 320);
+  const [blob, thumbBlob] = await Promise.all([toBlob(full, 0.82), toBlob(thumb, 0.62)]);
+  if (bitmap.close) bitmap.close();
+  return { blob, thumb: await blobToDataURL(thumbBlob), name: file.name || 'صورة' };
+}
+
+/* ---------------- settings ---------------- */
+const KPI_ICONS = {
+  bus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16v10H4z"/><path d="M7 16v3M17 16v3"/><circle cx="8" cy="19" r="1.6"/><circle cx="16" cy="19" r="1.6"/><path d="M8 10h8"/></svg>',
+  wrench: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>',
+  tank: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h11v9H3z"/><path d="M14 10h4l3 3v3h-7"/><circle cx="7" cy="18" r="1.6"/><circle cx="18" cy="18" r="1.6"/></svg>',
+  crane: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V5h13"/><path d="M4 5l6 5"/><path d="M17 5v6"/><path d="M14 11h6"/><path d="M2 21h20"/></svg>',
+  drop: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3s6 6.5 6 10a6 6 0 0 1-12 0c0-3.5 6-10 6-10z"/></svg>',
+  money: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/></svg>',
+};
+
+function categoryIcon(category) {
+  if (category.bus) return KPI_ICONS.bus;
+  if (/ورشة/.test(category.name)) return KPI_ICONS.wrench;
+  if (/تانك|صهريج/.test(category.name)) return KPI_ICONS.tank;
+  if (/ونش|أوناش/.test(category.name)) return KPI_ICONS.crane;
+  return KPI_ICONS.drop;
+}
+
+function kpiCard({ cls, icon, label, value, unit, subHtml, id, unitId, valueId }) {
+  const valueAttr = id ? ` id="kpi-${id}-liters"` : (valueId ? ` id="${valueId}"` : '');
+  return `<article class="kpi ${cls}">
+    <div class="kpi-icon" aria-hidden="true">${icon}</div>
+    <div class="kpi-body">
+      <span class="kpi-label"${id ? ` id="kpi-${id}-name"` : ''}>${esc(label)}</span>
+      <strong class="kpi-value"><span${valueAttr}>${value}</span><small${unitId ? ` id="${unitId}"` : ''}>${esc(unit)}</small></strong>
+      <span class="kpi-sub">${subHtml}</span>
+    </div>
+  </article>`;
+}
+
+function loadSettings() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
+    if (saved && Array.isArray(saved.categories) && saved.categories.length) {
+      state.settings = {
+        categories: saved.categories.map((category, index) => ({
+          id: category.id || `cat-${index}`,
+          name: String(category.name || '').trim() || `وحدة ${index + 1}`,
+          bus: Boolean(category.bus),
+        })),
+        currency: saved.currency || 'ر.س',
+        price: Number.isFinite(saved.price) && saved.price > 0 ? saved.price : null,
+      };
+      return;
+    }
+    const legacy = JSON.parse(localStorage.getItem(LEGACY_SETTINGS_KEY) || 'null');
+    if (legacy) {
+      state.settings.categories = state.settings.categories.map((category) => {
+        if (category.id === 'A' && legacy.A) return { ...category, name: legacy.A };
+        if (category.id === 'B' && legacy.B) return { ...category, name: legacy.B };
+        return category;
+      });
+      state.settings.currency = legacy.currency || 'ر.س';
+    }
+  } catch (_) { /* ignore corrupt settings */ }
+}
+
+function saveSettings() {
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings));
+}
+
+function syncStickyTop() {
+  const bar = document.querySelector('.topbar');
+  const topline = document.querySelector('.topline');
+  const compact = window.matchMedia('(max-width:760px)').matches;
+  const top = bar && !compact ? Math.round(bar.getBoundingClientRect().height) : 0;
+  const total = top + (topline ? Math.round(topline.getBoundingClientRect().height) : 0);
+  document.documentElement.style.setProperty('--sticky-top', `${top}px`);
+  document.documentElement.style.setProperty('--sticky-offset', `${total + 12}px`);
+}
+
+function watchStickyTopline() {
+  const topline = document.querySelector('.topline');
+  if (!topline) return;
+  const offset = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sticky-top')) || 0;
+  const update = () => topline.classList.toggle('stuck', topline.getBoundingClientRect().top <= offset() + 1);
+  window.addEventListener('scroll', update, { passive: true });
+  window.addEventListener('resize', () => { syncStickyTop(); update(); });
+  if ('ResizeObserver' in window) {
+    new ResizeObserver(() => { syncStickyTop(); update(); }).observe(topline);
+  }
+  update();
+}
+
+function renderPriceBar() {
+  const input = $('#globalPrice');
+  if (!input) return;
+  const price = globalPrice();
+  input.value = price === null ? '' : String(price);
+  const unit = $('#globalPriceUnit');
+  if (unit) unit.textContent = state.settings.currency;
+}
+
+function inferPriceFromRecords() {
+  if (globalPrice() !== null || !state.records.length) return;
+  const latest = state.records
+    .filter((record) => Number(record.price) > 0)
+    .sort((a, b) => new Date(b.date) - new Date(a.date))[0];
+  if (!latest) return;
+  state.settings.price = Number(latest.price);
+  saveSettings();
+  renderPriceBar();
+  updateTotal();
+}
+
+function onPriceInput(event) {
+  if (!can('price')) {
+    event.target.value = globalPrice() === null ? '' : String(globalPrice());
+    toast('لا تملك صلاحية تعديل سعر اللتر');
+    return;
+  }
+  const raw = parseFloat(event.target.value);
+  state.settings.price = Number.isFinite(raw) && raw > 0 ? raw : null;
+  saveSettings();
+  updateTotal();
+  state.records = state.records.map(applyCurrentPrice);
+  renderAll();
+  if (visit.step === 3) renderVisitSummary();
+}
+
+function renderTypeChips() {
+  paintTypeNote('#dieselTypeNote', $('#entryForm')?.plate?.value || '');
+}
+
+function renderInspTypeChips() {
+  paintTypeNote('#inspTypeNote', $('#inspectionForm')?.inspPlate?.value || '');
+}
+
+function renderFilterOptions() {
+  const fill = (selector, list) => {
+    const select = $(selector);
+    if (!select) return;
+    const current = select.value;
+    select.innerHTML = `<option value="">كل الأنواع</option>${list
+      .map((category) => `<option value="${category.id}">${esc(category.name)}</option>`).join('')}`;
+    if (list.some((category) => category.id === current)) select.value = current;
+  };
+  fill('#gType', state.settings.categories);
+  const itemSelect = $('#gItem');
+  if (itemSelect) {
+    const current = state.filters.item;
+    itemSelect.innerHTML = `<option value="">كل البنود</option>${INSPECTION_ITEMS
+      .map((item) => `<option value="${item.key}">${esc(item.label)}</option>`).join('')}`;
+    itemSelect.value = INSPECTION_ITEMS.some((item) => item.key === current) ? current : '';
+  }
+  if (state.filters.type && !categoryOf(state.filters.type)) state.filters.type = '';
+}
+
+function applySettings() {
+  renderPriceBar();
+  renderFleetOptions();
+  renderTypeChips();
+  renderInspTypeChips();
+  renderFilterOptions();
+  renderKpis(filteredRecords());
+  renderFleet();
+}
+
+function renderSettingsCategories() {
+  $('#catList').innerHTML = state.settings.categories.map((category) => `
+    <div class="cat-row" data-id="${category.id}">
+      <input class="cat-name" type="text" maxlength="30" value="${esc(category.name)}" aria-label="اسم الوحدة" required>
+      <label class="cat-bus"><input type="checkbox"${category.bus ? ' checked' : ''}> حافلة</label>
+      <button class="icon-btn danger" type="button" data-act="del-cat" aria-label="حذف الوحدة" title="حذف">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>
+      </button>
+    </div>`).join('');
+}
+
+/* ---------------- photo picker ---------------- */
+class PhotoPicker {
+  constructor({ dropzone, input, cameraButton, cameraInput, list, count, max = MAX_PHOTOS }) {
+    this.dropzone = $(dropzone);
+    this.input = $(input);
+    this.cameraButton = cameraButton ? $(cameraButton) : null;
+    this.cameraInput = cameraInput ? $(cameraInput) : null;
+    this.list = $(list);
+    this.count = $(count);
+    this.max = max;
+    this.photos = [];
+    this.wire();
+  }
+
+  wire() {
+    this.dropzone.addEventListener('click', () => this.input.click());
+    this.dropzone.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        this.input.click();
+      }
+    });
+    this.input.addEventListener('change', async (event) => {
+      await this.addFiles(event.target.files);
+      event.target.value = '';
+    });
+    if (this.cameraButton && this.cameraInput) {
+      this.cameraButton.addEventListener('click', () => this.cameraInput.click());
+      this.cameraInput.addEventListener('change', async (event) => {
+        await this.addFiles(event.target.files);
+        event.target.value = '';
+      });
+    }
+    ['dragenter', 'dragover'].forEach((type) => this.dropzone.addEventListener(type, (event) => {
+      event.preventDefault();
+      this.dropzone.classList.add('dragover');
+    }));
+    ['dragleave', 'drop'].forEach((type) => this.dropzone.addEventListener(type, (event) => {
+      event.preventDefault();
+      this.dropzone.classList.remove('dragover');
+    }));
+    this.dropzone.addEventListener('drop', async (event) => {
+      if (event.dataTransfer?.files?.length) await this.addFiles(event.dataTransfer.files);
+    });
+    this.list.addEventListener('click', (event) => {
+      const button = event.target.closest('.del');
+      if (!button) return;
+      this.photos.splice(Number(button.dataset.index), 1);
+      this.render();
+    });
+  }
+
+  set(photos) {
+    this.photos = (photos || []).map((photo) => ({ ...photo }));
+    this.render();
+  }
+
+  async addFiles(fileList) {
+    const files = Array.from(fileList || []).filter((file) => file.type.startsWith('image/'));
+    if (!files.length) return;
+    if (this.photos.length + files.length > this.max) toast(`الحد الأقصى ${this.max} صور`);
+    for (const file of files) {
+      if (this.photos.length >= this.max) break;
+      try {
+        this.photos.push(await processImage(file));
+        this.render();
+      } catch (error) {
+        console.error(error);
+        toast(`تعذر معالجة الصورة: ${file.name}`);
+      }
+    }
+  }
+
+  render() {
+    this.list.innerHTML = this.photos.map((photo, index) => `
+      <figure class="thumb">
+        <img src="${photo.thumb}" alt="${esc(photo.name)}">
+        ${photo.id ? '<span class="tag">محفوظة</span>' : ''}
+        <button class="del" type="button" data-index="${index}" aria-label="حذف الصورة">×</button>
+      </figure>`).join('');
+    this.count.textContent = `${this.photos.length} / ${this.max} صور`;
+  }
+}
+
+async function persistPhotos(photos, previousPhotos) {
+  const saved = [];
+  for (const photo of photos) {
+    if (photo.id) {
+      saved.push({ id: photo.id, thumb: photo.thumb, name: photo.name });
+      continue;
+    }
+    const id = uid();
+    await idb.put('photos', { id, blob: photo.blob, name: photo.name, createdAt: new Date().toISOString() });
+    saved.push({ id, thumb: photo.thumb, name: photo.name });
+  }
+  const kept = new Set(saved.map((photo) => photo.id));
+  for (const old of previousPhotos || []) {
+    if (!kept.has(old.id)) await idb.del('photos', old.id);
+  }
+  return saved;
+}
+
+async function deletePhotos(photos) {
+  for (const photo of photos || []) await idb.del('photos', photo.id);
+}
+
+/* ---------------- form ---------------- */
+function setEditing(record) {
+  const form = $('#entryForm');
+  state.editingId = record ? record.id : null;
+  state.editingPrice = record && Number(record.price) > 0 ? Number(record.price) : null;
+  $('#editBadge').hidden = !record;
+  $('#btnCancelEdit').hidden = !record;
+  $('#formTitle').textContent = record ? 'تعديل عملية تعبئة' : 'تسجيل تعبئة جديدة';
+  $('#btnSave').textContent = record ? 'حفظ التعديلات' : 'حفظ العملية';
+
+  if (!record) {
+    dieselPhotos.set([]);
+    paintTypeNote('#dieselTypeNote', '');
+    return;
+  }
+
+  form.plate.value = record.plate || '';
+  form.driver.value = record.driver || '';
+  form.station.value = record.station || '';
+  form.date.value = nowInputValue(new Date(record.date));
+  form.liters.value = record.liters ?? '';
+  form.odometer.value = record.odometer ?? '';
+  form.notes.value = record.notes || '';
+  dieselPhotos.set(record.photos || []);
+  updateTotal();
+  renderTypeChips();
+}
+
+function resetForm() {
+  const form = $('#entryForm');
+  form.reset();
+  form.date.value = nowInputValue();
+  setEditing(null);
+  $('#total').value = '';
+}
+
+function globalPrice() {
+  const price = Number(state.settings.price);
+  return Number.isFinite(price) && price > 0 ? price : null;
+}
+
+function applyCurrentPrice(record) {
+  const price = globalPrice();
+  const liters = Number(record.liters);
+  if (price === null || !(liters > 0)) return record;
+  return { ...record, price, total: Number((liters * price).toFixed(2)) };
+}
+
+function updateTotal() {
+  const liters = parseFloat($('#liters').value);
+  const price = state.editingPrice ?? globalPrice();
+  const total = Number.isFinite(liters) && price !== null ? liters * price : null;
+  $('#total').value = total === null ? '' : `${money.format(total)} ${state.settings.currency}`;
+}
+
+async function saveRecord(event) {
+  event.preventDefault();
+  if (!can('add') && !can('edit')) {
+    toast('لا تملك صلاحية الإضافة');
+    return;
+  }
+  const form = $('#entryForm');
+
+  if (!form.plate.value.trim()) {
+    form.plate.focus();
+    toast('أدخل رقم الوحدة');
+    return;
+  }
+  const liters = parseFloat(form.liters.value);
+  if (!Number.isFinite(liters) || liters <= 0) {
+    form.liters.focus();
+    toast('أدخل كمية ديزل أكبر من صفر');
+    return;
+  }
+  if (!form.date.value) {
+    form.date.focus();
+    toast('حدد تاريخ ووقت التعبئة');
+    return;
+  }
+
+  const previous = state.editingId ? state.records.find((record) => record.id === state.editingId) : null;
+  const plate = form.plate.value.trim();
+  const type = previous && plateKey(previous.plate) === plateKey(plate)
+    ? previous.type
+    : derivedType(plate);
+  const price = Number.isFinite(previous?.price) && previous.price > 0 ? previous.price : globalPrice();
+  const odometer = parseFloat(form.odometer.value);
+
+  const record = {
+    id: previous?.id || uid(),
+    type,
+    typeName: categoryOf(type)?.name || '',
+    plate: form.plate.value.trim(),
+    driver: form.driver.value.trim(),
+    station: form.station.value.trim(),
+    date: new Date(form.date.value).toISOString(),
+    liters,
+    price,
+    total: price === null ? null : Number((liters * price).toFixed(2)),
+    odometer: Number.isFinite(odometer) ? odometer : null,
+    notes: form.notes.value.trim(),
+    photos: [],
+    user: previous?.user || currentUserName(),
+    createdAt: previous?.createdAt || new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+  if (previous) record.updatedBy = currentUserName();
+
+  try {
+    record.photos = await persistPhotos(dieselPhotos.photos, previous?.photos);
+    await idb.put('records', record);
+    resetForm();
+    await refresh();
+    toast(previous ? 'تم حفظ التعديلات' : 'تم حفظ عملية التعبئة');
+  } catch (error) {
+    console.error(error);
+    toast('تعذر الحفظ — حاول مرة أخرى');
+  }
+}
+
+/* ---------------- data ---------------- */
+async function refresh() {
+  const [records, inspections, vehicles] = await Promise.all([
+    idb.all('records'), idb.all('inspections'), idb.all('vehicles'),
+  ]);
+  state.records = records
+    .map(applyCurrentPrice)
+    .sort((a, b) => new Date(b.date) - new Date(a.date) || new Date(b.createdAt) - new Date(a.createdAt));
+  state.inspections = inspections.sort(
+    (a, b) => new Date(b.date) - new Date(a.date) || new Date(b.createdAt) - new Date(a.createdAt),
+  );
+  state.vehicles = vehicles.sort(compareVehicles);
+  renderAll();
+  renderInspectionsAll();
+  syncFilterUI();
+  renderTodayVisits();
+  renderFleet();
+  renderFleetDatalists();
+}
+
+function filteredRecords() {
+  const { q, type, from, to } = state.filters;
+  const term = q.trim().toLowerCase();
+  return state.records.filter((record) => {
+    if (type && record.type !== type) return false;
+    const key = localDateKey(record.date);
+    if (from && key < from) return false;
+    if (to && key > to) return false;
+    if (!term) return true;
+    return [record.plate, record.driver, record.station, record.notes, categoryName(record)]
+      .some((value) => String(value || '').toLowerCase().includes(term));
+  });
+}
+
+function consumptionMap() {
+  const byPlate = new Map();
+  [...state.records]
+    .sort(compareRecords)
+    .forEach((record) => {
+      if (record.odometer === null || record.odometer === undefined) return;
+      if (!byPlate.has(record.plate)) byPlate.set(record.plate, []);
+      byPlate.get(record.plate).push(record);
+    });
+
+  const map = new Map();
+  byPlate.forEach((list) => {
+    for (let i = 1; i < list.length; i += 1) {
+      const distance = list[i].odometer - list[i - 1].odometer;
+      if (distance > 0 && list[i].liters > 0) {
+        map.set(list[i].id, (list[i].liters / distance) * 100);
+      }
+    }
+  });
+  return map;
+}
+
+/* ---------------- render ---------------- */
+function renderAll() {
+  const rows = filteredRecords();
+  renderKpis(rows);
+  renderTable(rows);
+  renderBuses(rows);
+  renderDatalists();
+}
+
+function filtersActive() {
+  const { q, type, status, item, itemStatus, from, to } = state.filters;
+  return Boolean(String(q || '').trim() || type || status || item || itemStatus || from || to);
+}
+
+function syncFilterUI() {
+  const bar = $('#filterBar');
+  if (!bar) return;
+  const active = filtersActive();
+  bar.classList.toggle('is-active', active);
+  document.body.classList.toggle('is-filtering', active);
+  $('#filterToggle')?.classList.toggle('active', active);
+  $$('[data-clear-filter]').forEach((chip) => { chip.hidden = !active; });
+  $$('[data-print-filter]').forEach((line) => {
+    line.textContent = active ? filterSummary(state.filters) : '';
+    line.classList.toggle('on', active);
+  });
+  const busesView = document.body.dataset.view === 'buses';
+  const status = $('#gStatus');
+  if (status) status.hidden = !busesView;
+  const item = $('#gItem');
+  const itemStatus = $('#gItemStatus');
+  if (item) item.hidden = !busesView;
+  if (itemStatus) {
+    itemStatus.hidden = !busesView || !state.filters.item;
+    itemStatus.disabled = !state.filters.item;
+    itemStatus.value = state.filters.item ? (state.filters.itemStatus || 'issue') : '';
+  }
+}
+
+function applyFilters() {
+  state.fleetPage = FLEET_PAGE;
+  renderAll();
+  renderInspectionsAll();
+  renderFleet();
+  syncFilterUI();
+}
+
+function clearFilters() {
+  state.filters = { q: '', type: '', status: '', item: '', itemStatus: '', from: '', to: '' };
+  ['#gSearch', '#gType', '#gStatus', '#gItem', '#gItemStatus', '#gFrom', '#gTo'].forEach((selector) => {
+    const el = $(selector);
+    if (el) el.value = '';
+  });
+  applyFilters();
+}
+
+function sum(rows, getter) {
+  return rows.reduce((total, row) => total + (Number(getter(row)) || 0), 0);
+}
+
+function renderKpis(rows) {
+  const host = $('#dieselKpis');
+  if (!host) return;
+  const cards = state.settings.categories.map((category) => {
+    const list = rows.filter((record) => record.type === category.id);
+    return kpiCard({
+      cls: 'kpi-cat',
+      icon: categoryIcon(category),
+      label: category.name,
+      value: nf.format(sum(list, (record) => record.liters)),
+      unit: 'لتر',
+      subHtml: `<span id="kpi-${category.id}-count">${nf.format(list.length)}</span> عملية تعبئة`,
+      id: category.id,
+    });
+  });
+  cards.push(kpiCard({
+    cls: 'kpi-total',
+    icon: KPI_ICONS.drop,
+    label: 'إجمالي الديزل',
+    value: nf.format(sum(rows, (record) => record.liters)),
+    valueId: 'kpiTotalLiters',
+    unit: 'لتر',
+    subHtml: `<span id="kpiTotalCount">${nf.format(rows.length)}</span> عملية في السجل`,
+  }));
+  cards.push(kpiCard({
+    cls: 'kpi-cost',
+    icon: KPI_ICONS.money,
+    label: 'إجمالي التكلفة',
+    value: money.format(sum(rows, (record) => record.total)),
+    valueId: 'kpiCost',
+    unit: state.settings.currency,
+    unitId: 'kpiCurrency',
+    subHtml: 'حسب سعر اللتر لكل عملية',
+  }));
+  host.innerHTML = cards.join('');
+}
+
+function renderTable(rows) {
+  const consumption = consumptionMap();
+  const body = $('#recordsBody');
+
+  body.innerHTML = rows.map((record) => {
+    const photos = record.photos || [];
+    const thumbs = photos.slice(0, 3).map((photo, index) => `
+      <button type="button" data-act="photo" data-id="${record.id}" data-index="${index}" title="${esc(photo.name)}">
+        <img src="${photo.thumb}" alt="">
+      </button>`).join('');
+    const more = photos.length > 3 ? `<span class="more">+${photos.length - 3}</span>` : '';
+    const consumptionValue = consumption.get(record.id);
+
+
+    return `
+      <tr data-id="${record.id}">
+        <td class="date" data-label="التاريخ"${record.user ? ` title="أدخله: ${esc(record.user)}"` : ''}><span dir="ltr">${formatDateTime(record.date)}</span></td>
+        <td data-label="النوع">${categoryChip(record)}</td>
+        <td class="plate" data-label="الوحدة" title="${esc(record.plate)}">${esc(record.plate)}</td>
+        <td data-label="السائق">${record.driver ? esc(record.driver) : '<span class="no-photos">—</span>'}</td>
+        <td class="num strong" data-label="الكمية (لتر)">${nf.format(record.liters)}</td>
+        <td class="num" data-label="الإجمالي">${record.total === null || record.total === undefined ? '—' : money.format(record.total)}</td>
+        <td class="num hide-sm" data-label="العداد (كم)">${record.odometer === null || record.odometer === undefined ? '—' : nf.format(record.odometer)}</td>
+        <td class="num hide-md" data-label="ل/100كم">${consumptionValue ? nf.format(consumptionValue) : '—'}</td>
+        <td data-label="الصور"><div class="cell-photos">${thumbs}${more}${photos.length ? '' : '<span class="no-photos">لا يوجد</span>'}</div></td>
+        <td class="notes" data-label="ملاحظات" title="${esc(record.notes)}">${record.notes ? esc(record.notes) : '—'}</td>
+        <td>
+          <div class="row-actions">
+            <button class="icon-btn" type="button" data-act="edit" data-id="${record.id}" title="تعديل" aria-label="تعديل">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
+            </button>
+            <button class="icon-btn danger" type="button" data-act="delete" data-id="${record.id}" title="حذف" aria-label="حذف">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>
+            </button>
+          </div>
+        </td>
+      </tr>`;
+  }).join('');
+
+  $('#emptyState').hidden = rows.length > 0;
+  $('#recordsTable').hidden = rows.length === 0;
+
+  const foot = $('#recordsFoot');
+  if (rows.length) {
+    foot.innerHTML = `
+      <tr>
+        <td colspan="4">الإجمالي (${nf.format(rows.length)} عملية)</td>
+        <td class="num">${nf.format(sum(rows, (r) => r.liters))}</td>
+        <td class="hide-sm"></td>
+        <td class="num">${money.format(sum(rows, (r) => r.total))}</td>
+        <td colspan="5"></td>
+      </tr>`;
+  } else {
+    foot.innerHTML = '';
+  }
+}
+
+function renderBuses(rows) {
+  const consumption = consumptionMap();
+  const groups = new Map();
+
+  rows.forEach((record) => {
+    if (!groups.has(record.plate)) {
+      groups.set(record.plate, {
+        plate: record.plate,
+        typeName: categoryName(record),
+        type: record.type,
+        count: 0, liters: 0, cost: 0,
+        lastOdometer: null, lastDate: record.date, lastRecord: record, values: [],
+      });
+    }
+    const group = groups.get(record.plate);
+    group.count += 1;
+    group.liters += record.liters || 0;
+    group.cost += record.total || 0;
+    if (compareRecords(record, group.lastRecord) >= 0) {
+      group.lastRecord = record;
+      group.lastDate = record.date;
+      group.typeName = categoryName(record);
+      group.type = record.type;
+      if (record.odometer !== null && record.odometer !== undefined) group.lastOdometer = record.odometer;
+    }
+    const value = consumption.get(record.id);
+    if (value) group.values.push(value);
+  });
+
+  const list = [...groups.values()].sort((a, b) => b.liters - a.liters);
+  const body = $('#busesBody');
+
+  body.innerHTML = list.map((group) => {
+    const average = group.values.length
+      ? group.values.reduce((total, value) => total + value, 0) / group.values.length
+      : null;
+    return `
+      <tr>
+        <td class="plate" data-label="الوحدة" title="${esc(group.plate)}">${esc(group.plate)}</td>
+        <td data-label="النوع">${categoryChip(group)}</td>
+        <td class="num" data-label="عدد العمليات">${nf.format(group.count)}</td>
+        <td class="num strong" data-label="إجمالي اللترات">${nf.format(group.liters)}</td>
+        <td class="num" data-label="إجمالي التكلفة">${group.cost ? money.format(group.cost) : '—'}</td>
+        <td class="num hide-sm" data-label="آخر عداد">${group.lastOdometer === null ? '—' : nf.format(group.lastOdometer)}</td>
+        <td class="hide-sm" data-label="آخر تعبئة"><span dir="ltr">${formatDateTime(group.lastDate)}</span></td>
+        <td class="num hide-md" data-label="متوسط ل/100كم">${average ? nf.format(average) : '—'}</td>
+      </tr>`;
+  }).join('');
+
+  if (!list.length) {
+    body.innerHTML = '<tr><td colspan="8" style="text-align:center;color:#94a3b8;padding:26px">لا توجد بيانات</td></tr>';
+  }
+}
+
+function renderDatalists() {
+  const fill = (id, values) => {
+    $(id).innerHTML = [...new Set(values.filter(Boolean))].map((value) => `<option value="${esc(value)}"></option>`).join('');
+  };
+  fill('#plateList', [...state.records, ...state.inspections].map((record) => record.plate));
+  fill('#driverList', [...state.records, ...state.inspections].map((record) => record.driver));
+  fill('#stationList', state.records.map((record) => record.station));
+}
+
+/* ---------------- bus condition reports ---------------- */
+const INSPECTION_ITEMS = [
+  { key: 'docs', label: 'مطابقة الوثائق' },
+  { key: 'cabin', label: 'تجهيزات المقصورة' },
+  { key: 'safety', label: 'تجهيزات السلامة والطوارئ' },
+  { key: 'lighting', label: 'الإضاءة' },
+  { key: 'lights', label: 'الفوانيس' },
+  { key: 'signal', label: 'الإشارة' },
+  { key: 'horn', label: 'المنبه الصوتي' },
+  { key: 'engine', label: 'المحرك' },
+  { key: 'emissions', label: 'انبعاث الغازات' },
+  { key: 'brakes', label: 'المكابح' },
+  { key: 'steering', label: 'التوجيه' },
+  { key: 'suspension', label: 'التعليق' },
+  { key: 'tires', label: 'الإطارات' },
+  { key: 'transmission', label: 'نقل الحركة' },
+  { key: 'exhaust', label: 'العادم' },
+  { key: 'glass', label: 'زجاج' },
+  { key: 'mirrors', label: 'مرايا' },
+  { key: 'body', label: 'صاج' },
+  { key: 'doors', label: 'الأبواب' },
+  { key: 'bumper', label: 'اكصدام' },
+  { key: 'scratch', label: 'تجريح' },
+];
+
+const ITEM_STATUS = {
+  ok: { label: 'سليم', cls: 'st-ok' },
+  note: { label: 'ملاحظة', cls: 'st-note' },
+  bad: { label: 'تالف', cls: 'st-bad' },
+};
+
+const inspectionDraft = { status: {}, notes: {}, openKey: null };
+
+function resetInspectionDraft(record) {
+  inspectionDraft.status = {};
+  inspectionDraft.notes = {};
+  inspectionDraft.openKey = null;
+  INSPECTION_ITEMS.forEach((item) => {
+    const status = record?.items?.[item.key];
+    inspectionDraft.status[item.key] = ITEM_STATUS[status] ? status : 'ok';
+    const note = record?.itemNotes?.[item.key];
+    if (note) inspectionDraft.notes[item.key] = note;
+  });
+}
+
+function inspectionItemNotes() {
+  const out = {};
+  INSPECTION_ITEMS.forEach((item) => {
+    const note = String(inspectionDraft.notes[item.key] || '').trim();
+    if (note && inspectionDraft.status[item.key] !== 'ok') out[item.key] = note;
+  });
+  return out;
+}
+
+function buildPartsGrid() {
+  $('#partsGrid').innerHTML = INSPECTION_ITEMS.map((item) => {
+    const status = inspectionDraft.status[item.key] || 'ok';
+    const open = inspectionDraft.openKey === item.key && status !== 'ok';
+    return `
+    <div class="part${open ? ' is-open' : ''}" data-key="${item.key}">
+      <span class="part-label">${item.label}</span>
+      <div class="segmented status sm" role="radiogroup" aria-label="${item.label}">
+        ${Object.entries(ITEM_STATUS).map(([value, meta]) => `
+          <label><input type="radio" name="part-${item.key}" value="${value}"${status === value ? ' checked' : ''}><span>${meta.label}</span></label>`).join('')}
+      </div>
+      ${open ? `<input class="part-note" type="text" maxlength="120" placeholder="ملاحظة على ${item.label}…" value="${esc(inspectionDraft.notes[item.key] || '')}" aria-label="ملاحظة ${item.label}">` : ''}
+    </div>`;
+  }).join('');
+}
+
+function overallStatus(items) {
+  const values = Object.values(items || {});
+  if (values.includes('bad')) return 'bad';
+  if (values.includes('note')) return 'note';
+  return 'ok';
+}
+
+function setInspEditing(record) {
+  const form = $('#inspectionForm');
+  state.editingInspId = record ? record.id : null;
+  $('#inspEditBadge').hidden = !record;
+  $('#inspCancelEdit').hidden = !record;
+  $('#inspFormTitle').textContent = record ? 'تعديل بيان حالة' : 'بيان حالة حافلة';
+  $('#inspSave').textContent = record ? 'حفظ التعديلات' : 'حفظ البيان';
+
+  if (!record) {
+    inspectionPhotos.set([]);
+    resetInspectionDraft(null);
+    buildPartsGrid();
+    paintTypeNote('#inspTypeNote', '');
+    return;
+  }
+
+  form.inspPlate.value = record.plate || '';
+  renderInspTypeChips();
+  form.inspDriver.value = record.driver || '';
+  form.inspDate.value = nowInputValue(new Date(record.date));
+  form.inspLiters.value = record.liters ?? '';
+  form.inspOdometer.value = record.dieselOdometer ?? '';
+  form.inspNotes.value = record.notes || '';
+  resetInspectionDraft(record);
+  buildPartsGrid();
+  inspectionPhotos.set(record.photos || []);
+}
+
+function resetInspectionForm() {
+  const form = $('#inspectionForm');
+  form.reset();
+  form.inspDate.value = nowInputValue();
+  setInspEditing(null);
+}
+
+async function saveInspection(event) {
+  event.preventDefault();
+  if (!can('inspect')) {
+    toast('لا تملك صلاحية بيان الحافلات');
+    return;
+  }
+  const form = $('#inspectionForm');
+
+  if (!form.inspPlate.value.trim()) {
+    form.inspPlate.focus();
+    toast('أدخل رقم الحافلة');
+    return;
+  }
+  if (!form.inspDate.value) {
+    form.inspDate.focus();
+    toast('حدد تاريخ البيان');
+    return;
+  }
+
+  const previous = state.editingInspId
+    ? state.inspections.find((record) => record.id === state.editingInspId)
+    : null;
+  const plate = form.inspPlate.value.trim();
+  const type = previous && plateKey(previous.plate) === plateKey(plate)
+    ? previous.type
+    : derivedType(plate);
+  const liters = parseFloat(form.inspLiters.value);
+  const odometer = parseFloat(form.inspOdometer.value);
+  const items = {};
+  INSPECTION_ITEMS.forEach((item) => {
+    items[item.key] = inspectionDraft.status[item.key] || 'ok';
+  });
+  const itemNotes = inspectionItemNotes();
+
+  const record = {
+    id: previous?.id || uid(),
+    type,
+    typeName: categoryOf(type)?.name || '',
+    plate: form.inspPlate.value.trim(),
+    driver: form.inspDriver.value.trim(),
+    date: new Date(form.inspDate.value).toISOString(),
+    liters: Number.isFinite(liters) ? liters : null,
+    dieselOdometer: Number.isFinite(odometer) ? odometer : null,
+    items,
+    itemNotes,
+    notes: form.inspNotes.value.trim(),
+    photos: [],
+    user: previous?.user || currentUserName(),
+    createdAt: previous?.createdAt || new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+  if (previous) record.updatedBy = currentUserName();
+
+  if (previous) {
+    record.visitId = previous.visitId;
+    record.itemPhotos = {};
+    for (const item of INSPECTION_ITEMS) {
+      if (items[item.key] === 'ok') {
+        if (previous.itemPhotos?.[item.key]?.length) await deletePhotos(previous.itemPhotos[item.key]);
+        continue;
+      }
+      if (previous.itemPhotos?.[item.key]?.length) record.itemPhotos[item.key] = previous.itemPhotos[item.key];
+    }
+  }
+
+  try {
+    record.photos = await persistPhotos(inspectionPhotos.photos, previous?.photos);
+    await idb.put('inspections', record);
+    resetInspectionForm();
+    await refresh();
+    toast(previous ? 'تم حفظ التعديلات' : 'تم حفظ بيان الحالة');
+  } catch (error) {
+    console.error(error);
+    toast('تعذر الحفظ — حاول مرة أخرى');
+  }
+}
+
+function filteredInspections() {
+  const { q, type, from, to, status, item, itemStatus } = state.filters;
+  const term = q.trim().toLowerCase();
+  return state.inspections.filter((record) => {
+    if (type && record.type !== type) return false;
+    const key = localDateKey(record.date);
+    if (from && key < from) return false;
+    if (to && key > to) return false;
+    if (status) {
+      const values = Object.values(record.items || {}).filter(Boolean);
+      const has = (value) => values.includes(value);
+      if (status === 'ok' && values.some((value) => value !== 'ok')) return false;
+      if (status === 'note' && !has('note')) return false;
+      if (status === 'bad' && !has('bad')) return false;
+    }
+    if (item) {
+      const value = record.items?.[item] || 'ok';
+      const want = itemStatus || 'issue';
+      if (want === 'issue' && value === 'ok') return false;
+      if (want !== 'issue' && want !== 'all' && value !== want) return false;
+    }
+    if (!term) return true;
+    return [record.plate, record.driver, record.notes, categoryName(record)]
+      .some((value) => String(value || '').toLowerCase().includes(term));
+  });
+}
+
+function buildInspectionsHead() {
+  const table = $('#inspectionsTable');
+  if (!table) return;
+  const cols = table.querySelector('colgroup');
+  const head = table.querySelector('thead tr');
+  if (!cols || !head) return;
+  cols.innerHTML = `<col style="width:88px"><col style="width:102px"><col style="width:82px"><col style="width:70px"><col style="width:70px">`
+    + INSPECTION_ITEMS.map(() => '<col style="width:72px">').join('')
+    + `<col style="width:104px"><col style="width:78px"><col style="width:78px">`;
+  head.innerHTML = `<th>التاريخ</th><th>النوع</th><th>الحافلة</th><th class="num">كمية الديزل</th><th class="num">قراءة العداد</th>`
+    + INSPECTION_ITEMS.map((item) => `<th class="num th-item">${esc(item.label)}</th>`).join('')
+    + `<th class="hide-sm">ملاحظات</th><th>مرفقات</th><th></th>`;
+}
+
+function renderInspectionsAll() {
+  const rows = filteredInspections();
+  const count = (value) => rows.filter((record) => overallStatus(record.items) === value).length;
+
+  $('#kpiInspTotal').textContent = nf.format(rows.length);
+  $('#kpiInspBuses').textContent = nf.format(new Set(rows.map((record) => record.plate)).size);
+  $('#kpiInspOk').textContent = nf.format(count('ok'));
+  $('#kpiInspNote').textContent = nf.format(count('note'));
+  $('#kpiInspBad').textContent = nf.format(count('bad'));
+
+  $('#inspectionsBody').innerHTML = rows.map((record) => {
+    const photos = inspectionPhotosOf(record);
+    const thumbs = photos.slice(0, 3).map((photo, index) => `
+      <button type="button" data-act="iphoto" data-id="${record.id}" data-index="${index}" title="${esc(photo.name)}">
+        <img src="${photo.thumb}" alt="">
+      </button>`).join('');
+    const more = photos.length > 3 ? `<span class="more">+${photos.length - 3}</span>` : '';
+    const focus = state.filters.status;
+    const itemFocus = state.filters.item;
+    const cells = INSPECTION_ITEMS.map((item) => {
+      const value = record.items?.[item.key] || 'ok';
+      const status = ITEM_STATUS[value] || ITEM_STATUS.ok;
+      const flagged = focus && focus !== 'ok' && value === focus;
+      const hit = flagged || itemFocus === item.key ? ' hit' : '';
+      return `<td class="num${hit}" data-label="${item.label}"><span class="st ${status.cls}">${status.label}</span></td>`;
+    }).join('');
+
+    return `
+      <tr data-id="${record.id}">
+        <td class="date" data-label="التاريخ" title="${formatDateTime(record.date)}${record.user ? ` — أدخله: ${esc(record.user)}` : ''}"><span dir="ltr">${formatDate(record.date)}</span></td>
+        <td data-label="النوع">${categoryChip(record)}</td>
+        <td class="plate" data-label="الحافلة" title="${esc(record.plate)}">${esc(record.plate)}</td>
+        <td class="num" data-label="كمية الديزل">${record.liters === null || record.liters === undefined ? '—' : nf.format(record.liters)}</td>
+        <td class="num" data-label="قراءة العداد">${record.dieselOdometer === null || record.dieselOdometer === undefined ? '—' : nf.format(record.dieselOdometer)}</td>
+        ${cells}
+        <td class="notes" data-label="ملاحظات" title="${esc(inspectionNoteText(record))}">${inspectionNoteText(record) ? esc(inspectionNoteText(record)) : '—'}</td>
+        <td data-label="مرفقات"><div class="cell-photos">${thumbs}${more}${photos.length ? '' : '<span class="no-photos">لا يوجد</span>'}</div></td>
+        <td>
+          <div class="row-actions">
+            <button class="icon-btn" type="button" data-act="iedit" data-id="${record.id}" title="تعديل" aria-label="تعديل">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
+            </button>
+            <button class="icon-btn danger" type="button" data-act="idelete" data-id="${record.id}" title="حذف" aria-label="حذف">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>
+            </button>
+          </div>
+        </td>
+      </tr>`;
+  }).join('');
+
+  $('#inspEmptyState').hidden = rows.length > 0;
+  $('#inspectionsTable').hidden = rows.length === 0;
+}
+
+function setView(view) {
+  const target = ['buses', 'visit', 'fleet'].includes(view) ? view : 'diesel';
+  document.body.dataset.view = target;
+  $$('.mod').forEach((button) => {
+    const active = button.dataset.view === target;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-selected', String(active));
+  });
+  $('#viewVisit').hidden = target !== 'visit';
+  $('#viewFleet').hidden = target !== 'fleet';
+  $('#viewDiesel').hidden = target !== 'diesel';
+  $('#viewBuses').hidden = target !== 'buses';
+  localStorage.setItem('diesel.view', target);
+  syncFilterUI();
+  renderViewExport();
+}
+
+/* ---------------- lightbox ---------------- */
+async function openLightbox(record, index, photos) {
+  state.lightbox.record = record;
+  state.lightbox.photos = photos || record.photos || [];
+  state.lightbox.index = index;
+  $('#lightbox').showModal();
+  await showLightboxPhoto();
+}
+
+async function showLightboxPhoto() {
+  const { photos, index, record } = state.lightbox;
+  const photo = photos[index];
+  if (!photo) return;
+  if (state.lightbox.url) URL.revokeObjectURL(state.lightbox.url);
+  const stored = await idb.get('photos', photo.id);
+  if (!stored) {
+    toast('الصورة غير موجودة في التخزين');
+    return;
+  }
+  const url = URL.createObjectURL(stored.blob);
+  state.lightbox.url = url;
+  $('#lbImg').src = url;
+  $('#lbImg').alt = stored.name || 'مرفق';
+  $('#lbCaption').textContent = `${record.plate} — ${categoryName(record)}`;
+  $('#lbCounter').textContent = `${index + 1} / ${photos.length} — ${stored.name || ''}`;
+  $('#lbDownload').href = url;
+  $('#lbDownload').download = `${record.plate}-${index + 1}.jpg`;
+  $('#lbPrev').disabled = photos.length < 2;
+  $('#lbNext').disabled = photos.length < 2;
+}
+
+function closeLightbox() {
+  if (state.lightbox.url) URL.revokeObjectURL(state.lightbox.url);
+  state.lightbox.url = null;
+  $('#lightbox').close();
+}
+
+/* ---------------- toast ---------------- */
+let toastTimer = null;
+function toast(message) {
+  const node = $('#toast');
+  node.textContent = message;
+  node.hidden = false;
+  requestAnimationFrame(() => node.classList.add('show'));
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    node.classList.remove('show');
+    setTimeout(() => { node.hidden = true; }, 220);
+  }, 2600);
+}
+
+/* ---------------- xlsx writer ---------------- */
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(bytes) {
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i += 1) crc = CRC_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function zipStore(files) {
+  const encoder = new TextEncoder();
+  const chunks = [];
+  const central = [];
+  let offset = 0;
+  const now = new Date();
+  const dosTime = ((now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1)) & 0xffff;
+  const dosDate = (((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate()) & 0xffff;
+
+  files.forEach((file) => {
+    const name = encoder.encode(file.name);
+    const data = typeof file.data === 'string' ? encoder.encode(file.data) : file.data;
+    const crc = crc32(data);
+    const localOffset = offset;
+
+    const header = new Uint8Array(30 + name.length);
+    const view = new DataView(header.buffer);
+    view.setUint32(0, 0x04034b50, true);
+    view.setUint16(4, 20, true);
+    view.setUint16(6, 0x0800, true);
+    view.setUint16(8, 0, true);
+    view.setUint16(10, dosTime, true);
+    view.setUint16(12, dosDate, true);
+    view.setUint32(14, crc, true);
+    view.setUint32(18, data.length, true);
+    view.setUint32(22, data.length, true);
+    view.setUint16(26, name.length, true);
+    view.setUint16(28, 0, true);
+    header.set(name, 30);
+
+    chunks.push(header, data);
+    offset += header.length + data.length;
+
+    const centralHeader = new Uint8Array(46 + name.length);
+    const centralView = new DataView(centralHeader.buffer);
+    centralView.setUint32(0, 0x02014b50, true);
+    centralView.setUint16(4, 20, true);
+    centralView.setUint16(6, 20, true);
+    centralView.setUint16(8, 0x0800, true);
+    centralView.setUint16(10, 0, true);
+    centralView.setUint16(12, dosTime, true);
+    centralView.setUint16(14, dosDate, true);
+    centralView.setUint32(16, crc, true);
+    centralView.setUint32(20, data.length, true);
+    centralView.setUint32(24, data.length, true);
+    centralView.setUint16(28, name.length, true);
+    centralView.setUint16(30, 0, true);
+    centralView.setUint16(32, 0, true);
+    centralView.setUint16(34, 0, true);
+    centralView.setUint16(36, 0, true);
+    centralView.setUint32(38, 0, true);
+    centralView.setUint32(42, localOffset, true);
+    centralHeader.set(name, 46);
+    central.push(centralHeader);
+  });
+
+  const centralSize = central.reduce((total, part) => total + part.length, 0);
+  const end = new Uint8Array(22);
+  const endView = new DataView(end.buffer);
+  endView.setUint32(0, 0x06054b50, true);
+  endView.setUint16(8, files.length, true);
+  endView.setUint16(10, files.length, true);
+  endView.setUint32(12, centralSize, true);
+  endView.setUint32(16, offset, true);
+
+  return new Blob([...chunks, ...central, end], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+}
+
+const columnLetter = (index) => {
+  let value = '';
+  let n = index + 1;
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    value = String.fromCharCode(65 + rem) + value;
+    n = Math.floor((n - 1) / 26);
+  }
+  return value;
+};
+
+const xmlEsc = (value) => String(value ?? '')
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+
+function sheetXml(sheet) {
+  const rows = [sheet.header, ...sheet.rows];
+  if (sheet.total) rows.push(sheet.total);
+
+  const sheetRows = rows.map((row, rowIndex) => {
+    const r = rowIndex + 1;
+    const style = rowIndex === 0 ? ' s="1"' : (sheet.total && rowIndex === rows.length - 1 ? ' s="2"' : '');
+    const cells = row.map((value, columnIndex) => {
+      const ref = `${columnLetter(columnIndex)}${r}`;
+      if (value === null || value === undefined || value === '') return `<c r="${ref}"${style}/>`;
+      if (typeof value === 'number' && Number.isFinite(value)) return `<c r="${ref}"${style}><v>${value}</v></c>`;
+      return `<c r="${ref}"${style} t="inlineStr"><is><t xml:space="preserve">${xmlEsc(value)}</t></is></c>`;
+    }).join('');
+    return `<row r="${r}"${rowIndex === 0 ? ' ht="26" customHeight="1"' : ''}>${cells}</row>`;
+  }).join('');
+
+  const cols = sheet.widths.map((width, index) =>
+    `<col min="${index + 1}" max="${index + 1}" width="${width}" customWidth="1"/>`).join('');
+  const lastRef = `${columnLetter(sheet.header.length - 1)}${rows.length}`;
+  const dataRef = `${columnLetter(sheet.header.length - 1)}${sheet.rows.length + 1}`;
+
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<sheetPr><tabColor rgb="FF0E7490"/></sheetPr>
+<dimension ref="A1:${lastRef}"/>
+<sheetViews><sheetView rightToLeft="1" tabSelected="1" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A2" sqref="A2"/></sheetView></sheetViews>
+<sheetFormatPr defaultRowHeight="18"/>
+<cols>${cols}</cols>
+<sheetData>${sheetRows}</sheetData>
+<autoFilter ref="A1:${dataRef}"/>
+</worksheet>`;
+}
+
+function buildXlsx(sheets) {
+  const files = [
+    {
+      name: '[Content_Types].xml',
+      data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="xml" ContentType="application/xml"/>
+<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+${sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}
+<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+</Types>`,
+    },
+    {
+      name: '_rels/.rels',
+      data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`,
+    },
+    {
+      name: 'xl/workbook.xml',
+      data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+<sheets>${sheets.map((sheet, i) => `<sheet name="${xmlEsc(sheet.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets>
+</workbook>`,
+    },
+    {
+      name: 'xl/_rels/workbook.xml.rels',
+      data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}
+<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>`,
+    },
+    {
+      name: 'xl/styles.xml',
+      data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts>
+<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0E7490"/><bgColor indexed="64"/></patternFill></fill></fills>
+<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
+<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="2" fillId="3" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs>
+<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>`,
+    },
+    ...sheets.map((sheet, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: sheetXml(sheet) })),
+  ];
+  return zipStore(files);
+}
+
+function download(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+function dieselDetailSheet(rows, name = 'جرد الديزل') {
+  const consumption = consumptionMap();
+  return {
+    name,
+    widths: [6, 18, 16, 14, 14, 16, 12, 10, 12, 12, 12, 10, 34, 14],
+    header: ['م', 'التاريخ', 'نوع الوحدة', 'رقم الوحدة', 'السائق', 'المحطة', 'كمية الديزل (لتر)',
+      'سعر اللتر', 'الإجمالي', 'قراءة العداد', 'الاستهلاك (ل/100كم)', 'عدد الصور', 'ملاحظات', 'المستخدم'],
+    rows: rows.map((record, index) => [
+      index + 1,
+      formatDateTime(record.date),
+      categoryName(record),
+      record.plate,
+      record.driver || '',
+      record.station || '',
+      record.liters,
+      record.price ?? '',
+      record.total ?? '',
+      record.odometer ?? '',
+      consumption.get(record.id) ? Number(consumption.get(record.id).toFixed(2)) : '',
+      (record.photos || []).length,
+      record.notes || '',
+      record.user || '',
+    ]),
+    total: ['', 'الإجمالي', '', `${rows.length} عملية`, '', '',
+      Number(sum(rows, (r) => r.liters).toFixed(2)), '',
+      Number(sum(rows, (r) => r.total).toFixed(2)), '', '', '', '', ''],
+  };
+}
+
+function dieselSummarySheet(rows) {
+  const consumption = consumptionMap();
+  const groups = new Map();
+  rows.forEach((record) => {
+    if (!groups.has(record.plate)) {
+      groups.set(record.plate, {
+        plate: record.plate, typeName: categoryName(record),
+        count: 0, liters: 0, cost: 0, lastDate: record.date, lastRecord: record, values: [],
+      });
+    }
+    const group = groups.get(record.plate);
+    group.count += 1;
+    group.liters += record.liters || 0;
+    group.cost += record.total || 0;
+    if (compareRecords(record, group.lastRecord) >= 0) {
+      group.lastRecord = record;
+      group.lastDate = record.date;
+      group.typeName = categoryName(record);
+    }
+    const value = consumption.get(record.id);
+    if (value) group.values.push(value);
+  });
+
+  return {
+    name: 'ملخص الوحدات',
+    widths: [16, 16, 12, 16, 16, 14],
+    header: ['رقم الوحدة', 'نوع الوحدة', 'عدد العمليات', 'إجمالي اللترات', 'إجمالي التكلفة', 'متوسط ل/100كم'],
+    rows: [...groups.values()].sort((a, b) => b.liters - a.liters).map((group) => [
+      group.plate,
+      group.typeName,
+      group.count,
+      Number(group.liters.toFixed(2)),
+      Number(group.cost.toFixed(2)),
+      group.values.length ? Number((group.values.reduce((t, v) => t + v, 0) / group.values.length).toFixed(2)) : '',
+    ]),
+  };
+}
+
+function inspectionSheet(rows) {
+  const statusLabel = (value) => (ITEM_STATUS[value] || ITEM_STATUS.ok).label;
+  return {
+    name: 'بيان الحافلات',
+    widths: [6, 18, 16, 14, 14, 12, 12, ...INSPECTION_ITEMS.map(() => 11), 12, 12, 10, 34, 14],
+    header: ['م', 'التاريخ', 'نوع الحافلة', 'رقم الحافلة', 'السائق', 'كمية الديزل (لتر)', 'قراءة العداد (كم)',
+      ...INSPECTION_ITEMS.map((item) => item.label),
+      'عدد الملاحظات', 'عدد الأعطال', 'عدد المرفقات', 'ملاحظات', 'المستخدم'],
+    rows: rows.map((record, index) => {
+      const values = INSPECTION_ITEMS.map((item) => record.items?.[item.key] || 'ok');
+      return [
+        index + 1,
+        formatDateTime(record.date),
+        categoryName(record),
+        record.plate,
+        record.driver || '',
+        record.liters ?? '',
+        record.dieselOdometer ?? '',
+        ...values.map(statusLabel),
+        values.filter((value) => value === 'note').length,
+        values.filter((value) => value === 'bad').length,
+        inspectionPhotosOf(record).length,
+        inspectionNoteText(record),
+        record.user || '',
+      ];
+    }),
+  };
+}
+
+function vehicleSheet(rows) {
+  const stats = visitStatsByPlate();
+  return {
+    name: 'المركبات',
+    widths: [6, 20, 18, 18, 14, 12, 26],
+    header: ['م', 'رقم الحافلة', 'النوع', 'السائق', 'آخر جولة', 'عدد الجولات', 'ملاحظات'],
+    rows: [...rows].sort(compareVehicles).map((vehicle, index) => {
+      const stat = stats.get(vehicle.plateKey);
+      return [
+        index + 1,
+        vehicle.plate,
+        categoryName(vehicle),
+        vehicle.driver || '',
+        stat ? formatDate(stat.date) : '',
+        stat ? stat.count : 0,
+        vehicle.notes || '',
+      ];
+    }),
+  };
+}
+
+function exportExcel() {
+  if (!can('export')) {
+    toast('لا تملك صلاحية التصدير');
+    return;
+  }
+  const dieselRows = filteredRecords();
+  const inspectionRows = filteredInspections();
+  if (!dieselRows.length && !inspectionRows.length) {
+    toast('لا توجد بيانات للتصدير');
+    return;
+  }
+
+  const sheets = [];
+  if (dieselRows.length) sheets.push(dieselDetailSheet(dieselRows), dieselSummarySheet(dieselRows));
+  if (inspectionRows.length) sheets.push(inspectionSheet(inspectionRows));
+
+  download(buildXlsx(sheets), `تقرير-فحص-المركبات-${localDateKey(new Date())}.xlsx`);
+  toast('تم تصدير ملف Excel');
+}
+
+const VIEW_EXPORT = {
+  fleet: { label: 'تصدير المركبات', file: 'المركبات', empty: 'لا توجد مركبات للتصدير' },
+  visit: { label: 'تصدير الجولات', file: 'جولات-الحافلات', empty: 'لا توجد جولات للتصدير' },
+  diesel: { label: 'تصدير الديزل', file: 'جرد-الديزل', empty: 'لا توجد سجلات للتصدير' },
+  buses: { label: 'تصدير البيانات', file: 'بيان-الحافلات', empty: 'لا توجد بيانات للتصدير' },
+};
+
+function activeView() {
+  return document.body.dataset.view || 'fleet';
+}
+
+function renderViewExport() {
+  const view = activeView();
+  const meta = VIEW_EXPORT[view] || VIEW_EXPORT.fleet;
+  const button = $('#btnViewExport');
+  if (!button) return;
+  const label = button.querySelector('.ve-label');
+  if (label) label.textContent = meta.label;
+  button.title = `${meta.label} — Excel`;
+  button.setAttribute('aria-label', meta.label);
+  button.dataset.view = view;
+}
+
+function exportViewExcel() {
+  if (!can('export')) {
+    toast('لا تملك صلاحية التصدير');
+    return;
+  }
+  const view = activeView();
+  const meta = VIEW_EXPORT[view] || VIEW_EXPORT.fleet;
+  const stamp = localDateKey(new Date());
+  let sheets = [];
+
+  if (view === 'fleet') {
+    const rows = filteredVehicles();
+    if (!rows.length) {
+      toast(meta.empty);
+      return;
+    }
+    sheets = [vehicleSheet(rows)];
+  } else if (view === 'visit') {
+    const rows = filteredRecords().filter((record) => record.visitId);
+    if (!rows.length) {
+      toast(meta.empty);
+      return;
+    }
+    sheets = [dieselDetailSheet(rows, 'جولات الحافلات')];
+  } else if (view === 'diesel') {
+    const rows = filteredRecords();
+    if (!rows.length) {
+      toast(meta.empty);
+      return;
+    }
+    sheets = [dieselDetailSheet(rows), dieselSummarySheet(rows)];
+  } else {
+    const rows = filteredInspections();
+    if (!rows.length) {
+      toast(meta.empty);
+      return;
+    }
+    sheets = [inspectionSheet(rows)];
+  }
+
+  download(buildXlsx(sheets), `${meta.file}-${stamp}.xlsx`);
+  toast(`تم ${meta.label.replace('تصدير', 'تصدير')} إلى Excel`);
+}
+
+/* ---------------- pdf report ---------------- */
+function filterSummary(filters) {
+  const parts = [];
+  if (filters.type) parts.push(categoryOf(filters.type)?.name || '');
+  if (filters.status) parts.push(ITEM_STATUS[filters.status]?.label || '');
+  if (filters.item) {
+    const label = INSPECTION_ITEMS.find((item) => item.key === filters.item)?.label || '';
+    const value = filters.itemStatus;
+    const state_ = value === 'issue' ? 'ملاحظة أو تلف' : (value === 'all' ? '' : ITEM_STATUS[value]?.label || '');
+    parts.push(state_ ? `${label}: ${state_}` : label);
+  }
+  if (filters.from) parts.push(`من ${filters.from}`);
+  if (filters.to) parts.push(`إلى ${filters.to}`);
+  if (filters.q) parts.push(`بحث: ${filters.q}`);
+  return parts.filter(Boolean).length ? `تصفية: ${parts.filter(Boolean).join(' — ')}` : 'جميع السجلات';
+}
+
+function pdfShell({ title, subtitle, meta, kpis, table, note }) {
+  return `<div class="rpt">
+    <header class="rpt-head">
+      <div>
+        <div class="rpt-title">${esc(title)}</div>
+        <div class="rpt-sub">${esc(subtitle)}</div>
+      </div>
+      <div class="rpt-meta">${meta}</div>
+    </header>
+    <div class="rpt-kpis">${kpis.map(([label, value, sub]) => `
+      <div class="rpt-kpi"><span>${esc(label)}</span><strong>${value}</strong><small>${esc(sub)}</small></div>`).join('')}
+    </div>
+    <table class="rpt-table${INSPECTION_ITEMS.length > 16 ? ' dense' : ''}">${table}</table>
+    <footer class="rpt-foot"><span>${esc(note)}</span><span dir="ltr">${formatDateTime(new Date())}</span></footer>
+  </div>`;
+}
+
+function thumbsHtml(photos) {
+  const list = (photos || []).slice(0, 3);
+  if (!list.length) return '<span class="rpt-empty">لا يوجد</span>';
+  return `<div class="rpt-thumbs">${list.map((photo) => `<img src="${photo.thumb}" alt="">`).join('')}</div>`;
+}
+
+function buildDieselReport(rows, meta) {
+  const consumption = consumptionMap();
+  const kpis = [
+    ...state.settings.categories.map((category) => {
+      const list = rows.filter((record) => record.type === category.id);
+      return [category.name, `${nf.format(sum(list, (r) => r.liters))} لتر`, `${nf.format(list.length)} عملية`];
+    }),
+    ['إجمالي الديزل', `${nf.format(sum(rows, (r) => r.liters))} لتر`, `${nf.format(rows.length)} عملية`],
+    ['إجمالي التكلفة', `${money.format(sum(rows, (r) => r.total))} ${state.settings.currency}`, 'حسب الأسعار المدخلة'],
+  ];
+
+  const body = rows.map((record, index) => `
+    <tr>
+      <td class="num">${index + 1}</td>
+      <td class="num" dir="ltr">${formatDate(record.date)}</td>
+      <td><span class="rpt-type">${esc(categoryName(record))}</span></td>
+      <td>${esc(record.plate)}</td>
+      <td>${esc(record.driver || '—')}</td>
+      <td class="num">${nf.format(record.liters)}</td>
+      <td class="num">${record.price === null || record.price === undefined ? '—' : nf.format(record.price)}</td>
+      <td class="num">${record.total === null || record.total === undefined ? '—' : money.format(record.total)}</td>
+      <td class="num">${record.odometer === null || record.odometer === undefined ? '—' : nf.format(record.odometer)}</td>
+      <td class="num">${consumption.get(record.id) ? nf.format(consumption.get(record.id)) : '—'}</td>
+      <td>${thumbsHtml(record.photos)}</td>
+      <td>${esc(record.notes || '—')}</td>
+    </tr>`).join('');
+
+  const table = `
+    <thead><tr>
+      <th style="width:26px">م</th>
+      <th style="width:70px">التاريخ</th>
+      <th style="width:76px">النوع</th>
+      <th style="width:74px">الوحدة</th>
+      <th style="width:62px">السائق</th>
+      <th style="width:64px">الكمية (ل)</th>
+      <th style="width:46px">السعر</th>
+      <th style="width:56px">الإجمالي</th>
+      <th style="width:56px">العداد</th>
+      <th style="width:52px">ل/100كم</th>
+      <th style="width:58px">الصور</th>
+      <th>ملاحظات</th>
+    </tr></thead>
+    <tbody>${body}</tbody>
+    <tfoot><tr>
+      <td colspan="5">الإجمالي (${nf.format(rows.length)} عملية)</td>
+      <td class="num">${nf.format(sum(rows, (r) => r.liters))}</td>
+      <td></td>
+      <td class="num">${money.format(sum(rows, (r) => r.total))}</td>
+      <td colspan="4"></td>
+    </tr></tfoot>`;
+
+  return pdfShell({
+    title: 'جرد الديزل',
+    subtitle: `تقرير عمليات تعبئة الوقود — ${nf.format(rows.length)} عملية`,
+    meta,
+    kpis,
+    table,
+    note: 'بيانات محفوظة محليًا في متصفح الجهاز — التقرير للاطلاع والمشاركة.',
+  });
+}
+
+function reportItemLabel(item) {
+  const words = item.label.split(' ');
+  if (words.length < 2) return esc(item.label);
+  const perLine = Math.max(1, Math.ceil(words.length / (item.label.length > 18 ? 3 : 2)));
+  const lines = [];
+  for (let i = 0; i < words.length; i += perLine) lines.push(words.slice(i, i + perLine).join(' '));
+  return lines.map(esc).join('<br>');
+}
+
+function reportItemWidth() {
+  return Math.max(33, Math.min(42, Math.floor(700 / INSPECTION_ITEMS.length)));
+}
+
+function buildBusesReport(rows, meta) {
+  const count = (status) => rows.filter((record) => overallStatus(record.items) === status).length;
+  const kpis = [
+    ['بيانات الحافلات', `${nf.format(rows.length)} بيان`, `${nf.format(new Set(rows.map((r) => r.plate)).size)} حافلة`],
+    ['سليمة بالكامل', `${nf.format(count('ok'))}`, 'كل الأجزاء سليمة'],
+    ['بها ملاحظات فقط', `${nf.format(count('note'))}`, 'ملاحظة بدون أعطال'],
+    ['بها أعطال', `${nf.format(count('bad'))}`, 'تحتاج صيانة'],
+  ];
+
+  const body = rows.map((record, index) => `
+    <tr>
+      <td class="num">${index + 1}</td>
+      <td class="num" dir="ltr">${formatDate(record.date)}</td>
+      <td><span class="rpt-type">${esc(categoryName(record))}</span></td>
+      <td>${esc(record.plate)}</td>
+      <td>${esc(record.driver || '—')}</td>
+      <td class="num">${record.liters === null || record.liters === undefined ? '—' : nf.format(record.liters)}</td>
+      <td class="num">${record.dieselOdometer === null || record.dieselOdometer === undefined ? '—' : nf.format(record.dieselOdometer)}</td>
+      ${INSPECTION_ITEMS.map((item) => {
+        const status = ITEM_STATUS[record.items?.[item.key]] || ITEM_STATUS.ok;
+        return `<td class="num"><span class="rpt-chip ${status.cls.replace('st-', '')}">${status.label}</span></td>`;
+      }).join('')}
+      <td>${esc(inspectionNoteText(record) || '—')}</td>
+      <td>${thumbsHtml(inspectionPhotosOf(record))}</td>
+    </tr>`).join('');
+
+  const table = `
+    <thead><tr>
+      <th style="width:22px">م</th>
+      <th style="width:54px">التاريخ</th>
+      <th style="width:56px">النوع</th>
+      <th style="width:54px">الحافلة</th>
+      <th style="width:44px">السائق</th>
+      <th style="width:44px">الديزل</th>
+      <th style="width:46px">العداد</th>
+      ${INSPECTION_ITEMS.map((item) => `<th class="th-item" style="width:${reportItemWidth()}px">${reportItemLabel(item)}</th>`).join('')}
+      <th>ملاحظات</th>
+      <th style="width:46px">الصور</th>
+    </tr></thead>
+    <tbody>${body}</tbody>`;
+
+  return pdfShell({
+    title: 'بيان الحافلات',
+    subtitle: `تقرير حالة الحافلات — ${nf.format(rows.length)} بيان`,
+    meta,
+    kpis,
+    table,
+    note: 'الحالات: سليم / ملاحظة / تالف — راجع الملاحظات والصور لكل حافلة.',
+  });
+}
+
+async function exportPdf() {
+  if (!can('export')) {
+    toast('لا تملك صلاحية التصدير');
+    return;
+  }
+  if (!window.html2canvas || !window.jspdf?.jsPDF) {
+    toast('مكتبة PDF غير متوفرة');
+    return;
+  }
+
+  const view = document.body.dataset.view === 'buses' ? 'buses' : 'diesel';
+  const rows = view === 'buses' ? filteredInspections() : filteredRecords();
+  if (!rows.length) {
+    toast('لا توجد بيانات للتصدير');
+    return;
+  }
+
+  const button = $('#btnPdf');
+  button.disabled = true;
+  toast('جارٍ إنشاء ملف PDF…');
+  const host = $('#pdfReport');
+  const meta = `<div>تاريخ الإصدار: <span dir="ltr">${formatDateTime(new Date())}</span></div>
+    <div class="meta-filter${filtersActive() ? ' on' : ''}">${esc(filterSummary(state.filters))}</div>`;
+
+  host.innerHTML = view === 'buses' ? buildBusesReport(rows, meta) : buildDieselReport(rows, meta);
+  const report = host.firstElementChild;
+
+  try {
+    await document.fonts?.ready;
+    await Promise.all(Array.from(host.querySelectorAll('img')).map((img) => img.decode?.().catch(() => {})));
+
+    const scale = report.offsetHeight > 9000 ? 1.4 : 2;
+    const canvas = await html2canvas(report, { scale, backgroundColor: '#ffffff', useCORS: true, logging: false });
+    const { jsPDF } = window.jspdf;
+    const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+
+    const margin = 7;
+    const contentWidth = 297 - margin * 2;
+    const contentHeight = 210 - margin * 2;
+    const pxPerMm = canvas.width / contentWidth;
+    const maxSlice = Math.floor(contentHeight * pxPerMm);
+
+    const rect = report.getBoundingClientRect();
+    const ratio = canvas.width / report.offsetWidth;
+    const bounds = Array.from(host.querySelectorAll('tbody tr'))
+      .map((tr) => Math.round((tr.getBoundingClientRect().bottom - rect.top) * ratio))
+      .filter((value) => value > 0);
+
+    const theadEl = host.querySelector('thead');
+    let headCanvas = null;
+    let headHeight = 0;
+    if (theadEl) {
+      headCanvas = await html2canvas(theadEl, { scale, backgroundColor: '#ffffff', logging: false });
+      headHeight = Math.round(headCanvas.height * (canvas.width / headCanvas.width));
+    }
+
+    let y = 0;
+    let page = 0;
+    while (y < canvas.height - 2 && page < 80) {
+      const capacity = page === 0 ? maxSlice : maxSlice - headHeight;
+      let end = Math.min(canvas.height, y + capacity);
+      if (end < canvas.height) {
+        const fit = bounds.filter((value) => value > y + 40 && value <= end).pop();
+        if (fit && fit - y > 80) end = fit;
+      }
+      const slice = document.createElement('canvas');
+      slice.width = canvas.width;
+      slice.height = page === 0 || !headCanvas ? end - y : headHeight + (end - y);
+      const ctx = slice.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, slice.width, slice.height);
+      if (page > 0 && headCanvas) {
+        ctx.drawImage(headCanvas, 0, 0, canvas.width, headHeight);
+        ctx.drawImage(canvas, 0, y, canvas.width, end - y, 0, headHeight, canvas.width, end - y);
+      } else {
+        ctx.drawImage(canvas, 0, y, canvas.width, end - y, 0, 0, canvas.width, end - y);
+      }
+      if (page > 0) pdf.addPage();
+      pdf.addImage(slice.toDataURL('image/jpeg', 0.92), 'JPEG', margin, margin, contentWidth, slice.height / pxPerMm);
+      y = end;
+      page += 1;
+    }
+
+    for (let i = 0; i < page; i += 1) {
+      pdf.setPage(i + 1);
+      pdf.setFontSize(8);
+      pdf.setTextColor(148, 163, 184);
+      pdf.text(`${i + 1} / ${page}`, 297 - 7, 210 - 3, { align: 'right' });
+    }
+
+    pdf.save(`فحص-المركبات-${view === 'buses' ? 'بيان-الحافلات' : 'جرد-الديزل'}-${localDateKey(new Date())}.pdf`);
+    toast('تم إنشاء ملف PDF');
+  } catch (error) {
+    console.error(error);
+    toast('تعذر إنشاء ملف PDF');
+  } finally {
+    host.innerHTML = '';
+    button.disabled = false;
+  }
+}
+
+/* ---------------- backup / restore ---------------- */
+async function exportBackup() {
+  if (!can('export')) {
+    toast('لا تملك صلاحية التصدير');
+    return;
+  }
+  toast('جارٍ تجهيز النسخة الاحتياطية…');
+  const photos = {};
+  for (const record of [...state.records, ...state.inspections]) {
+    for (const photo of (record.items ? inspectionPhotosOf(record) : record.photos || [])) {
+      if (photos[photo.id]) continue;
+      const stored = await idb.get('photos', photo.id);
+      if (stored) photos[photo.id] = { name: stored.name, data: await blobToDataURL(stored.blob) };
+    }
+  }
+  const payload = {
+    app: 'diesel-inventory', version: 3,
+    exportedAt: new Date().toISOString(),
+    settings: state.settings,
+    records: state.records,
+    inspections: state.inspections,
+    vehicles: state.vehicles,
+    photos,
+  };
+  download(new Blob([JSON.stringify(payload)], { type: 'application/json' }),
+    `نسخة-فحص-المركبات-${localDateKey(new Date())}.json`);
+  toast('تم إنشاء النسخة الاحتياطية');
+}
+
+async function importBackup(file) {
+  if (!can('restore')) {
+    toast('لا تملك صلاحية الاستعادة');
+    return;
+  }
+  try {
+    const payload = JSON.parse(await file.text());
+    if (!payload || !Array.isArray(payload.records)) throw new Error('ملف غير صالح');
+    const inspectionCount = Array.isArray(payload.inspections) ? payload.inspections.length : 0;
+    const vehicleCount = Array.isArray(payload.vehicles) ? payload.vehicles.length : 0;
+    const message = `سيتم استبدال البيانات الحالية بـ ${payload.records.length} سجل ديزل و${inspectionCount} بيان حالة و${vehicleCount} مركبة. متابعة؟`;
+    if (!confirm(message)) return;
+
+    await idb.clear('records');
+    await idb.clear('photos');
+    await idb.clear('inspections');
+    for (const [id, photo] of Object.entries(payload.photos || {})) {
+      if (!photo?.data) continue;
+      await idb.put('photos', { id, blob: dataURLToBlob(photo.data), name: photo.name || 'صورة' });
+    }
+    for (const record of payload.records) await idb.put('records', record);
+    for (const record of payload.inspections || []) await idb.put('inspections', record);
+    if (Array.isArray(payload.vehicles)) {
+      await idb.clear('vehicles');
+      for (const vehicle of payload.vehicles) await idb.put('vehicles', vehicle);
+    }
+    if (payload.settings) {
+      const incoming = payload.settings;
+      if (Array.isArray(incoming.categories) && incoming.categories.length) {
+        state.settings = {
+          categories: incoming.categories,
+          currency: incoming.currency || state.settings.currency,
+          price: Number.isFinite(incoming.price) && incoming.price > 0 ? incoming.price : state.settings.price,
+        };
+      } else {
+        state.settings.categories = state.settings.categories.map((category) => {
+          if (category.id === 'A' && incoming.A) return { ...category, name: incoming.A };
+          if (category.id === 'B' && incoming.B) return { ...category, name: incoming.B };
+          return category;
+        });
+        state.settings.currency = incoming.currency || state.settings.currency;
+      }
+      saveSettings();
+      applySettings();
+    }
+    resetForm();
+    resetInspectionForm();
+    await refresh();
+    toast('تمت استعادة النسخة الاحتياطية');
+  } catch (error) {
+    console.error(error);
+    toast('تعذرت الاستعادة — تأكد من الملف');
+  }
+}
+
+/* ---------------- events ---------------- */
+function wireEvents() {
+  const form = $('#entryForm');
+
+  form.addEventListener('submit', saveRecord);
+  $('#plate').addEventListener('input', renderTypeChips);
+  $('#inspPlate').addEventListener('input', renderInspTypeChips);
+  $('#liters').addEventListener('input', updateTotal);
+  $('#visitLiters').addEventListener('input', () => {
+    if (visit.step === 3) renderVisitSummary();
+  });
+  $('#globalPrice').addEventListener('input', onPriceInput);
+  $('#btnReset').addEventListener('click', resetForm);
+  $('#btnCancelEdit').addEventListener('click', () => {
+    resetForm();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+
+  // table actions
+  $('#recordsBody').addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-act]');
+    if (!button) return;
+    const record = state.records.find((item) => item.id === button.dataset.id);
+    if (!record) return;
+
+    if (button.dataset.act === 'edit') {
+      if (!can('edit')) {
+        toast('لا تملك صلاحية التعديل');
+        return;
+      }
+      setEditing(record);
+      $('#entryForm').closest('.card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      $('#plate').focus({ preventScroll: true });
+    } else if (button.dataset.act === 'delete') {
+      if (!can('delete')) {
+        toast('لا تملك صلاحية الحذف');
+        return;
+      }
+      const label = `${record.plate} — ${formatDateTime(record.date)}`;
+      if (!confirm(`حذف عملية ${label}؟\nسيتم حذف صورها أيضًا.`)) return;
+      for (const photo of record.photos || []) await idb.del('photos', photo.id);
+      await idb.del('records', record.id);
+      if (state.editingId === record.id) resetForm();
+      await refresh();
+      toast('تم الحذف');
+    } else if (button.dataset.act === 'photo') {
+      await openLightbox(record, Number(button.dataset.index), inspectionPhotosOf(record));
+    }
+  });
+
+  // global filters (all screens + reports)
+  let filterTimer = null;
+  $('#gSearch').addEventListener('input', (event) => {
+    clearTimeout(filterTimer);
+    filterTimer = setTimeout(() => {
+      state.filters.q = event.target.value;
+      applyFilters();
+    }, 140);
+  });
+  $('#gType').addEventListener('change', (event) => {
+    state.filters.type = event.target.value;
+    applyFilters();
+  });
+  $('#gStatus').addEventListener('change', (event) => {
+    state.filters.status = event.target.value;
+    applyFilters();
+  });
+  $('#gItem').addEventListener('change', (event) => {
+    state.filters.item = event.target.value;
+    state.filters.itemStatus = state.filters.item ? (state.filters.itemStatus || 'issue') : '';
+    applyFilters();
+  });
+  $('#gItemStatus').addEventListener('change', (event) => {
+    state.filters.itemStatus = event.target.value;
+    applyFilters();
+  });
+  $('#gFrom').addEventListener('change', (event) => {
+    state.filters.from = event.target.value;
+    applyFilters();
+  });
+  $('#gTo').addEventListener('change', (event) => {
+    state.filters.to = event.target.value;
+    applyFilters();
+  });
+  $('#gClear').addEventListener('click', clearFilters);
+  $$('[data-clear-filter]').forEach((chip) => chip.addEventListener('click', clearFilters));
+  $('#filterToggle').addEventListener('click', () => {
+    const bar = $('#filterBar');
+    bar.classList.toggle('open');
+    $('#filterToggle').setAttribute('aria-expanded', String(bar.classList.contains('open')));
+  });
+
+  // tabs
+  $$('.tab').forEach((tab) => tab.addEventListener('click', () => {
+    state.tab = tab.dataset.tab;
+    $$('.tab').forEach((item) => {
+      item.classList.toggle('active', item === tab);
+      item.setAttribute('aria-selected', String(item === tab));
+    });
+    $('#tabRecords').hidden = state.tab !== 'records';
+    $('#tabBuses').hidden = state.tab !== 'buses';
+  }));
+
+  // lightbox
+  $('#lbClose').addEventListener('click', closeLightbox);
+  $('#lightbox').addEventListener('close', () => {
+    if (state.lightbox.url) URL.revokeObjectURL(state.lightbox.url);
+    state.lightbox.url = null;
+  });
+  $('#lbPrev').addEventListener('click', async () => {
+    const { photos } = state.lightbox;
+    state.lightbox.index = (state.lightbox.index - 1 + photos.length) % photos.length;
+    await showLightboxPhoto();
+  });
+  $('#lbNext').addEventListener('click', async () => {
+    const { photos } = state.lightbox;
+    state.lightbox.index = (state.lightbox.index + 1) % photos.length;
+    await showLightboxPhoto();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (!$('#lightbox').open) return;
+    if (event.key === 'ArrowLeft') $('#lbNext').click();
+    if (event.key === 'ArrowRight') $('#lbPrev').click();
+  });
+
+  // settings
+  $('#btnSettings').addEventListener('click', () => {
+    if (!can('settings')) {
+      toast('لا تملك صلاحية الإعدادات');
+      return;
+    }
+    renderSettingsCategories();
+    $('#currency').value = state.settings.currency;
+    $('#settingsDialog').showModal();
+  });
+
+  $('#btnAddCat').addEventListener('click', () => {
+    const row = document.createElement('div');
+    row.className = 'cat-row';
+    row.dataset.id = uid();
+    row.innerHTML = `<input class="cat-name" type="text" maxlength="30" placeholder="اسم الوحدة" aria-label="اسم الوحدة" required>
+      <label class="cat-bus"><input type="checkbox"> حافلة</label>
+      <button class="icon-btn danger" type="button" data-act="del-cat" aria-label="حذف الوحدة" title="حذف">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>
+      </button>`;
+    $('#catList').appendChild(row);
+    row.querySelector('.cat-name').focus();
+  });
+
+  $('#catList').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-act="del-cat"]');
+    if (!button) return;
+    if ($$('#catList .cat-row').length === 1) {
+      toast('يجب أن تبقى وحدة واحدة على الأقل');
+      return;
+    }
+    button.closest('.cat-row').remove();
+  });
+
+  $('#settingsForm').addEventListener('submit', (event) => {
+    if (event.submitter?.value !== 'save') return;
+    const rows = $$('#catList .cat-row');
+    const categories = rows.map((row) => ({
+      id: row.dataset.id || uid(),
+      name: $('.cat-name', row).value.trim(),
+      bus: $('input[type="checkbox"]', row).checked,
+    }));
+    if (!categories.length || categories.some((category) => !category.name)) {
+      event.preventDefault();
+      toast('أدخل اسمًا لكل وحدة');
+      return;
+    }
+    state.settings = {
+      categories,
+      currency: $('#currency').value.trim() || 'ر.س',
+      price: state.settings.price,
+    };
+    saveSettings();
+    applySettings();
+    renderAll();
+    renderInspectionsAll();
+    toast('تم حفظ الإعدادات');
+  });
+
+  // navigation
+  $$('.mod').forEach((button) => button.addEventListener('click', () => setView(button.dataset.view)));
+  $('#btnViewExport')?.addEventListener('click', exportViewExcel);
+
+  // inspection form
+  $('#inspectionForm').addEventListener('submit', saveInspection);
+  $('#partsGrid').addEventListener('change', (event) => {
+    const part = event.target.closest('.part');
+    if (!part || !event.target.name?.startsWith('part-')) return;
+    const key = part.dataset.key;
+    const value = event.target.value;
+    if (!ITEM_STATUS[value]) return;
+    inspectionDraft.status[key] = value;
+    if (value === 'ok') {
+      delete inspectionDraft.notes[key];
+      if (inspectionDraft.openKey === key) inspectionDraft.openKey = null;
+    } else {
+      inspectionDraft.openKey = key;
+    }
+    buildPartsGrid();
+    if (value !== 'ok') {
+      $(`#partsGrid .part[data-key="${key}"] .part-note`)?.focus({ preventScroll: true });
+    }
+  });
+  $('#partsGrid').addEventListener('click', (event) => {
+    const part = event.target.closest('.part');
+    const label = event.target.closest('.segmented label');
+    if (!part || !label) return;
+    const value = label.querySelector('input')?.value;
+    if (!value || value === 'ok' || inspectionDraft.status[part.dataset.key] !== value) return;
+    inspectionDraft.openKey = inspectionDraft.openKey === part.dataset.key ? null : part.dataset.key;
+    buildPartsGrid();
+  });
+  $('#partsGrid').addEventListener('input', (event) => {
+    if (!event.target.classList.contains('part-note')) return;
+    const part = event.target.closest('.part');
+    if (part) inspectionDraft.notes[part.dataset.key] = event.target.value;
+  });
+  $('#inspReset').addEventListener('click', resetInspectionForm);
+  $('#inspCancelEdit').addEventListener('click', () => {
+    resetInspectionForm();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+
+  $('#inspectionsBody').addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-act]');
+    if (!button) return;
+    const record = state.inspections.find((item) => item.id === button.dataset.id);
+    if (!record) return;
+
+    if (button.dataset.act === 'iedit') {
+      if (!can('inspect') && !can('edit')) {
+        toast('لا تملك صلاحية التعديل');
+        return;
+      }
+      setInspEditing(record);
+      $('#inspectionForm').closest('.card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      $('#inspPlate').focus({ preventScroll: true });
+    } else if (button.dataset.act === 'idelete') {
+      if (!can('delete')) {
+        toast('لا تملك صلاحية الحذف');
+        return;
+      }
+      if (!confirm(`حذف بيان ${record.plate} — ${formatDateTime(record.date)}؟\nسيتم حذف صوره أيضًا.`)) return;
+      await deletePhotos(inspectionPhotosOf(record));
+      await idb.del('inspections', record.id);
+      if (state.editingInspId === record.id) resetInspectionForm();
+      await refresh();
+      toast('تم الحذف');
+    } else if (button.dataset.act === 'iphoto') {
+      await openLightbox(record, Number(button.dataset.index));
+    }
+  });
+
+
+  // export / backup / print
+  $('#btnExport').addEventListener('click', exportExcel);
+  $('#btnPdf').addEventListener('click', exportPdf);
+  $('#btnBackup').addEventListener('click', exportBackup);
+  $('#btnRestore').addEventListener('click', () => $('#fileRestore').click());
+  $('#fileRestore').addEventListener('change', async (event) => {
+    const file = event.target.files?.[0];
+    if (file) await importBackup(file);
+    event.target.value = '';
+  });
+  $('#btnPrint').addEventListener('click', () => {
+    closeDrawer();
+    setTimeout(() => window.print(), 80);
+  });
+}
+
+/* ---------------- visit wizard ---------------- */
+const MAX_PART_PHOTOS = 3;
+
+const visit = {
+  step: 1,
+  type: '',
+  odometerPhoto: null,
+  parts: {},
+};
+
+function itemPhotosOf(record) {
+  const result = [];
+  Object.values(record.itemPhotos || {}).forEach((list) => {
+    (list || []).forEach((photo) => result.push(photo));
+  });
+  return result;
+}
+
+function inspectionPhotosOf(record) {
+  return [...(record.photos || []), ...itemPhotosOf(record)];
+}
+
+function inspectionNoteText(record) {
+  const parts = INSPECTION_ITEMS
+    .filter((item) => record.itemNotes?.[item.key])
+    .map((item) => `${item.label}: ${record.itemNotes[item.key]}`);
+  return [record.notes, ...parts].filter(Boolean).join(' | ');
+}
+
+function resetVisitState(keepType) {
+  const list = state.settings.categories;
+  visit.step = 1;
+  visit.type = list.some((category) => category.id === keepType) ? keepType : list[0]?.id || '';
+  visit.keepType = keepType || '';
+  visit.odometerPhoto = null;
+  visit.parts = Object.fromEntries(
+    INSPECTION_ITEMS.map((item) => [item.key, { status: 'ok', note: '', photos: [] }]),
+  );
+  $('#visitPlate').value = '';
+  $('#visitDriver').value = '';
+  $('#visitLiters').value = '';
+  $('#visitOdometer').value = '';
+  $('#visitNotes').value = '';
+  $('#visitInspNotes').value = '';
+  visit.dateManual = false;
+  $('#visitDate').value = nowInputValue();
+  const hint = $('#visitDateHint');
+  if (hint) {
+    hint.textContent = 'تلقائي';
+    hint.classList.remove('manual');
+  }
+  const label = $('#visitDateLabel');
+  if (label) label.textContent = `اليوم: ${formatDate(new Date())}`;
+  renderVisitTypeChips();
+  renderVisitParts();
+  renderOdoPreview();
+  setVisitStep(1, false);
+}
+
+function renderVisitTypeChips() {
+  const plate = $('#visitPlate')?.value || '';
+  visit.type = derivedType(plate);
+  paintTypeNote('#visitTypeNote', plate);
+}
+
+function renderVisitParts() {
+  const host = $('#visitParts');
+  if (!host) return;
+  host.innerHTML = INSPECTION_ITEMS.map((item) => {
+    const part = visit.parts[item.key];
+    const flagged = part.status !== 'ok';
+    const buttons = ['ok', 'note', 'bad'].map((value) => `
+      <label><input type="radio" name="vp-${item.key}" value="${value}"${part.status === value ? ' checked' : ''}><span>${ITEM_STATUS[value].label}</span></label>`).join('');
+    const thumbs = part.photos.map((photo, index) => `
+      <figure><img src="${photo.thumb}" alt=""><button class="del" type="button" data-index="${index}" aria-label="حذف الصورة">×</button></figure>`).join('');
+    const bad = part.status === 'bad';
+    return `<div class="vpart${flagged ? ' flagged' : ''}${bad ? ' bad' : ''}" data-vpart="${item.key}">
+      <div class="vpart-head">
+        <strong>${item.label}</strong>
+        <div class="segmented sm status" role="radiogroup" aria-label="${item.label}">${buttons}</div>
+      </div>
+      <div class="vpart-detail"${flagged ? '' : ' hidden'}>
+        <input class="vpart-note" type="text" maxlength="120" placeholder="وصف الضرر…" value="${esc(part.note)}">
+        <div class="vpart-photos">${thumbs}</div>
+        <div class="vpart-actions">
+          <button class="btn ghost sm part-add" type="button">إضافة صورة للضرر</button>
+          <span class="muted" style="font-size:11.5px">${part.photos.length} / ${MAX_PART_PHOTOS}</span>
+        </div>
+        <input class="vpart-file" type="file" accept="image/*" capture="environment" hidden>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function renderOdoPreview() {
+  const box = $('#visitOdoPreview');
+  const clear = $('#visitOdoClear');
+  if (!box || !clear) return;
+  if (!visit.odometerPhoto) {
+    box.innerHTML = '<span class="shot-empty">لم تُضف صورة بعد</span>';
+    clear.hidden = true;
+    return;
+  }
+  box.innerHTML = `<img src="${visit.odometerPhoto.thumb}" alt="صورة العداد">`;
+  clear.hidden = false;
+}
+
+async function handleOdoFile(file) {
+  if (!file || !file.type.startsWith('image/')) return;
+  try {
+    visit.odometerPhoto = await processImage(file);
+    renderOdoPreview();
+  } catch (error) {
+    console.error(error);
+    toast('تعذر معالجة الصورة');
+  }
+}
+
+async function addPartPhotos(key, fileList) {
+  const part = visit.parts[key];
+  const files = Array.from(fileList || []).filter((file) => file.type.startsWith('image/'));
+  for (const file of files) {
+    if (part.photos.length >= MAX_PART_PHOTOS) {
+      toast(`الحد الأقصى ${MAX_PART_PHOTOS} صور للجزء`);
+      break;
+    }
+    try {
+      part.photos.push(await processImage(file));
+    } catch (error) {
+      console.error(error);
+      toast('تعذر معالجة الصورة');
+    }
+  }
+  renderVisitParts();
+}
+
+function setVisitStep(step, scroll = true) {
+  visit.step = step;
+  [1, 2, 3].forEach((index) => {
+    const panel = $(`#visitStep${index}`);
+    if (panel) panel.hidden = index !== step;
+  });
+  $$('#visitStepper li').forEach((li) => {
+    const index = Number(li.dataset.step);
+    li.classList.toggle('on', index === step);
+    li.classList.toggle('done', index < step);
+  });
+  if (step === 3) renderVisitSummary();
+  if (scroll) {
+    const card = $('#viewVisit .visit');
+    const header = $('.topbar');
+    if (card) {
+      const offset = (header?.getBoundingClientRect().height || 0) + 14;
+      window.scrollTo({ top: card.getBoundingClientRect().top + window.scrollY - offset, behavior: 'smooth' });
+    }
+  }
+}
+
+function visitTotals() {
+  const liters = parseFloat($('#visitLiters').value) || 0;
+  const price = globalPrice();
+  return {
+    liters,
+    price,
+    total: price === null ? null : Math.round(liters * price * 100) / 100,
+  };
+}
+
+function renderVisitSummary() {
+  const host = $('#visitSummary');
+  if (!host) return;
+  const { liters, total } = visitTotals();
+  const odometerValue = $('#visitOdometer').value;
+  const flagged = INSPECTION_ITEMS.filter((item) => visit.parts[item.key].status !== 'ok');
+  const rows = flagged.map((item) => {
+    const part = visit.parts[item.key];
+    const status = ITEM_STATUS[part.status];
+    return `<div class="sp-row">
+      <span class="st ${status.cls}">${status.label}</span>
+      <strong>${item.label}</strong>
+      <span class="v-meta">${esc(part.note || '')}</span>
+      <span class="v-meta">${part.photos.length ? `${part.photos.length} صورة` : ''}</span>
+    </div>`;
+  }).join('');
+
+  host.innerHTML = `
+    <div class="summary-grid">
+      <div><span>الحافلة</span><strong>${esc($('#visitPlate').value.trim() || '—')}</strong></div>
+      <div><span>النوع</span><strong>${esc(categoryOf(visit.type)?.name || '—')}</strong></div>
+      <div><span>الديزل</span><strong>${liters > 0 ? `${nf.format(liters)} لتر` : 'لم يُسجّل'}</strong></div>
+      <div><span>الإجمالي</span><strong>${total === null ? '—' : `${money.format(total)} ${state.settings.currency}`}</strong></div>
+      <div><span>العداد</span><strong>${odometerValue === '' ? '—' : nf.format(parseFloat(odometerValue))}</strong></div>
+      <div><span>صورة العداد</span><strong>${visit.odometerPhoto ? 'مرفقة ✓' : 'غير مرفقة'}</strong></div>
+    </div>
+    <div class="summary-parts">
+      <p class="v-meta">وقت الجولة: ${formatDateTime(visit.dateManual && $('#visitDate').value ? new Date($('#visitDate').value).toISOString() : new Date().toISOString())}</p>
+      ${$('#visitNotes').value.trim() ? `<p class="v-meta">ملاحظات التعبئة: ${esc($('#visitNotes').value.trim())}</p>` : ''}
+      ${flagged.length ? rows : '<p class="muted">كل الأجزاء سليمة ✓</p>'}
+      ${$('#visitInspNotes').value.trim() ? `<p class="v-meta">ملاحظة عامة: ${esc($('#visitInspNotes').value.trim())}</p>` : ''}
+    </div>`;
+}
+
+async function saveVisit() {
+  if (!can('add')) {
+    toast('لا تملك صلاحية الإضافة');
+    return;
+  }
+  const plate = $('#visitPlate').value.trim();
+  const { liters, price, total } = visitTotals();
+  const hasDiesel = liters > 0;
+  if (!plate) {
+    setVisitStep(1);
+    $('#visitPlate').focus();
+    toast('أدخل رقم الحافلة للحفظ');
+    return;
+  }
+
+  const button = $('#visitSave');
+  button.disabled = true;
+  button.textContent = 'جارٍ الحفظ…';
+  try {
+    const visitId = uid();
+    const dateISO = new Date(visit.dateManual && $('#visitDate').value ? $('#visitDate').value : Date.now()).toISOString();
+    const odometerValue = $('#visitOdometer').value;
+    const odometer = odometerValue === '' ? null : parseFloat(odometerValue);
+    const photos = await persistPhotos(visit.odometerPhoto ? [visit.odometerPhoto] : [], []);
+
+    const record = {
+      id: uid(),
+      visitId,
+      type: visit.type,
+      typeName: categoryOf(visit.type)?.name || '',
+      plate,
+      driver: $('#visitDriver').value.trim(),
+      station: '',
+      date: dateISO,
+      liters,
+      price,
+      total,
+      odometer: Number.isFinite(odometer) ? odometer : null,
+      notes: $('#visitNotes').value.trim(),
+      photos,
+      user: currentUserName(),
+      createdAt: new Date().toISOString(),
+    };
+    if (hasDiesel) await idb.put('records', record);
+
+    const items = {};
+    const itemNotes = {};
+    const itemPhotos = {};
+    for (const item of INSPECTION_ITEMS) {
+      const part = visit.parts[item.key];
+      items[item.key] = part.status;
+      if (part.status === 'ok') continue;
+      if (part.note.trim()) itemNotes[item.key] = part.note.trim();
+      if (part.photos.length) itemPhotos[item.key] = await persistPhotos(part.photos, []);
+    }
+
+    await idb.put('inspections', {
+      id: uid(),
+      visitId,
+      type: visit.type,
+      typeName: record.typeName,
+      plate,
+      driver: record.driver,
+      date: dateISO,
+      liters: record.liters,
+      dieselOdometer: record.odometer,
+      items,
+      itemNotes,
+      itemPhotos,
+      notes: $('#visitInspNotes').value.trim(),
+      photos: [],
+      user: currentUserName(),
+      createdAt: new Date().toISOString(),
+    });
+
+    await upsertVehicle(plate, visit.type, record.driver);
+    const keptType = visit.type;
+    await refresh();
+    resetVisitState(keptType);
+    const banner = $('#visitSaved');
+    banner.innerHTML = `<strong>تم حفظ جولة الحافلة ${esc(plate)}</strong><span>${hasDiesel ? 'يمكنك بدء جولة جديدة الآن' : 'حُفظت بدون كمية ديزل — يمكنك بدء جولة جديدة'}</span>`;
+    banner.hidden = false;
+    toast(hasDiesel ? `تم حفظ جولة الحافلة ${plate}` : `تم حفظ جولة الحافلة ${plate} — بدون كمية ديزل`);
+  } catch (error) {
+    console.error(error);
+    toast('تعذر حفظ الجولة');
+  } finally {
+    button.disabled = false;
+    button.textContent = 'حفظ الجولة';
+  }
+}
+
+function visitPairs() {
+  const byVisit = new Map();
+  state.records.forEach((record) => {
+    if (record.visitId) byVisit.set(record.visitId, record);
+  });
+  return state.inspections
+    .filter((record) => record.visitId)
+    .map((inspection) => ({ inspection, diesel: byVisit.get(inspection.visitId) || null }))
+    .sort((a, b) => new Date(b.inspection.date) - new Date(a.inspection.date));
+}
+
+function renderTodayVisits() {
+  const list = $('#visitTodayList');
+  if (!list) return;
+  const today = localDateKey(new Date().toISOString());
+  const rows = visitPairs().filter(({ inspection }) => localDateKey(inspection.date) === today);
+  $('#visitTodayCount').textContent = rows.length ? `${nf.format(rows.length)} جولة` : '';
+  if (!rows.length) {
+    list.innerHTML = `<p class="visit-empty">${can('add') ? 'لا توجد جولات اليوم بعد — ابدأ بجولة جديدة من الأعلى.' : 'لا توجد جولات مسجّلة اليوم.'}</p>`;
+    return;
+  }
+  list.innerHTML = rows.map(({ inspection, diesel }) => {
+    const status = ITEM_STATUS[overallStatus(inspection.items)];
+    const photoCount = inspectionPhotosOf(inspection).length + (diesel?.photos?.length || 0);
+    return `<div class="visit-row">
+      <span class="v-time" dir="ltr">${formatTime(inspection.date)}</span>
+      <span class="v-plate">${esc(inspection.plate)}</span>
+      ${categoryChip(inspection)}
+      <span class="v-meta">${diesel ? `${nf.format(diesel.liters)} لتر` : '—'}</span>
+      <span class="st ${status.cls}">${status.label}</span>
+      <span class="v-meta">${photoCount} صورة</span>
+      <span class="v-spacer"></span>
+      <button class="btn ghost sm" type="button" data-act="visit-view" data-id="${inspection.id}">تفاصيل</button>
+    </div>`;
+  }).join('');
+}
+
+function openVisitDetails(id) {
+  const inspection = state.inspections.find((record) => record.id === id);
+  if (!inspection) return;
+  const diesel = state.records.find((record) => record.visitId === inspection.visitId) || null;
+  const status = ITEM_STATUS[overallStatus(inspection.items)];
+  const partRows = INSPECTION_ITEMS.map((item) => {
+    const value = inspection.items?.[item.key] || 'ok';
+    const partStatus = ITEM_STATUS[value];
+    const photos = inspection.itemPhotos?.[item.key] || [];
+    return `<div class="sp-row">
+      <span class="st ${partStatus.cls}">${partStatus.label}</span>
+      <strong>${item.label}</strong>
+      <span class="v-meta">${esc(inspection.itemNotes?.[item.key] || '')}</span>
+      <span class="v-meta">${photos.length ? `${photos.length} صورة` : ''}</span>
+    </div>`;
+  }).join('');
+  const photos = [...(diesel?.photos || []), ...inspectionPhotosOf(inspection)];
+  const gallery = photos.length ? `<div class="summary-gallery">${photos.map((photo, index) => `
+    <button type="button" data-act="visit-photo" data-id="${inspection.id}" data-index="${index}">
+      <img src="${photo.thumb}" alt="">
+    </button>`).join('')}</div>` : '';
+
+  $('#visitDialogBody').innerHTML = `
+    <div class="summary-grid">
+      <div><span>الحافلة</span><strong>${esc(inspection.plate)}</strong></div>
+      <div><span>الوقت</span><strong dir="ltr">${formatDateTime(inspection.date)}</strong></div>
+      <div><span>الديزل</span><strong>${diesel ? `${nf.format(diesel.liters)} لتر` : '—'}</strong></div>
+      <div><span>التكلفة</span><strong>${diesel?.total ? `${money.format(diesel.total)} ${state.settings.currency}` : '—'}</strong></div>
+      <div><span>العداد</span><strong>${inspection.dieselOdometer === null || inspection.dieselOdometer === undefined ? '—' : nf.format(inspection.dieselOdometer)}</strong></div>
+      <div><span>الحالة</span><strong><span class="st ${status.cls}">${status.label}</span></strong></div>
+    </div>
+    <div class="summary-parts">${partRows}</div>
+    ${gallery}`;
+  $('#visitDialog').showModal();
+}
+
+function wireVisit() {
+  $('#visitDate').addEventListener('input', () => {
+    visit.dateManual = true;
+    const hint = $('#visitDateHint');
+    if (hint) {
+      hint.textContent = 'معدّل يدويًا';
+      hint.classList.add('manual');
+    }
+  });
+  setInterval(() => {
+    const input = $('#visitDate');
+    if (!input || visit.dateManual || document.hidden || !$('#viewVisit')?.offsetParent) return;
+    input.value = nowInputValue();
+  }, 30000);
+  $('#visitNext1').addEventListener('click', () => {
+    $('#visitSaved').hidden = true;
+    visit.type = derivedType($('#visitPlate').value);
+    const plate = $('#visitPlate').value.trim();
+    const missing = [];
+    if (!plate) missing.push('رقم الحافلة غير مُدخل');
+    if (!(parseFloat($('#visitLiters').value) > 0)) missing.push('كمية الديزل غير مُدخلة');
+    if (missing.length) {
+      const proceed = confirm(`${missing.join('\n')}\n\nهل تريد المتابعة للفحص بدون تسجيلها؟`);
+      if (!proceed) {
+        (plate ? $('#visitLiters') : $('#visitPlate')).focus();
+        return;
+      }
+      toast('تم التجاوز بدون تسجيل — يمكنك إكمال الفحص');
+    }
+    setVisitStep(2);
+  });
+  $('#visitNext2').addEventListener('click', () => setVisitStep(3));
+  $('#visitBack2').addEventListener('click', () => setVisitStep(1));
+  $('#visitBack3').addEventListener('click', () => setVisitStep(2));
+  $('#visitSave').addEventListener('click', saveVisit);
+
+  $('#visitOdoCamera').addEventListener('click', () => $('#visitOdoFile').click());
+  $('#visitOdoPick').addEventListener('click', () => $('#visitOdoPickFile').click());
+  ['#visitOdoFile', '#visitOdoPickFile'].forEach((selector) => {
+    $(selector).addEventListener('change', async (event) => {
+      await handleOdoFile(event.target.files[0]);
+      event.target.value = '';
+    });
+  });
+  $('#visitOdoClear').addEventListener('click', () => {
+    visit.odometerPhoto = null;
+    renderOdoPreview();
+  });
+
+  $('#visitParts').addEventListener('change', async (event) => {
+    const card = event.target.closest('.vpart');
+    if (!card) return;
+    const key = card.dataset.vpart;
+    if (event.target.name === `vp-${key}`) {
+      const part = visit.parts[key];
+      part.status = event.target.value;
+      if (part.status === 'ok') {
+        part.note = '';
+        part.photos = [];
+      }
+      renderVisitParts();
+    } else if (event.target.classList.contains('vpart-file')) {
+      await addPartPhotos(key, event.target.files);
+      event.target.value = '';
+    }
+  });
+  $('#visitParts').addEventListener('input', (event) => {
+    if (!event.target.classList.contains('vpart-note')) return;
+    const card = event.target.closest('.vpart');
+    if (card) visit.parts[card.dataset.vpart].note = event.target.value;
+  });
+  $('#visitParts').addEventListener('click', (event) => {
+    const card = event.target.closest('.vpart');
+    if (!card) return;
+    const key = card.dataset.vpart;
+    if (event.target.closest('.vpart-add')) {
+      card.querySelector('.vpart-file').click();
+      return;
+    }
+    const remove = event.target.closest('.vpart-photos .del');
+    if (remove) {
+      visit.parts[key].photos.splice(Number(remove.dataset.index), 1);
+      renderVisitParts();
+    }
+  });
+
+  $('#visitTodayList').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-act="visit-view"]');
+    if (button) openVisitDetails(button.dataset.id);
+  });
+  $('#visitDialogClose').addEventListener('click', () => $('#visitDialog').close());
+  $('#visitDialogBody').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-act="visit-photo"]');
+    if (!button) return;
+    const inspection = state.inspections.find((record) => record.id === button.dataset.id);
+    if (!inspection) return;
+    const diesel = state.records.find((record) => record.visitId === inspection.visitId) || null;
+    const photos = [...(diesel?.photos || []), ...inspectionPhotosOf(inspection)];
+    openLightbox({ plate: inspection.plate, photos }, Number(button.dataset.index), photos);
+  });
+}
+
+/* ---------------- fleet (vehicles) ---------------- */
+const FLEET_PAGE = 120;
+const MAX_IMPORT_ROWS = 5000;
+
+const normalizeArabic = (value) => String(value ?? '')
+  .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+  .replace(/[أإآ]/g, 'ا')
+  .replace(/ى/g, 'ي')
+  .replace(/ة/g, 'ه')
+  .replace(/\s+/g, ' ')
+  .trim();
+
+const plateKey = (value) => normalizeArabic(value).replace(/\s+/g, '').toLowerCase();
+
+function resolveVehicleType(raw) {
+  const value = normalizeArabic(raw);
+  if (!value) return '';
+  const categories = state.settings.categories;
+  const byId = categories.find((category) => normalizeArabic(category.id) === value);
+  if (byId) return byId.id;
+  const byName = categories.find((category) => normalizeArabic(category.name) === value);
+  if (byName) return byName.id;
+  const byPart = categories.find((category) => {
+    const name = normalizeArabic(category.name);
+    return value.includes(name) || name.includes(value);
+  });
+  if (byPart) return byPart.id;
+  const keywords = [
+    [/كوتش|كويتش|فاخر|vip/i, 'كوتش'],
+    [/سيتي|مدين|city/i, 'سيتي'],
+    [/فيات|fiat/i, 'ورشة مجهزة فيات'],
+    [/تويوتا|toyota/i, 'ورشة تويوتا'],
+    [/تانك|صهريج|خزان|تعبئه/i, 'سيارة تانك ديزل'],
+    [/ونش|اوناش|وناش/i, 'أوناش حافلات'],
+  ];
+  for (const [pattern, name] of keywords) {
+    if (!pattern.test(value)) continue;
+    const category = categories.find((item) => normalizeArabic(item.name) === normalizeArabic(name));
+    if (category) return category.id;
+  }
+  return '';
+}
+
+function derivedType(plate, explicit, list = state.settings.categories) {
+  const allowed = (id) => list.some((category) => category.id === id);
+  if (explicit && allowed(explicit)) return explicit;
+  const key = plateKey(plate);
+  const vehicle = key ? state.vehicles.find((item) => item.plateKey === key) : null;
+  if (vehicle?.type && allowed(vehicle.type)) return vehicle.type;
+  const guessed = resolveVehicleType(plate);
+  if (guessed && allowed(guessed)) return guessed;
+  return list[0]?.id || '';
+}
+
+function typeNoteHtml(plate, list = state.settings.categories) {
+  const type = derivedType(plate, '', list);
+  const name = categoryOf(type)?.name || 'غير محدد';
+  const key = plateKey(plate);
+  const vehicle = key ? state.vehicles.find((item) => item.plateKey === key) : null;
+  let source = 'افتراضي';
+  if (vehicle && vehicle.type === type) source = 'من قائمة المركبات';
+  else if (resolveVehicleType(plate) === type) source = 'من اسم الحافلة';
+  return `<b>${esc(name)}</b><span>${source}</span>`;
+}
+
+function paintTypeNote(selector, plate, list) {
+  const element = $(selector);
+  if (!element) return;
+  if (!String(plate || '').trim()) {
+    element.hidden = true;
+    element.textContent = '';
+    return;
+  }
+  element.innerHTML = typeNoteHtml(plate, list);
+  element.hidden = false;
+}
+
+function parseFleetRows(rows) {
+  const clean = rows.filter((row) => row.some((cell) => String(cell ?? '').trim() !== ''));
+  if (!clean.length) return [];
+  const header = clean[0].map((cell) => normalizeArabic(cell));
+  const hasHeader = header.some((cell) => /لوحه|حافله|مركبه|نوع|سائق|قائد/.test(cell));
+  const columns = { plate: 0, type: 1, driver: 2, notes: 3 };
+  let data = clean;
+  if (hasHeader) {
+    data = clean.slice(1);
+    header.forEach((cell, index) => {
+      if (/سائق|قائد/.test(cell)) columns.driver = index;
+      else if (/نوع|طراز|فئه/.test(cell)) columns.type = index;
+      else if (/ملاحظ|بيان|وصف/.test(cell)) columns.notes = index;
+      else if (/لوحه|حافله|مركبه|رقم/.test(cell)) columns.plate = index;
+    });
+  }
+  return data.slice(0, MAX_IMPORT_ROWS).map((row) => ({
+    plate: String(row[columns.plate] ?? '').trim(),
+    type: String(row[columns.type] ?? '').trim(),
+    driver: String(row[columns.driver] ?? '').trim(),
+    notes: String(row[columns.notes] ?? '').trim(),
+  })).filter((row) => row.plate && !/^(م|رقم)$/.test(normalizeArabic(row.plate)));
+}
+
+function mergeUnknownType(notes, type, rawType) {
+  if (type || !rawType) return notes || '';
+  const tag = `النوع الأصلي: ${rawType}`;
+  return notes ? `${notes} | ${tag}` : tag;
+}
+
+function showFleetResult(summary, warn = false) {
+  const box = $('#fleetResult');
+  if (!box) return;
+  const parts = [
+    `<strong>${warn ? 'لم تكتمل الإضافة' : 'تم تحديث قائمة المركبات'}</strong>`,
+    `<span>أُضيفت ${nf.format(summary.added)} · حُدِّثت ${nf.format(summary.updated)} · تُخطّي ${nf.format(summary.skipped)}</span>`,
+  ];
+  if (summary.errors?.length) {
+    parts.push(`<ul>${summary.errors.slice(0, 8).map((line) => `<li>${esc(line)}</li>`).join('')}</ul>`);
+  }
+  box.innerHTML = parts.join('');
+  box.classList.toggle('warn', warn);
+  box.hidden = false;
+}
+
+function decodeTextFile(buffer) {
+  const bytes = new Uint8Array(buffer);
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    return new TextDecoder('utf-8').decode(bytes.subarray(3));
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    try {
+      return new TextDecoder('windows-1256').decode(bytes);
+    } catch {
+      return new TextDecoder('utf-8').decode(bytes);
+    }
+  }
+}
+
+async function importFleetFile(file) {
+  if (!can('import')) {
+    toast('لا تملك صلاحية استيراد ملف المركبات');
+    return;
+  }
+  const summary = { added: 0, updated: 0, skipped: 0, errors: [] };
+  try {
+    const buffer = await file.arrayBuffer();
+    const isText = /\.(csv|txt|tsv)$/i.test(file.name || '');
+    const workbook = isText
+      ? XLSX.read(decodeTextFile(buffer), { type: 'string', raw: false })
+      : XLSX.read(buffer, { type: 'array' });
+    const sheet = workbook.Sheets[workbook.SheetNames[0]];
+    if (!sheet) throw new Error('الملف لا يحتوي على ورقة بيانات');
+    const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: '' });
+    const parsed = parseFleetRows(rows);
+    if (!parsed.length) {
+      summary.errors.push('لم يتم العثور على أرقام مركبات — تأكد من وجود عمود «رقم الحافلة».');
+      showFleetResult(summary, true);
+      return;
+    }
+
+    const existing = new Map(state.vehicles.map((vehicle) => [vehicle.plateKey, vehicle]));
+    const unknownTypes = new Map();
+    const batch = [];
+    const now = new Date().toISOString();
+    for (const row of parsed) {
+      const key = plateKey(row.plate);
+      if (!key) {
+        summary.skipped += 1;
+        continue;
+      }
+      const type = resolveVehicleType(row.type);
+      const current = existing.get(key);
+      if (current) {
+        const next = {
+          ...current,
+          type: type || current.type,
+          typeName: categoryOf(type || current.type)?.name || current.typeName || '',
+          driver: row.driver || current.driver || '',
+          notes: mergeUnknownType(row.notes || current.notes || '', type, row.type),
+          updatedAt: now,
+        };
+        batch.push(next);
+        existing.set(key, next);
+        summary.updated += 1;
+      } else {
+        const fallback = busCategories()[0]?.id || state.settings.categories[0]?.id || '';
+        const record = {
+          id: uid(),
+          plate: row.plate,
+          plateKey: key,
+          type: type || fallback,
+          typeName: categoryOf(type || fallback)?.name || '',
+          driver: row.driver,
+          notes: mergeUnknownType(row.notes, type, row.type),
+          createdAt: now,
+          updatedAt: now,
+        };
+        batch.push(record);
+        existing.set(key, record);
+        summary.added += 1;
+      }
+      if (!type && row.type) unknownTypes.set(row.type, (unknownTypes.get(row.type) || 0) + 1);
+    }
+
+    unknownTypes.forEach((total, name) => {
+      summary.errors.push(`النوع «${name}» غير معروف في ${nf.format(total)} مركبة — استُخدم النوع الافتراضي`);
+    });
+    await idb.putMany('vehicles', batch);
+    await refresh();
+    showFleetResult(summary, false);
+    toast(`تم استيراد ${nf.format(summary.added + summary.updated)} مركبة`);
+  } catch (error) {
+    console.error(error);
+    summary.errors.push(error?.message || 'تعذر قراءة الملف');
+    showFleetResult(summary, true);
+    toast('تعذر استيراد الملف');
+  }
+}
+
+function downloadFleetTemplate() {
+  const data = [
+    ['رقم الحافلة', 'النوع', 'السائق', 'ملاحظات'],
+    ['1234 أ ب ج', 'كوتش', 'محمد أحمد', ''],
+    ['5678 د ه و', 'سيتي', 'سعيد علي', ''],
+    ['9012 ح ط ي', 'ورشة مجهزة فيات', '', 'ورشة'],
+  ];
+  const sheet = XLSX.utils.aoa_to_sheet(data);
+  sheet['!cols'] = [{ wch: 20 }, { wch: 20 }, { wch: 18 }, { wch: 24 }];
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, sheet, 'المركبات');
+  XLSX.writeFile(workbook, 'قالب-المركبات.xlsx');
+}
+
+function exportFleet() {
+  if (!can('export')) {
+    toast('لا تملك صلاحية التصدير');
+    return;
+  }
+  if (!state.vehicles.length) {
+    toast('لا توجد مركبات للتصدير');
+    return;
+  }
+  const stats = visitStatsByPlate();
+  const rows = [['م', 'رقم الحافلة', 'النوع', 'السائق', 'آخر جولة', 'عدد الجولات', 'ملاحظات']];
+  [...state.vehicles]
+    .sort(compareVehicles)
+    .forEach((vehicle, index) => {
+      const stat = stats.get(vehicle.plateKey);
+      rows.push([
+        index + 1,
+        vehicle.plate,
+        categoryName(vehicle),
+        vehicle.driver || '',
+        stat ? formatDate(stat.date) : '',
+        stat ? stat.count : 0,
+        vehicle.notes || '',
+      ]);
+    });
+  const sheet = XLSX.utils.aoa_to_sheet(rows);
+  sheet['!cols'] = [{ wch: 6 }, { wch: 20 }, { wch: 18 }, { wch: 18 }, { wch: 14 }, { wch: 12 }, { wch: 26 }];
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, sheet, 'المركبات');
+  XLSX.writeFile(workbook, `المركبات-${localDateKey(new Date())}.xlsx`);
+}
+
+function visitStatsByPlate() {
+  const stats = new Map();
+  state.inspections.forEach((record) => {
+    const key = plateKey(record.plate);
+    if (!key) return;
+    const current = stats.get(key);
+    if (!current) {
+      stats.set(key, { date: record.date, count: 1 });
+      return;
+    }
+    current.count += 1;
+    if (new Date(record.date) > new Date(current.date)) current.date = record.date;
+  });
+  return stats;
+}
+
+async function upsertVehicle(plate, type, driver) {
+  const key = plateKey(plate);
+  if (!key) return;
+  const existing = state.vehicles.find((vehicle) => vehicle.plateKey === key);
+  const now = new Date().toISOString();
+  if (existing) {
+    if ((type && type !== existing.type) || (driver && driver !== existing.driver)) {
+      await idb.put('vehicles', {
+        ...existing,
+        type: type || existing.type,
+        typeName: categoryOf(type || existing.type)?.name || existing.typeName || '',
+        driver: driver || existing.driver || '',
+        updatedAt: now,
+      });
+    }
+    return;
+  }
+  const fallback = busCategories()[0]?.id || state.settings.categories[0]?.id || '';
+  await idb.put('vehicles', {
+    id: uid(),
+    plate: plate.trim(),
+    plateKey: key,
+    type: type || fallback,
+    typeName: categoryOf(type || fallback)?.name || '',
+    driver: driver || '',
+    notes: '',
+    createdAt: now,
+    updatedAt: now,
+  });
+}
+
+const FLEET_TYPE_RANK = [
+  /كوتش|كويتش|فاخر|vip/,
+  /سيتي|مدين|city/,
+  /تويوتا|toyota/,
+  /فيات|fiat/,
+  /ونش|اوناش|وناش|crane/,
+  /تانك|شاحن|خزان|صهريج|تعبئه|truck/,
+];
+
+function typeRank(type) {
+  const name = normalizeArabic(categoryOf(type)?.name || type || '');
+  const index = FLEET_TYPE_RANK.findIndex((pattern) => pattern.test(name));
+  return index < 0 ? FLEET_TYPE_RANK.length : index;
+}
+
+const compareVehicles = (a, b) => (Number(a.order) || 0) - (Number(b.order) || 0)
+  || typeRank(a.type) - typeRank(b.type)
+  || String(a.plate).localeCompare(String(b.plate), 'ar');
+
+async function resetFleetOrder() {
+  const changed = state.vehicles.filter((vehicle) => Number(vehicle.order) > 0);
+  if (!changed.length) return;
+  await idb.putMany('vehicles', changed.map((vehicle) => ({ ...vehicle, order: 0 })));
+  await refresh();
+  toast('تم إرجاع الترتيب الأبجدي');
+}
+
+function filteredVehicles() {
+  const query = normalizeArabic(state.filters.q);
+  return [...state.vehicles].sort(compareVehicles).filter((vehicle) => {
+    if (state.filters.type && vehicle.type !== state.filters.type) return false;
+    if (!query) return true;
+    return normalizeArabic(vehicle.plate).includes(query) || normalizeArabic(vehicle.driver).includes(query);
+  });
+}
+
+function renderFleet() {
+  const body = $('#fleetBody');
+  if (!body) return;
+  const rows = filteredVehicles();
+  const stats = visitStatsByPlate();
+  const today = localDateKey(new Date().toISOString());
+  const visitedToday = new Set(
+    state.inspections.filter((record) => localDateKey(record.date) === today).map((record) => plateKey(record.plate)),
+  );
+  const byType = new Map();
+  rows.forEach((vehicle) => byType.set(vehicle.type, (byType.get(vehicle.type) || 0) + 1));
+
+  $('#fleetCount').textContent = state.vehicles.length
+    ? `${nf.format(rows.length)} من ${nf.format(state.vehicles.length)} مركبة`
+    : '';
+  $('#fleetKpis').innerHTML = `
+    <div class="fchip"><span>إجمالي المركبات</span><strong>${nf.format(state.vehicles.length)}</strong></div>
+    ${[...byType.entries()].map(([type, count]) => `
+      <div class="fchip"><span>${esc(categoryOf(type)?.name || 'غير محدد')}</span><strong>${nf.format(count)}</strong></div>`).join('')}
+    <div class="fchip"><span>لم تُزار اليوم</span><strong>${nf.format(rows.filter((vehicle) => !visitedToday.has(vehicle.plateKey)).length)}</strong></div>`;
+
+  const visible = rows.slice(0, state.fleetPage);
+  body.innerHTML = visible.map((vehicle, index) => {
+    const stat = stats.get(vehicle.plateKey);
+    return `<tr data-id="${vehicle.id}">
+      <td class="num idx hide-sm">${nf.format(index + 1)}</td>
+      <td class="plate"><span class="idx-badge">${nf.format(index + 1)}</span>${esc(vehicle.plate)}</td>
+      <td>${categoryChip(vehicle)}</td>
+      <td class="hide-sm">${vehicle.driver ? esc(vehicle.driver) : '—'}</td>
+      <td class="hide-sm">${stat ? `<span dir="ltr">${formatDate(stat.date)}</span>` : '—'}</td>
+      <td class="num">${stat ? nf.format(stat.count) : '0'}</td>
+      <td class="hide-md">${vehicle.notes ? esc(vehicle.notes) : '—'}</td>
+      <td>
+        <div class="row-actions">
+          <button class="icon-btn" type="button" data-act="veh-visit" data-id="${vehicle.id}" title="بدء جولة" aria-label="بدء جولة">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5v14l11-7z"/></svg>
+          </button>
+          <button class="icon-btn" type="button" data-act="veh-edit" data-id="${vehicle.id}" title="تعديل" aria-label="تعديل">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
+          </button>
+          <button class="icon-btn danger" type="button" data-act="veh-del" data-id="${vehicle.id}" title="حذف" aria-label="حذف">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>
+          </button>
+        </div>
+      </td>
+    </tr>`;
+  }).join('');
+
+  const reordered = state.vehicles.some((vehicle) => Number(vehicle.order) > 0);
+  $('#fleetResetOrder').hidden = !reordered;
+  const fleetEmpty = $('#fleetEmpty');
+  const emptyParts = [];
+  if (can('import')) emptyParts.push('ارفع ملف Excel');
+  if (can('fleet')) emptyParts.push('أضف مركبة');
+  fleetEmpty.textContent = emptyParts.length
+    ? `لا توجد مركبات مطابقة — ${emptyParts.join(' أو ')}.`
+    : 'لا توجد مركبات مطابقة.';
+  fleetEmpty.hidden = rows.length > 0;
+  $('#fleetTable').hidden = rows.length === 0;
+  $('#fleetMore').hidden = rows.length <= state.fleetPage;
+}
+
+function renderFleetDatalists() {
+  const fill = (selector, values) => {
+    const element = $(selector);
+    if (!element) return;
+    element.innerHTML = values.slice(0, 1500).map((value) => `<option value="${esc(value)}"></option>`).join('');
+  };
+  fill('#plateList', state.vehicles.map((vehicle) => vehicle.plate));
+  fill('#driverList', [...new Set(state.vehicles.map((vehicle) => vehicle.driver).filter(Boolean))]);
+}
+
+function renderFleetOptions() {
+  const options = [...state.settings.categories]
+    .sort((a, b) => typeRank(a.id) - typeRank(b.id))
+    .map((category) => `<option value="${category.id}">${esc(category.name)}</option>`).join('');
+  const select = $('#vehType');
+  if (select) select.innerHTML = options;
+}
+
+function openVehicleDialog(vehicle) {
+  state.editingVehicleId = vehicle ? vehicle.id : null;
+  $('#vehicleDialogTitle').textContent = vehicle ? 'تعديل مركبة' : 'إضافة مركبة';
+  $('#vehPlate').value = vehicle?.plate || '';
+  $('#vehType').value = vehicle?.type || busCategories()[0]?.id || '';
+  $('#vehDriver').value = vehicle?.driver || '';
+  $('#vehNotes').value = vehicle?.notes || '';
+  $('#vehicleDialog').showModal();
+  $('#vehPlate').focus();
+}
+
+async function saveVehicle(event) {
+  event.preventDefault();
+  if (!can('add') && !can('edit')) {
+    toast('لا تملك صلاحية الإضافة');
+    return;
+  }
+  const plate = $('#vehPlate').value.trim();
+  if (!plate) {
+    toast('أدخل رقم الحافلة');
+    $('#vehPlate').focus();
+    return;
+  }
+  const key = plateKey(plate);
+  const duplicate = state.vehicles.find((vehicle) => vehicle.plateKey === key && vehicle.id !== state.editingVehicleId);
+  if (duplicate) {
+    toast('هذه الحافلة مسجلة مسبقًا');
+    return;
+  }
+  const previous = state.vehicles.find((vehicle) => vehicle.id === state.editingVehicleId);
+  const type = $('#vehType').value || busCategories()[0]?.id || '';
+  const now = new Date().toISOString();
+  try {
+    await idb.put('vehicles', {
+      id: previous?.id || uid(),
+      plate,
+      plateKey: key,
+      type,
+      typeName: categoryOf(type)?.name || '',
+      driver: $('#vehDriver').value.trim(),
+      notes: $('#vehNotes').value.trim(),
+      createdAt: previous?.createdAt || now,
+      updatedAt: now,
+    });
+    $('#vehicleDialog').close();
+    await refresh();
+    toast(previous ? 'تم حفظ التعديلات' : 'تمت إضافة المركبة');
+  } catch (error) {
+    console.error(error);
+    toast('تعذر حفظ المركبة');
+  }
+}
+
+function startVisitFor(vehicle) {
+  setView('visit');
+  resetVisitState(vehicle.type);
+  $('#visitPlate').value = vehicle.plate;
+  $('#visitDriver').value = vehicle.driver || '';
+  $('#visitSaved').hidden = true;
+  renderVisitTypeChips();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  $('#visitLiters').focus();
+}
+
+function wireFleet() {
+  if (!$('#fleetAdd')) return;
+  $('#fleetAdd').addEventListener('click', () => openVehicleDialog(null));
+  $('#fleetResetOrder').addEventListener('click', resetFleetOrder);
+  $('#fleetMore').addEventListener('click', () => {
+    state.fleetPage += 200;
+    renderFleet();
+  });
+  $('#fleetBody').addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-act]');
+    if (!button) return;
+    const vehicle = state.vehicles.find((item) => item.id === button.dataset.id);
+    if (!vehicle) return;
+    if (button.dataset.act === 'veh-visit') {
+      startVisitFor(vehicle);
+      return;
+    }
+    if (button.dataset.act === 'veh-edit') {
+      if (!can('edit')) {
+        toast('لا تملك صلاحية التعديل');
+        return;
+      }
+      openVehicleDialog(vehicle);
+      return;
+    }
+    if (button.dataset.act === 'veh-del') {
+      if (!can('delete')) {
+        toast('لا تملك صلاحية الحذف');
+        return;
+      }
+      if (!confirm(`حذف المركبة ${vehicle.plate} من القائمة؟`)) return;
+      await idb.del('vehicles', vehicle.id);
+      await refresh();
+      toast('تم حذف المركبة');
+    }
+  });
+
+  const drop = $('#fleetDrop');
+  drop.addEventListener('click', () => $('#fleetFile').click());
+  drop.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      $('#fleetFile').click();
+    }
+  });
+  ['dragenter', 'dragover'].forEach((type) => drop.addEventListener(type, (event) => {
+    event.preventDefault();
+    drop.classList.add('dragover');
+  }));
+  ['dragleave', 'drop'].forEach((type) => drop.addEventListener(type, (event) => {
+    event.preventDefault();
+    drop.classList.remove('dragover');
+  }));
+  drop.addEventListener('drop', (event) => {
+    const file = event.dataTransfer?.files?.[0];
+    if (file) importFleetFile(file);
+  });
+  $('#fleetPick').addEventListener('click', () => $('#fleetFile').click());
+  $('#fleetFile').addEventListener('change', async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (file) await importFleetFile(file);
+  });
+  $('#fleetTemplate').addEventListener('click', downloadFleetTemplate);
+  $('#fleetExport').addEventListener('click', exportFleet);
+
+  $('#vehicleCancel').addEventListener('click', () => $('#vehicleDialog').close());
+  $('#vehicleForm').addEventListener('submit', saveVehicle);
+}
+
+function renderVisitSuggest() {
+  const box = $('#visitSuggest');
+  const input = $('#visitPlate');
+  if (!box || !input) return;
+  const query = normalizeArabic(input.value);
+  if (!query) {
+    box.hidden = true;
+    return;
+  }
+  const matches = state.vehicles
+    .filter((vehicle) => normalizeArabic(vehicle.plate).includes(query) || normalizeArabic(vehicle.driver).includes(query))
+    .slice(0, 6);
+  if (!matches.length) {
+    box.hidden = true;
+    return;
+  }
+  box.innerHTML = matches.map((vehicle) => `
+    <button type="button" data-plate="${esc(vehicle.plate)}">
+      <span class="s-plate">${esc(vehicle.plate)}</span>
+      <span class="s-meta">${esc(categoryName(vehicle))}</span>
+      ${vehicle.driver ? `<span class="s-meta">${esc(vehicle.driver)}</span>` : ''}
+    </button>`).join('');
+  box.hidden = false;
+}
+
+function pickVehicle(plate) {
+  const vehicle = state.vehicles.find((item) => item.plate === plate);
+  $('#visitPlate').value = plate;
+  if (vehicle?.driver && !$('#visitDriver').value.trim()) $('#visitDriver').value = vehicle.driver;
+  renderVisitTypeChips();
+  $('#visitSuggest').hidden = true;
+}
+
+function autofillVisitVehicle() {
+  const key = plateKey($('#visitPlate').value);
+  const vehicle = key ? state.vehicles.find((item) => item.plateKey === key) : null;
+  if (!vehicle) return;
+  if (!$('#visitDriver').value.trim() && vehicle.driver) $('#visitDriver').value = vehicle.driver;
+  renderVisitTypeChips();
+}
+
+function wireVisitVehicles() {
+  const input = $('#visitPlate');
+  if (!input) return;
+  input.addEventListener('input', () => {
+    renderVisitSuggest();
+    renderVisitTypeChips();
+  });
+  input.addEventListener('change', () => {
+    autofillVisitVehicle();
+    renderVisitSuggest();
+    renderVisitTypeChips();
+  });
+  input.addEventListener('blur', () => {
+    setTimeout(() => {
+      const box = $('#visitSuggest');
+      if (box) box.hidden = true;
+    }, 120);
+  });
+  $('#visitSuggest').addEventListener('mousedown', (event) => {
+    const button = event.target.closest('button[data-plate]');
+    if (!button) return;
+    event.preventDefault();
+    pickVehicle(button.dataset.plate);
+  });
+}
+
+/* ---------------- init ---------------- */
+async function init() {
+  loadSettings();
+  applySettings();
+  wireDrawer();
+  await setupUsers();
+  buildPartsGrid();
+  buildInspectionsHead();
+  resetVisitState();
+  wireVisit();
+  wireVisitVehicles();
+  wireFleet();
+  dieselPhotos = new PhotoPicker({
+    dropzone: '#dropzone', input: '#filePhotos', cameraButton: '#btnCamera', cameraInput: '#fileCamera',
+    list: '#photoList', count: '#photoCount',
+  });
+  inspectionPhotos = new PhotoPicker({
+    dropzone: '#inspDropzone', input: '#inspPhotos', cameraButton: '#inspCamera', cameraInput: '#inspCameraInput',
+    list: '#inspPhotoList', count: '#inspPhotoCount',
+  });
+  wireEvents();
+  syncStickyTop();
+  watchStickyTopline();
+  $('#date').value = nowInputValue();
+  $('#inspDate').value = nowInputValue();
+  const printedAt = `<span dir="ltr">${formatDateTime(new Date())}</span>`;
+  $('#printDate').innerHTML = `تاريخ الطباعة: ${printedAt}`;
+  $('#printDateBuses').innerHTML = `تاريخ الطباعة: ${printedAt}`;
+  const requestedView = new URLSearchParams(location.search).get('view');
+  const knownViews = ['visit', 'fleet', 'diesel', 'buses'];
+  setView(knownViews.includes(requestedView) ? requestedView : (localStorage.getItem('diesel.view') || 'fleet'));
+  setupPwa();
+
+  try {
+    state.db = await openDB();
+    await refresh();
+    inferPriceFromRecords();
+  } catch (error) {
+    console.error(error);
+    toast('تعذر فتح التخزين المحلي — قد يكون المتصفح في وضع خاص');
+  }
+}
+
+/* ---------------- قائمة الإعدادات والتحكم ---------------- */
+function openDrawer() {
+  const drawer = $('#controlMenu');
+  const backdrop = $('#drawerBackdrop');
+  if (!drawer) return;
+  drawer.classList.add('open');
+  drawer.setAttribute('aria-hidden', 'false');
+  backdrop?.classList.add('show');
+  $('#btnMenu')?.setAttribute('aria-expanded', 'true');
+  document.body.classList.add('drawer-open');
+  const first = [...drawer.querySelectorAll('.drawer-item')].find((item) => item.offsetParent !== null);
+  setTimeout(() => first?.focus(), 140);
+}
+
+function closeDrawer() {
+  const drawer = $('#controlMenu');
+  if (!drawer || !drawer.classList.contains('open')) return;
+  drawer.classList.remove('open');
+  drawer.setAttribute('aria-hidden', 'true');
+  $('#drawerBackdrop')?.classList.remove('show');
+  $('#btnMenu')?.setAttribute('aria-expanded', 'false');
+  document.body.classList.remove('drawer-open');
+}
+
+function wireDrawer() {
+  $('#btnMenu')?.addEventListener('click', openDrawer);
+  $('#btnDrawerClose')?.addEventListener('click', closeDrawer);
+  $('#drawerBackdrop')?.addEventListener('click', closeDrawer);
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') closeDrawer();
+  });
+  $('#controlMenu')?.addEventListener('click', (event) => {
+    if (event.target.closest('.drawer-item')) setTimeout(closeDrawer, 80);
+  });
+}
+
+/* ---------------- المستخدمون والصلاحيات ---------------- */
+const USERS_KEY = 'diesel.users.v1';
+const LOCK_KEY = 'diesel.locked.v1';
+
+const PERMS = {
+  add: { label: 'إضافة', group: 'data', hint: 'تسجيل الجولات وسجلات الديزل' },
+  edit: { label: 'تعديل', group: 'data', hint: 'تعديل السجلات والبيانات' },
+  delete: { label: 'حذف', group: 'data', hint: 'حذف السجلات والمركبات' },
+  fleet: { label: 'المركبات', group: 'data', hint: 'إضافة وتعديل مركبة واحدة' },
+  import: { label: 'استيراد المركبات', group: 'data', hint: 'رفع ملف Excel/CSV لإضافة المركبات دفعة واحدة' },
+  inspect: { label: 'بيان الحافلات', group: 'data', hint: 'تسجيل بيانات حالة الحافلات وتعديلها' },
+  export: { label: 'تصدير', group: 'reports', hint: 'Excel و PDF والنسخ الاحتياطي' },
+  print: { label: 'طباعة', group: 'reports', hint: 'طباعة التقارير الورقية' },
+  price: { label: 'سعر اللتر', group: 'admin', hint: 'تعديل تكلفة سعر اللتر لكل السجلات' },
+  settings: { label: 'الإعدادات', group: 'admin', hint: 'الوحدات والعملة والتثبيت' },
+  users: { label: 'المستخدمون', group: 'admin', hint: 'إدارة الحسابات والصلاحيات' },
+  restore: { label: 'استعادة', group: 'admin', hint: 'استعادة نسخة احتياطية' },
+};
+
+const PERM_GROUPS = [
+  { key: 'data', label: 'البيانات' },
+  { key: 'reports', label: 'التقارير' },
+  { key: 'admin', label: 'الإدارة' },
+];
+
+const ROLES = {
+  admin: {
+    label: 'مدير',
+    hint: 'كل الصلاحيات: إضافة وتعديل وحذف وإعدادات ومستخدمون واستعادة وتصدير',
+    can: { add: true, edit: true, delete: true, fleet: true, import: true, inspect: true, export: true, print: true, price: true, settings: true, users: true, restore: true },
+  },
+  fleet: {
+    label: 'مدير الأسطول',
+    hint: 'إدارة المركبات: إضافة وتعديل وحذف وتصدير — بلا إعدادات أو مستخدمين',
+    can: { add: true, edit: true, delete: true, fleet: true, import: true, inspect: true, export: true, print: true, price: true, settings: false, users: false, restore: false },
+  },
+  supervisor: {
+    label: 'مشرف',
+    hint: 'إضافة وتعديل وتصدير وطباعة — بلا حذف أو إعدادات',
+    can: { add: true, edit: true, delete: false, fleet: true, import: true, inspect: true, export: true, print: true, price: true, settings: false, users: false, restore: false },
+  },
+  inspector: {
+    label: 'فاحص حافلات',
+    hint: 'بيان الحافلات فقط: تسجيل بيانات الحالة وطباعتها — بلا جرد ديزل أو جولات أو إعدادات',
+    can: { add: false, edit: false, delete: false, fleet: false, import: false, inspect: true, export: false, print: true, price: false, settings: false, users: false, restore: false },
+  },
+  entry: {
+    label: 'مدخل بيانات',
+    hint: 'إضافة الجولات والسجلات فقط',
+    can: { add: true, edit: false, delete: false, fleet: false, import: false, inspect: true, export: false, print: true, price: false, settings: false, users: false, restore: false },
+  },
+  tech: {
+    label: 'فني',
+    hint: 'إضافة الجولات وبيانات الفحص وتعديلها — بلا حذف أو إعدادات',
+    can: { add: true, edit: true, delete: false, fleet: false, import: false, inspect: true, export: false, print: true, price: false, settings: false, users: false, restore: false },
+  },
+  viewer: {
+    label: 'مشاهدة',
+    hint: 'عرض البيانات والطباعة فقط — بلا إضافة أو تعديل أو حذف',
+    can: { add: false, edit: false, delete: false, fleet: false, import: false, inspect: false, export: false, print: true, price: false, settings: false, users: false, restore: false },
+  },
+};
+
+function roleOf(role) {
+  return ROLES[role] || ROLES.entry;
+}
+
+function rolePerms(role) {
+  return { ...roleOf(role).can };
+}
+
+function normalizePerms(role, raw) {
+  const base = rolePerms(role);
+  const out = {};
+  Object.keys(PERMS).forEach((key) => {
+    out[key] = raw && typeof raw[key] === 'boolean' ? raw[key] : Boolean(base[key]);
+  });
+  return out;
+}
+
+function hasCustomPerms(user) {
+  const base = rolePerms(user.role);
+  return visiblePermKeys().some((key) => Boolean(user.perms?.[key]) !== Boolean(base[key]));
+}
+
+const ADMIN_GROUP = 'admin';
+
+function isAdminUser() {
+  return currentUser()?.role === 'admin';
+}
+
+function visiblePermKeys() {
+  const keys = Object.keys(PERMS);
+  return isAdminUser() ? keys : keys.filter((key) => PERMS[key].group !== ADMIN_GROUP);
+}
+
+function visiblePermGroups() {
+  return isAdminUser() ? PERM_GROUPS : PERM_GROUPS.filter((group) => group.key !== ADMIN_GROUP);
+}
+
+function adminPermsOf(user) {
+  const out = {};
+  Object.keys(PERMS).forEach((key) => {
+    if (PERMS[key].group === ADMIN_GROUP) out[key] = Boolean(user.perms?.[key]);
+  });
+  return out;
+}
+
+function permSummary(user) {
+  const on = visiblePermKeys().filter((key) => user.perms?.[key]).map((key) => PERMS[key].label);
+  return on.length ? on.join(' · ') : 'عرض فقط';
+}
+
+function userInitials(name) {
+  const clean = String(name || '').trim();
+  return clean ? clean.slice(0, 1) : '؟';
+}
+
+const usersState = { currentId: '', users: [] };
+let lockRequest = null;
+
+/* ---------------- أرقام سرية مشفّرة (SHA-256) ---------------- */
+const PIN_MAX = 40;
+
+const DEFAULT_ADMIN_PIN = {
+  salt: 'nogr-admin-2026',
+  hash: 'ab6a90c0f9c349312da7cfd50c14fca9dd60e60701f872efd0d66fa23a7d064b',
+};
+
+const rotr = (value, shift) => (value >>> shift) | (value << (32 - shift));
+
+function sha256Bytes(bytes) {
+  const K = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  ];
+  const H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+  const size = bytes.length;
+  const padded = new Uint8Array((((size + 8) >> 6) + 1) << 6);
+  padded.set(bytes);
+  padded[size] = 0x80;
+  const bits = size * 8;
+  const view = new DataView(padded.buffer);
+  view.setUint32(padded.length - 8, Math.floor(bits / 4294967296));
+  view.setUint32(padded.length - 4, bits >>> 0);
+  const w = new Uint32Array(64);
+  for (let offset = 0; offset < padded.length; offset += 64) {
+    for (let i = 0; i < 16; i += 1) w[i] = view.getUint32(offset + i * 4);
+    for (let i = 16; i < 64; i += 1) {
+      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+    let a = H[0]; let b = H[1]; let c = H[2]; let d = H[3];
+    let e = H[4]; let f = H[5]; let g = H[6]; let h = H[7];
+    for (let i = 0; i < 64; i += 1) {
+      const s1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const t1 = (h + s1 + ch + K[i] + w[i]) >>> 0;
+      const s0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const t2 = (s0 + maj) >>> 0;
+      h = g; g = f; f = e; e = (d + t1) >>> 0;
+      d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+    }
+    H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
+    H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0; H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
+  }
+  const out = new Uint8Array(32);
+  const outView = new DataView(out.buffer);
+  H.forEach((value, index) => outView.setUint32(index * 4, value));
+  return out;
+}
+
+const hexOf = (bytes) => [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+
+async function sha256Hex(text) {
+  const bytes = new TextEncoder().encode(text);
+  if (globalThis.crypto?.subtle) {
+    try {
+      return hexOf(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
+    } catch {
+      /* بيئة غير آمنة (file://) — نستخدم البديل المحلي */
+    }
+  }
+  return hexOf(sha256Bytes(bytes));
+}
+
+function randomSalt() {
+  const bytes = new Uint8Array(12);
+  if (globalThis.crypto?.getRandomValues) crypto.getRandomValues(bytes);
+  else for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  return hexOf(bytes);
+}
+
+const hashPin = (pin, salt) => sha256Hex(`${salt}:${String(pin).trim()}`);
+
+function defaultUsers() {
+  return { currentId: 'u-owner', users: [{ id: 'u-owner', name: 'مدير النظام', role: 'admin', pin: '', active: true }] };
+}
+
+function normalizeUser(raw) {
+  const role = ROLES[raw.role] ? raw.role : 'entry';
+  const pinHash = typeof raw.pinHash === 'string' ? raw.pinHash : '';
+  const legacyPin = !pinHash && typeof raw.pin === 'string' ? raw.pin.trim() : '';
+  const user = {
+    id: raw.id || uid(),
+    name: String(raw.name || 'مستخدم').slice(0, 30),
+    role,
+    pinHash,
+    pinSalt: pinHash ? String(raw.pinSalt || '') : '',
+    active: raw.active !== false,
+    perms: normalizePerms(role, raw.perms),
+  };
+  if (legacyPin) user.legacyPin = legacyPin;
+  return user;
+}
+
+async function migratePins() {
+  let changed = false;
+  for (const user of usersState.users) {
+    if (!user.legacyPin) continue;
+    user.pinSalt = randomSalt();
+    user.pinHash = await hashPin(user.legacyPin, user.pinSalt);
+    delete user.legacyPin;
+    changed = true;
+  }
+  if (!usersState.pinMigrated) {
+    usersState.users
+      .filter((user) => user.role === 'admin' && !user.pinHash)
+      .forEach((user) => {
+        user.pinSalt = DEFAULT_ADMIN_PIN.salt;
+        user.pinHash = DEFAULT_ADMIN_PIN.hash;
+        changed = true;
+      });
+    usersState.pinMigrated = true;
+    changed = true;
+  }
+  if (changed) saveUsers();
+}
+
+function loadUsers() {
+  let parsed = null;
+  try {
+    parsed = JSON.parse(localStorage.getItem(USERS_KEY) || 'null');
+  } catch {
+    parsed = null;
+  }
+  if (parsed && Array.isArray(parsed.users) && parsed.users.length) {
+    usersState.users = parsed.users.map(normalizeUser);
+    usersState.currentId = parsed.currentId || usersState.users[0].id;
+    usersState.pinMigrated = Boolean(parsed.pinMigrated);
+  } else {
+    const fresh = defaultUsers();
+    usersState.users = fresh.users.map(normalizeUser);
+    usersState.currentId = fresh.currentId;
+  }
+  if (!usersState.users.some((user) => user.id === usersState.currentId && user.active)) {
+    usersState.currentId = (usersState.users.find((user) => user.active) || usersState.users[0]).id;
+  }
+  saveUsers();
+}
+
+function saveUsers() {
+  try {
+    localStorage.setItem(USERS_KEY, JSON.stringify(usersState));
+  } catch {
+    /* التخزين ممتلئ أو محظور — نتابع دون حفظ */
+  }
+}
+
+function currentUser() {
+  return usersState.users.find((user) => user.id === usersState.currentId) || null;
+}
+
+function currentRole() {
+  return roleOf(currentUser()?.role);
+}
+
+function can(action) {
+  const perms = currentUser()?.perms;
+  if (perms && typeof perms[action] === 'boolean') return perms[action];
+  return Boolean(currentRole().can[action]);
+}
+
+function activeUsersWithPerm(perm, exceptId = '') {
+  return usersState.users.filter((user) => user.active && user.id !== exceptId && user.perms?.[perm]).length;
+}
+
+function currentUserName() {
+  return currentUser()?.name || 'مستخدم';
+}
+
+function otherActiveAdmins(userId) {
+  return usersState.users.filter((user) => user.active && user.role === 'admin' && user.id !== userId).length;
+}
+
+function renderUserChip() {
+  const name = $('#userName');
+  const role = $('#userRole');
+  if (name) name.textContent = currentUserName();
+  if (role) role.textContent = `${currentRole().label}${hasCustomPerms(currentUser() || {}) ? ' · مخصص' : ''}`;
+  const chip = $('#userChip');
+  if (chip) chip.dataset.role = currentUser()?.role || 'entry';
+  const welcomeName = $('#welcomeName');
+  if (welcomeName) welcomeName.textContent = currentUserName();
+  const welcomeRole = $('#welcomeRole');
+  if (welcomeRole) welcomeRole.textContent = role.textContent;
+  const welcomeAvatar = $('#welcomeAvatar');
+  if (welcomeAvatar) welcomeAvatar.textContent = userInitials(currentUserName());
+}
+
+function applyPermissions() {
+  const role = currentRole();
+  const inspectAllowed = can('inspect');
+  document.body.dataset.canAdd = can('add') ? '1' : '0';
+  document.body.dataset.canInspect = inspectAllowed ? '1' : '0';
+  $$('[data-when-add]').forEach((el) => { el.hidden = !can('add'); });
+  $$('[data-when-view]').forEach((el) => { el.hidden = can('add'); });
+  $$('[data-when-inspect]').forEach((el) => { el.hidden = !inspectAllowed; });
+  $$('[data-when-view-inspect]').forEach((el) => { el.hidden = inspectAllowed; });
+  document.body.dataset.canEdit = can('edit') ? '1' : '0';
+  document.body.dataset.canDelete = can('delete') ? '1' : '0';
+  document.body.dataset.canSettings = can('settings') ? '1' : '0';
+  document.body.dataset.canUsers = can('users') ? '1' : '0';
+  document.body.dataset.canRestore = can('restore') ? '1' : '0';
+  document.body.dataset.canExport = can('export') ? '1' : '0';
+  document.body.dataset.canPrint = can('print') ? '1' : '0';
+  const priceAllowed = can('price');
+  document.body.dataset.canPrice = priceAllowed ? '1' : '0';
+  const priceInput = $('#globalPrice');
+  if (priceInput) {
+    priceInput.readOnly = !priceAllowed;
+    priceInput.setAttribute('aria-readonly', String(!priceAllowed));
+    priceInput.title = priceAllowed
+      ? 'سعر واحد يُطبّق على كل جولة وتعبئة — عدّله هنا عند تغيّر السعر'
+      : 'سعر اللتر للعرض فقط — لا تملك صلاحية تعديله';
+    priceInput.closest('.pricebar')?.classList.toggle('is-locked', !priceAllowed);
+  }
+  const priceLock = $('#priceLock');
+  if (priceLock) priceLock.hidden = priceAllowed;
+  document.body.dataset.canFleet = can('fleet') ? '1' : '0';
+  const importAllowed = can('import');
+  document.body.dataset.canImport = importAllowed ? '1' : '0';
+  const importNote = $('#fleetImportNote');
+  if (importNote) {
+    importNote.hidden = importAllowed || can('export');
+    importNote.textContent = can('fleet')
+      ? 'لا تملك صلاحية رفع ملف Excel — أضف المركبات واحدة واحدة من زر «إضافة مركبة» بالأسفل.'
+      : 'لا تملك صلاحية رفع ملف Excel أو إضافة مركبات.';
+  }
+  const drawerNote = $('#drawerNote');
+  if (drawerNote) drawerNote.hidden = can('settings') || can('users') || can('print') || can('export') || can('restore');
+  renderUserChip();
+  renderUserPick();
+  renderUserList();
+  const hint = $('#userHint');
+  if (hint) hint.textContent = role.hint;
+}
+
+function renderUserPick(locked = false) {
+  const host = $('#userPick');
+  if (!host) return;
+  host.dataset.locked = locked ? '1' : '0';
+  host.innerHTML = usersState.users.filter((user) => user.active).map((user) => {
+    const blocked = locked && !user.pinHash;
+    return `
+    <button class="user-option${user.id === usersState.currentId ? ' on' : ''}" type="button" data-user="${user.id}"${blocked ? ' disabled' : ''}>
+      <span class="user-option-main">
+        <strong>${esc(user.name)}</strong>
+        <small>${roleOf(user.role).label}${hasCustomPerms(user) ? ' · مخصص' : ''}${user.pinHash ? ' · محمي برقم سري' : blocked ? ' · بلا رقم سري' : ''}</small>
+      </span>
+      ${user.id === usersState.currentId ? '<span class="user-option-check" aria-hidden="true">✓</span>' : ''}
+    </button>`;
+  }).join('');
+}
+
+function renderUserList() {
+  const host = $('#userList');
+  if (!host) return;
+  const adminView = isAdminUser();
+  const permKeys = visiblePermKeys();
+  const permGroups = visiblePermGroups();
+  const openIds = new Set($$('#userList .user-card[data-open="1"]').map((card) => card.dataset.id));
+  const listed = adminView ? usersState.users : usersState.users.filter((user) => user.role !== 'admin');
+  const roleOptions = Object.entries(ROLES).filter(([key]) => adminView || key !== 'admin');
+  const activeCount = listed.filter((user) => user.active).length;
+  const summary = $('#usersSummary');
+  if (summary) summary.textContent = `${listed.length} مستخدم · ${activeCount} نشط`;
+  const intro = $('#usersIntro');
+  if (intro) {
+    intro.textContent = adminView
+      ? 'لكل مستخدم دور جاهز، ويمكنك فتح «الصلاحيات» لتخصيصها له على حدة. التعديلات تُحفظ فورًا وتُسجَّل العمليات باسم المستخدم الحالي.'
+      : 'يمكنك تعديل صلاحيات البيانات والتقارير فقط. صلاحيات الإدارة وحسابات المديرين لا تظهر هنا ويحددها المدير.';
+  }
+
+  if (!listed.length) {
+    host.innerHTML = '<p class="empty-state">لا توجد حسابات لعرضها.</p>';
+    return;
+  }
+
+  host.innerHTML = listed.map((user) => {
+    const isCurrent = user.id === usersState.currentId;
+    const custom = hasCustomPerms(user);
+    const open = openIds.has(user.id);
+    const granted = permKeys.filter((key) => user.perms[key]).length;
+    const groups = permGroups.map((group) => `
+        <fieldset class="perm-group">
+          <legend>${group.label}</legend>
+          ${permKeys.filter((key) => PERMS[key].group === group.key).map((key) => `
+            <label class="perm-item" title="${esc(PERMS[key].hint)}">
+              <input type="checkbox" data-perm="${key}"${user.perms[key] ? ' checked' : ''}>
+              <span>${PERMS[key].label}</span>
+            </label>`).join('')}
+        </fieldset>`).join('');
+
+    return `
+    <div class="user-card${user.active ? '' : ' is-off'}" data-id="${user.id}" data-open="${open ? '1' : '0'}">
+      <div class="user-card-head">
+        <span class="user-avatar" aria-hidden="true">${esc(userInitials(user.name))}</span>
+        <input class="user-name" type="text" maxlength="30" value="${esc(user.name)}" placeholder="اسم المستخدم" aria-label="اسم المستخدم">
+        <span class="user-flags">
+          ${isCurrent ? '<span class="user-tag me">أنت</span>' : ''}
+          ${custom ? '<span class="user-tag custom">مخصص</span>' : ''}
+          ${user.active ? '' : '<span class="user-tag off">معطّل</span>'}
+        </span>
+        <label class="user-switch" title="حساب نشط">
+          <input class="user-active" type="checkbox"${user.active ? ' checked' : ''}${user.active && activeCount === 1 ? ' disabled' : ''}>
+          <span>نشط</span>
+        </label>
+        <button class="icon-btn danger" type="button" data-act="user-del" title="حذف المستخدم" aria-label="حذف المستخدم ${esc(user.name)}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>
+        </button>
+      </div>
+      <div class="user-card-mid">
+        <select class="user-role" aria-label="دور ${esc(user.name)}">
+          ${roleOptions.map(([key, role]) => `<option value="${key}"${user.role === key ? ' selected' : ''}>${role.label}</option>`).join('')}
+        </select>
+        <span class="perm-count" title="عدد الصلاحيات الممنوحة من ${permKeys.length}">${granted}/${permKeys.length}</span>
+        <button class="btn ghost sm perm-toggle" type="button" data-act="perm-toggle" aria-expanded="${open ? 'true' : 'false'}">
+          الصلاحيات
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+      </div>
+      <div class="perm-preview" role="list" aria-label="معاينة صلاحيات ${esc(user.name)}: ${esc(permSummary(user))}">
+        ${permGroups.map((group) => `
+          <span class="perm-preview-set" role="listitem" aria-label="${group.label}">
+            <span class="perm-preview-label">${group.label}</span>
+            ${permKeys.filter((key) => PERMS[key].group === group.key).map((key) => `
+              <span class="perm-chip ${user.perms[key] ? 'on' : 'off'}" aria-label="${PERMS[key].label}: ${user.perms[key] ? 'مسموحة' : 'غير مسموحة'}">${PERMS[key].label}</span>`).join('')}
+          </span>`).join('')}
+      </div>
+      <div class="user-perms"${open ? '' : ' hidden'}>
+        ${groups}
+        <div class="user-extra">
+          <label class="user-pin-field">
+            <span>الرقم السري</span>
+            <span class="pin-box">
+              <input class="user-pin" type="password" maxlength="${PIN_MAX}" autocomplete="new-password" value="" placeholder="${user.pinHash ? '•••• محفوظ' : '••••'}" aria-label="الرقم السري (4 أحرف على الأقل)">
+              <button class="pin-eye" type="button" data-act="pin-eye" aria-label="إظهار الرقم السري المكتوب" aria-pressed="false">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/><path class="eye-slash" d="M4 20 20 4"/></svg>
+              </button>
+              ${user.pinHash ? `<button class="pin-eye" type="button" data-act="pin-clear" title="إزالة الرقم السري" aria-label="إزالة الرقم السري">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+              </button>` : ''}
+            </span>
+          </label>
+          <button class="btn ghost sm" type="button" data-act="perm-reset"${custom ? '' : ' disabled'}>صلاحيات الدور</button>
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+async function switchUser(id, options = {}) {
+  const user = usersState.users.find((item) => item.id === id);
+  if (!user || !user.active) return;
+  usersState.currentId = user.id;
+  saveUsers();
+  applyPermissions();
+  if (state.db) await refresh();
+  if (!options.silent) toast(`مرحبًا، ${user.name} — ${roleOf(user.role).label}`);
+}
+
+function askPin(user, mode, onSuccess, titleText = '') {
+  lockRequest = { user, mode, onSuccess };
+  const title = $('#lockTitle');
+  const label = $('#lockUser');
+  if (title) title.textContent = titleText || (mode === 'lock' ? 'الشاشة مقفلة' : 'تأكيد المستخدم');
+  if (label) label.textContent = `${user.name} — ${roleOf(user.role).label}`;
+  const pin = $('#lockPin');
+  if (pin) pin.value = '';
+  const screen = $('#lockScreen');
+  if (screen) screen.hidden = false;
+  const switchButton = $('#lockSwitch');
+  if (switchButton) switchButton.hidden = mode !== 'lock';
+  setTimeout(() => pin?.focus(), 40);
+}
+
+async function submitPin() {
+  const request = lockRequest;
+  const field = $('#lockPin');
+  if (!request || !field) return;
+  const value = field.value.trim();
+  const expected = request.user.pinHash;
+  const actual = value && expected ? await hashPin(value, request.user.pinSalt) : '';
+  if (!expected || actual !== expected) {
+    field.value = '';
+    field.focus();
+    toast('الرقم السري غير صحيح');
+    return;
+  }
+  lockRequest = null;
+  const screen = $('#lockScreen');
+  if (screen) screen.hidden = true;
+  try {
+    sessionStorage.removeItem(LOCK_KEY);
+  } catch {
+    /* تجاهل */
+  }
+  request.onSuccess?.();
+  if (request.user) toast(`مرحبًا، ${request.user.name}`);
+}
+
+function logout() {
+  const user = currentUser();
+  closeDrawer();
+  if (!user) return;
+  if (user.pinHash) {
+    try {
+      sessionStorage.setItem(LOCK_KEY, user.id);
+    } catch {
+      /* تجاهل */
+    }
+    askPin(user, 'lock', null, 'تم تسجيل الخروج');
+    return;
+  }
+  renderUserPick(true);
+  $('#userDialog')?.showModal();
+  toast('تم تسجيل الخروج — اختر المستخدم للدخول');
+}
+
+function lockApp() {
+  const user = currentUser();
+  if (!user) return;
+  if (!user.pinHash) {
+    toast('عيّن رقمًا سريًا لهذا المستخدم من الإعدادات أولًا');
+    return;
+  }
+  try {
+    sessionStorage.setItem(LOCK_KEY, user.id);
+  } catch {
+    /* تجاهل */
+  }
+  askPin(user, 'lock', null);
+}
+
+function restoreLock() {
+  let lockedId = '';
+  try {
+    lockedId = sessionStorage.getItem(LOCK_KEY) || '';
+  } catch {
+    lockedId = '';
+  }
+  const user = usersState.users.find((item) => item.id === (lockedId || usersState.currentId) && item.active);
+  if (user?.pinHash) askPin(user, 'lock', null);
+}
+
+function wireUsers() {
+  $('#userChip')?.addEventListener('click', () => {
+    closeDrawer();
+    renderUserPick();
+    $('#userDialog')?.showModal();
+  });
+
+  $('#userPick')?.addEventListener('click', (event) => {
+    const option = event.target.closest('[data-user]');
+    if (!option) return;
+    const user = usersState.users.find((item) => item.id === option.dataset.user);
+    if (!user || user.id === usersState.currentId) {
+      $('#userDialog')?.close();
+      return;
+    }
+    if ($('#userPick')?.dataset.locked === '1' && !user.pinHash) {
+      toast('هذا المستخدم بلا رقم سري — لا يمكن فتح الشاشة به');
+      return;
+    }
+    $('#userDialog')?.close();
+    if (user.pinHash) {
+      askPin(user, 'switch', () => switchUser(user.id));
+      return;
+    }
+    switchUser(user.id);
+  });
+
+  $('#btnUsers')?.addEventListener('click', () => {
+    if (!can('users')) return;
+    renderUserList();
+    $('#usersDialog')?.showModal();
+  });
+
+  $('#btnLock')?.addEventListener('click', () => {
+    $('#userDialog')?.close();
+    lockApp();
+  });
+
+  $('#btnLogout')?.addEventListener('click', logout);
+  $('#btnLogoutTop')?.addEventListener('click', logout);
+
+  $('#lockUnlock')?.addEventListener('click', submitPin);
+  $('#lockPin')?.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      submitPin();
+    }
+  });
+  $('#lockSwitch')?.addEventListener('click', () => {
+    const screen = $('#lockScreen');
+    if (screen) screen.hidden = true;
+    lockRequest = null;
+    try {
+      sessionStorage.removeItem(LOCK_KEY);
+    } catch {
+      /* تجاهل */
+    }
+    renderUserPick(true);
+    $('#userDialog')?.showModal();
+  });
+
+  $('#btnAddUser')?.addEventListener('click', () => {
+    const user = normalizeUser({ id: uid(), name: `مستخدم ${usersState.users.length + 1}`, role: 'entry' });
+    user.perms = rolePerms('entry');
+    usersState.users.push(user);
+    saveUsers();
+    applyPermissions();
+    const card = $(`#userList .user-card[data-id="${user.id}"]`);
+    card?.setAttribute('data-open', '1');
+    card?.querySelector('.user-perms')?.removeAttribute('hidden');
+    const nameInput = card?.querySelector('.user-name');
+    nameInput?.focus();
+    nameInput?.select();
+  });
+
+  $('#userList')?.addEventListener('input', (event) => {
+    const card = event.target.closest('.user-card');
+    const user = card && usersState.users.find((item) => item.id === card.dataset.id);
+    if (!user) return;
+    if (event.target.classList.contains('user-name')) {
+      user.name = event.target.value.slice(0, 30);
+      const avatar = card.querySelector('.user-avatar');
+      if (avatar) avatar.textContent = userInitials(user.name);
+      if (user.id === usersState.currentId) renderUserChip();
+    }
+    saveUsers();
+    renderUserPick();
+  });
+
+  $('#userList')?.addEventListener('change', async (event) => {
+    const card = event.target.closest('.user-card');
+    const user = card && usersState.users.find((item) => item.id === card.dataset.id);
+    if (!user) return;
+
+    if (event.target.classList.contains('user-pin')) {
+      const value = event.target.value.trim();
+      event.target.value = '';
+      if (!value) return;
+      if (value.length < 4) {
+        toast('الرقم السري 4 أحرف على الأقل');
+        return;
+      }
+      user.pinSalt = randomSalt();
+      user.pinHash = await hashPin(value, user.pinSalt);
+      saveUsers();
+      renderUserList();
+      renderUserPick();
+      toast(`تم حفظ الرقم السري لـ ${user.name}`);
+      return;
+    }
+
+    if (event.target.classList.contains('user-role')) {
+      const next = event.target.value;
+      const adminView = isAdminUser();
+      if (!ROLES[next]) {
+        event.target.value = user.role;
+        return;
+      }
+      if (!adminView && (user.role === 'admin' || next === 'admin')) {
+        event.target.value = user.role;
+        toast('تعديل حساب المدير أو منح دور «مدير» للمدير فقط');
+        return;
+      }
+      if (user.role === 'admin' && next !== 'admin' && !otherActiveAdmins(user.id)) {
+        event.target.value = user.role;
+        toast('يجب أن يبقى مدير واحد على الأقل');
+        return;
+      }
+      const keepAdmin = adminView ? {} : adminPermsOf(user);
+      user.role = next;
+      user.perms = { ...rolePerms(next), ...keepAdmin };
+      saveUsers();
+      applyPermissions();
+      return;
+    }
+
+    if (event.target.classList.contains('user-active')) {
+      if (!event.target.checked) {
+        if (user.id === usersState.currentId) {
+          event.target.checked = true;
+          toast('لا يمكن تعطيل المستخدم الحالي — بدّل المستخدم أولًا');
+          return;
+        }
+        if (user.role === 'admin' && !otherActiveAdmins(user.id)) {
+          event.target.checked = true;
+          toast('يجب أن يبقى مدير نشط واحد على الأقل');
+          return;
+        }
+      }
+      user.active = event.target.checked;
+      saveUsers();
+      applyPermissions();
+      return;
+    }
+
+    const perm = event.target.dataset?.perm;
+    if (perm) {
+      if (!isAdminUser() && PERMS[perm]?.group === ADMIN_GROUP) {
+        event.target.checked = Boolean(user.perms[perm]);
+        toast('صلاحيات الإدارة يحددها المدير فقط');
+        return;
+      }
+      if (!event.target.checked && perm === 'users' && user.active && !activeUsersWithPerm('users', user.id)) {
+        event.target.checked = true;
+        toast('يجب أن يبقى مستخدم واحد يملك إدارة المستخدمين');
+        return;
+      }
+      user.perms[perm] = event.target.checked;
+      saveUsers();
+      applyPermissions();
+    }
+  });
+
+  $('#userList')?.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && event.target.matches('input')) {
+      event.preventDefault();
+      event.target.blur();
+    }
+  });
+
+  $('#userList')?.addEventListener('click', async (event) => {
+    const toggle = event.target.closest('[data-act="perm-toggle"]');
+    if (toggle) {
+      const card = toggle.closest('.user-card');
+      const panel = card.querySelector('.user-perms');
+      const open = card.dataset.open === '1';
+      card.dataset.open = open ? '0' : '1';
+      panel.hidden = open;
+      toggle.setAttribute('aria-expanded', String(!open));
+      return;
+    }
+
+    const eye = event.target.closest('[data-act="pin-eye"]');
+    if (eye) {
+      const input = eye.closest('.pin-box')?.querySelector('.user-pin');
+      if (!input) return;
+      const reveal = input.type === 'password';
+      input.type = reveal ? 'text' : 'password';
+      eye.classList.toggle('on', reveal);
+      eye.setAttribute('aria-pressed', String(reveal));
+      eye.setAttribute('aria-label', reveal ? 'إخفاء الرقم السري' : 'إظهار الرقم السري');
+      return;
+    }
+
+    const clearPin = event.target.closest('[data-act="pin-clear"]');
+    if (clearPin) {
+      const card = clearPin.closest('.user-card');
+      const user = card && usersState.users.find((item) => item.id === card.dataset.id);
+      if (!user) return;
+      user.pinHash = '';
+      user.pinSalt = '';
+      saveUsers();
+      renderUserList();
+      renderUserPick();
+      toast(`أُزيل الرقم السري عن ${user.name}`);
+      return;
+    }
+
+    const reset = event.target.closest('[data-act="perm-reset"]');
+    if (reset) {
+      const card = reset.closest('.user-card');
+      const user = card && usersState.users.find((item) => item.id === card.dataset.id);
+      if (!user) return;
+      const keepAdmin = isAdminUser() ? {} : adminPermsOf(user);
+      user.perms = { ...rolePerms(user.role), ...keepAdmin };
+      saveUsers();
+      applyPermissions();
+      toast(`صلاحيات ${user.name} عادت إلى دور «${roleOf(user.role).label}»`);
+      return;
+    }
+
+    const button = event.target.closest('[data-act="user-del"]');
+    if (!button) return;
+    const card = button.closest('.user-card');
+    const user = card && usersState.users.find((item) => item.id === card.dataset.id);
+    if (!user) return;
+    if (!isAdminUser() && user.role === 'admin') {
+      toast('حذف حساب المدير للمدير فقط');
+      return;
+    }
+    if (usersState.users.length === 1) {
+      toast('لا يمكن حذف المستخدم الوحيد');
+      return;
+    }
+    if (user.role === 'admin' && user.active && !otherActiveAdmins(user.id)) {
+      toast('يجب أن يبقى مدير نشط واحد على الأقل');
+      return;
+    }
+    if (!confirm(`حذف المستخدم «${user.name}»؟\nتبقى السجلات كما هي مع اسمه.`)) return;
+    usersState.users = usersState.users.filter((item) => item.id !== user.id);
+    if (usersState.currentId === user.id) {
+      usersState.currentId = (usersState.users.find((item) => item.active) || usersState.users[0]).id;
+      saveUsers();
+      applyPermissions();
+      if (state.db) await refresh();
+    } else {
+      saveUsers();
+      applyPermissions();
+    }
+    toast('تم حذف المستخدم');
+  });
+}
+
+async function setupUsers() {
+  loadUsers();
+  await migratePins();
+  applyPermissions();
+  wireUsers();
+  restoreLock();
+}
+
+/* ---------------- PWA ---------------- */
+function isStandalone() {
+  return window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+}
+
+function setInstallVisible(visible) {
+  const button = $('#btnInstall');
+  const badge = $('#installState');
+  const installed = isStandalone();
+  if (button) button.hidden = !visible || installed;
+  if (badge) badge.hidden = !installed;
+}
+
+function setupPwa() {
+  let promptEvent = null;
+
+  window.addEventListener('beforeinstallprompt', (event) => {
+    event.preventDefault();
+    promptEvent = event;
+    setInstallVisible(true);
+  });
+
+  window.addEventListener('appinstalled', () => {
+    promptEvent = null;
+    setInstallVisible(false);
+    const badge = $('#installState');
+    if (badge) {
+      badge.textContent = 'تم تثبيت التطبيق على هذا الجهاز';
+      badge.hidden = false;
+    }
+    toast('تم تثبيت التطبيق على جهازك');
+  });
+
+  const button = $('#btnInstall');
+  if (button) {
+    button.addEventListener('click', async () => {
+      if (promptEvent) {
+        promptEvent.prompt();
+        const choice = await promptEvent.userChoice.catch(() => null);
+        if (choice && choice.outcome === 'accepted') setInstallVisible(false);
+        promptEvent = null;
+        return;
+      }
+      const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+      toast(ios
+        ? 'من زر المشاركة ⤴ اختر «إضافة إلى الشاشة الرئيسية»'
+        : 'من قائمة المتصفح ⋮ اختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية»');
+    });
+  }
+
+  setInstallVisible(true);
+  window.matchMedia('(display-mode: standalone)').addEventListener('change', (event) => {
+    if (event.matches) setInstallVisible(false);
+  });
+
+  if (!('serviceWorker' in navigator) || !/^https?:$/.test(location.protocol)) return;
+  window.addEventListener('load', async () => {
+    try {
+      const registration = await navigator.serviceWorker.register('sw.js');
+      const hadController = Boolean(navigator.serviceWorker.controller);
+      registration.addEventListener('updatefound', () => {
+        const worker = registration.installing;
+        if (!worker) return;
+        worker.addEventListener('statechange', () => {
+          if (worker.state === 'installed' && hadController) {
+            toast('تم تنزيل تحديث — أعد تحميل الصفحة لتفعيله');
+          }
+        });
+      });
+    } catch (error) {
+      console.warn('SW registration failed', error);
+    }
+  });
+}
+
+document.addEventListener('DOMContentLoaded', init);

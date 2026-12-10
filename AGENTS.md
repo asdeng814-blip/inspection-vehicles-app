@@ -1,0 +1,124 @@
+# AGENTS.md — فحص المركبات
+
+تطبيق ويب عربي (RTL) يعمل دون خادم: HTML + CSS + JavaScript فقط، مع IndexedDB للبيانات وlocalStorage للإعدادات.
+
+## التشغيل
+```bash
+cd /workspace/project && python3 -m http.server 12000 --bind 0.0.0.0 &
+```
+الروابط العامة: منفذ 12000 → `https://work-1-<env>.prod-runtime.all-hands.dev/`، ومنفذ 12001 → `https://work-2-<env>.prod-runtime.all-hands.dev/`.
+بعد إعادة تشغيل البيئة يتوقف الخادم ويظهر 502 — أعد تشغيله.
+
+## الملفات
+- `index.html` — كل الواجهات داخل صفحة واحدة (`#viewVisit`, `#viewDiesel`, `#viewBuses`).
+- `app.js` — التخزين (`idb`), معالجة الصور (`processImage`), الوحدات الثلاث, التصدير Excel/PDF.
+- `app.css` — التنسيقات، بما فيها قواعد الطباعة.
+- `vendor/` — jsPDF وhtml2canvas وSheetJS محليًا (بدون CDN).
+- `manifest.webmanifest` — بيان PWA (RTL، standalone، اختصارات التبويبات).
+- `sw.js` — عامل الخدمة (كاش الأصول + عمل كامل دون إنترنت).
+- `icons/` — أيقونات التطبيق 192/512/maskable/apple-touch.
+- `شيت_متابعة.xlsx` — الشيت الأصلي المرجعي.
+- لا أسرار في الشيفرة: لا مفاتيح API ولا كلمات مرور ولا رموز وصول؛ التطبيق ثابت (بلا سيرفر وبلا خطوة بناء) ولا يقرأ `process.env`، ولا يوجد أي `fetch` خارجي (الخطوط فقط من Google Fonts). لا تُضِف `.env` إلى مجلد النشر لأنه يُخدَّم علنًا؛ `.gitignore` يستثني `.env` و`node_modules/` و`venv/`، و`.env.example` نموذج توثيقي بلا قيم.
+
+## النموذج البياني
+- `records` (الديزل): `{id, visitId?, type, typeName, plate, driver, station, date, liters, price, total, odometer, notes, photos[]}`.
+- `inspections` (بيان الحافلات): `{id, visitId?, type, typeName, plate, driver, date, liters, dieselOdometer, items{key:ok|note|bad}, itemNotes{key}, itemPhotos{key:[photo]}, notes, photos[]}`.
+- `photos`: `{id, blob, name, createdAt}` — الصور تُشار إليها بالمعرّف مع `thumb` (dataURL) داخل السجل.
+- `vehicles` (المركبات): `{id, plate, plateKey, type, typeName, driver, notes, createdAt, updatedAt}`.
+- `settings` في localStorage بمفتاح `diesel.settings.v2` (ترحيل تلقائي من `v1`).
+
+## التبويبات
+الترتيب في `.modulenav` (من اليمين لليسار): المركبات ← جولة الحافلة ← جرد الديزل ← بيان الحافلات. الواجهة الافتراضية عند أول فتح «المركبات»، وبعدها يُستعاد آخر تبويب من `localStorage['diesel.view']` (`setView(localStorage.getItem('diesel.view') || 'fleet')`). لاحظ أن `diesel.view` مفتاح واجهة فقط وليس جزءًا من `diesel.settings.v2`.
+
+## جولة الحافلة
+ثلاث خطوات: «الحافلة والديزل» (اللوحة، السائق، الوقت + اللترات، السعر، العداد، صورة العداد، الملاحظات) ← «الفحص» الخارجي (20 بندًا، صورة لكل ضرر) ← «المراجعة» والحفظ. وقت الجولة تلقائي: `#visitDate` يتحدّث كل 30 ثانية ما لم يعدّله المستخدم (`visit.dateManual`)، وعند الحفظ يُسجَّل وقت الحفظ نفسه إلا إذا عُدّل يدويًا. المعرّفات: `#visitStep1..3`، أزرار `#visitNext1/2`، `#visitBack2/3`، `#visitSave`؛ `setVisitStep` يعمل على 1..3.
+الحفظ يُنشئ سجل ديزل + بيان حالة مرتبطين بـ `visitId` نفسه.
+- الأجزاء: `.vpart[data-vpart="<key>"]` — لا تستخدم `.part` (محجوز لنموذج بيان الحافلات).
+- دوال أساسية: `resetVisitState`, `renderVisitParts`, `setVisitStep`, `saveVisit`, `renderTodayVisits`, `openVisitDetails`.
+- `inspectionPhotosOf(record)` تجمع صور البيان + صور الأجزاء؛ استخدمها في الجداول والتصدير والنسخ الاحتياطي والحذف.
+- `inspectionNoteText(record)` تدمج الملاحظات العامة مع ملاحظات الأجزاء.
+- الحقلان المشتركان في الشاشات الثلاث (`#visitLiters`/`#liters`/`#inspLiters` و`#visitOdometer`/`#odometer`/`#inspOdometer`) بنفس التسمية «كمية الديزل (لتر)» و«قراءة العداد (كم)». بيان الحافلات يحفظ `liters`، والجولات تنسخ كمية الديزل والعداد إلى سجل البيان (`saveVisit`)، ويُعرضان في جدول البيان وعمودي التصدير و`buildBusesReport`. كمية الديزل في بيان الحافلات لا تُضاف تلقائيًا إلى جرد الديزل (تبقى لقطة البيان فقط).
+- نموذج «بيان الحافلات» (`#partsGrid`) يدعم ملاحظة لكل بند: حالة المسودة في `inspectionDraft` (`status`, `notes`, `openKey`) و`buildPartsGrid()` تعيد الرسم، فيظهر `input.part-note` للبند المفتوح فقط ويختفي عند اختيار بند آخر (`.part.is-open`)، ويُحفظ في `record.itemNotes` عبر `inspectionItemNotes()`. `setInspEditing(record)` تستدعي `resetInspectionDraft(record)` وتعيد البناء، واختيار «سليم» يحذف ملاحظة البند. النقر على الحالة المختارة نفسها يفتح/يغلق الحقل (لأن `change` لا يُطلق عند إعادة اختيار نفس القيمة).
+
+## بنود الفحص
+`INSPECTION_ITEMS` (21 بندًا) هي المصدر الوحيد لبنود الفحص، بترتيب بيان الفحص:
+مطابقة الوثائق، تجهيزات المقصورة، تجهيزات السلامة والطوارئ، الإضاءة، الفوانيس، الإشارة، المنبه الصوتي، المحرك، انبعاث الغازات، المكابح، التوجيه، التعليق، الإطارات، نقل الحركة، العادم، زجاج، مرايا، صاج، الأبواب، اكصدام، تجريح.
+إضافة/حذف بند = تعديل المصفوفة فقط: `buildPartsGrid` (نموذج البيان)، `renderVisitParts` (الجولة)، `buildInspectionsHead` (رأس الجدول وأعمدته تُبنى ديناميكيًا)، وتقرير PDF (`reportItemWidth` + `reportItemLabel` يقسمان العنوان على سطرين) كلها تقرأ منها.
+`reportItemWidth()` يوزّع عرض أعمدة تقرير PDF على 700px (بحد أدنى 33px)، وعند تجاوز 16 بندًا يُضاف الصنف `dense` إلى `.rpt-table` (خط رأس 6.2px). لا تستخدم `letter-spacing` سالبًا في رؤوس التقرير: html2canvas يقصّ آخر حرف في النص العربي.
+المفاتيح القديمة (glass, body, scratch, bumper, lights, mirrors, signal) بقيت كما هي، والمفاتيح المضافة (engine, emissions, tires, doors, safety) تُعرض «سليم» في السجلات القديمة الناقصة وتُحفظ كما هي.
+
+## المركبات (قائمة الأسطول)
+وحدة رابعة `#viewFleet` لإدارة قائمة المركبات (حتى آلاف السجلات).
+- استيراد من Excel/CSV عبر SheetJS (`vendor/xlsx.full.min.js`) — `importFleetFile` يقرأ أول ورقة، يتعرف على رؤوس الأعمدة (رقم الحافلة/النوع/السائق/ملاحظات)، ويقبل ملفًا بلا رؤوس (العمود الأول = اللوحة).
+- التكرار يُمنع بمفتاح `plateKey` (تطبيع عربي: تشكيل/ألف/ياء/تاء مربوطة + حذف المسافات)، فالرفع المتكرر يحدّث بدل أن يضيف.
+- `resolveVehicleType` يطابق النوع بالمعرّف أو الاسم أو كلمة مفتاحية؛ النوع المجهول يستخدم النوع الافتراضي ويُسجَّل نصه الأصلي في `notes`.
+- الكتابة الجماعية عبر `idb.putMany` في معاملة واحدة (900 مركبة ≈ ثانية).
+- الجدول يعرض 120 صفًا ثم «عرض المزيد»، والبحث/التصفية فورية على `state.vehicles`.
+- `#visitPlate` يقترح مركبات (`renderVisitSuggest`) ويعبّئ النوع/السائق؛ حفظ الجولة يستدعي `upsertVehicle` فتضاف المركبة الجديدة تلقائيًا.
+- زر «بدء جولة» في صف المركبة يفتح الجولة مع تعبئة اللوحة والسائق.
+- `downloadFleetTemplate` / `exportFleet` يستخدمان SheetJS مباشرة (لا تمرّ عبر `buildXlsx`).
+- الترتيب: `compareVehicles` = `order` ← ثم `typeRank` (كوتش، سيتي، تويوتا، فيات، ونش، شاحنة/تانك، ثم أي نوع آخر) ← ثم اللوحة أبجديًا. سعر اللتر أصبح إعدادًا عامًا واحدًا باسم «تكلفة سعر اللتر» داخل `.topline` بجوار شريط التبويبات (`#globalPrice`, `.pricebar`) ويُحفظ في `state.settings.price` داخل نفس مفتاح `diesel.settings.v2`؛ لا توجد حقول سعر داخل نماذج الجولة أو جرد الديزل. `globalPrice()` هو المصدر الوحيد للتكلفة: `applyCurrentPrice()` يعيد حساب سعر وإجمالي كل سجل من السعر الحالي عند `refresh()`، لذلك تغيير السعر يُحدّث الجدول والمؤشرات والتصدير فورًا (القيم المخزّنة في IndexedDB تبقى لقطة تاريخية). ويُستخدم أيضًا في `updateTotal` و`visitTotals` و`saveRecord` (مع `state.editingPrice` عند تعديل عملية قديمة للحفاظ على سعرها). فلتر واحد لكل الشاشات: `.filterbar` داخل `.topline` (بحث + النوع + الحالة + التاريخ) يكتب في `state.filters` ويغذّي `filteredRecords()` و`filteredInspections()` و`filteredVehicles()` والتصدير؛ `.filterbar.is-active` و`.filter-toggle.active` يتحوّلان للأصفر أثناء الفلترة فقط، و`#gClear` (`clearFilters()`) يفكّ الفلتر. على ≤760px يُطوى الشريط خلف زر «فلتر» (`#filterToggle` + `.filterbar.open`)، و`#gStatus` يظهر في «بيان الحافلات» فقط، ومعه `#gItem` (كل البنود + البنود العشرون) و`#gItemStatus` (بها ملاحظة أو تلف «الافتراضي» / سليم / ملاحظة / تالف / أي حالة) في `state.filters.item` و`state.filters.itemStatus` — تصفية لكل بند على حدة داخل `filteredInspections()`.
+فلتر الحالة **شامل**: «بها ملاحظات» يعرض أي بيان فيه بند واحد على الأقل «ملاحظة» (ولو كان فيه «تالف» كذلك)، و«بها أعطال» أي بيان فيه «تالف»، و«سليمة بالكامل» لا ملاحظة ولا تلف. لذلك قد لا تساوي أرقام الكروت عدد الصفوف: الكروت حصرية (كل بيان في خانة واحدة، ولهذا سُمّي «بها ملاحظات فقط»)، والفلتر بحثي. الخلايا المطابقة للفلتر تُبرز بالصنف `td.hit` (خلفية عنبرية) ليتضح أي بند حقّق الشرط. في «جولة الحافلة» زر «التالي: الفحص» لا يمنع الانتقال عند نقص رقم الحافلة أو كمية الديزل؛ يعرض `confirm()` بالحقول الناقصة ثم يكمل. وعند الحفظ تُحفظ الجولة بدون سجل ديزل إذا كانت الكمية صفرًا (`hasDiesel`)، ويظهر «لم يُسجّل» في المراجعة و«—» في جولات اليوم. أثناء الفلترة يضيف `syncFilterUI()` الصنف `body.is-filtering` (رأس كل `.data-table` يصير أصفر)، ويُظهر شارة `[data-clear-filter]` («مفلتر — فك الفلتر») في رأس جدولي السجلات والحافلات، ويكتب `[data-print-filter]` في ترويسة الطباعة، ويُبرز `filterSummary` في `.rpt-meta` داخل PDF. شريط `.topline` (التبويبات + «تكلفة سعر اللتر») ملتصق أسفل الهيدر: `position:sticky; top:var(--sticky-top)`. القيمتان `--sticky-top` و`--sticky-offset` يحسبهما `syncStickyTop()` من ارتفاع `.topbar` و`.topline`، و`--sticky-offset` تُستخدم في `html{scroll-padding-top}` حتى لا يختفي المحتوى تحت الشريط عند `scrollIntoView`. `.wrap` يجب أن يبقى `display:flex;flex-direction:column` (لا grid) لأن عنصر الشبكة يتمدد داخل صفّه فقط فيتعطّل sticky. وفي الطباعة `.topline{position:static}`. `.card` بلا حشو داخلي؛ الحشو الأفقي يأتي من الحاويات: `.visit`, `.visit-list`, `.fleet-import`, `.fleet-kpis`, `.fleet-tools`, `.table-wrap`, `.empty-state`, `.import-result`, `#fleetMore` (18px، و14px عند ≤520px). أي حاوية جديدة داخل بطاقة لازم تحترم هذا وإلا التصق المحتوى بحد البطاقة. قائمة المركبات فيها عمود «م» = مسلسل العرض (يتابع عبر «المزيد» ويبدأ من 1 عند البحث/التصفية)، ويظهر على الجوال كشارة بجوار اللوحة. `FLEET_TYPE_RANK` يطابق أسماء الأنواع بـ regex بعد `normalizeArabic`، فيعمل مع أي تصنيفات يضيفها المستخدم. لا يوجد زر لنقل مركبة إلى آخر القائمة (أُزيل)؛ حقل `order` ما زال يُقرأ في `compareVehicles`، وزر «الترتيب الافتراضي» يعيد `order` إلى 0 لكل المركبات. الاستيراد يحافظ على `order` الموجود.
+
+## نوع المركبة مشتق تلقائيًا
+لا يوجد اختيار للنوع في أي نموذج (جولة/ديزل/بيان حالة). `derivedType(plate)` يحدده بالترتيب:
+1. نوع المركبة في قائمة المركبات (مطابقة `plateKey`).
+2. كلمات مفتاحية في الاسم نفسه عبر `resolveVehicleType` (كوتش/سيتي/فيات/تويوتا/تانك/ونش).
+3. أول نوع في الإعدادات.
+تُعرض النتيجة كشريحة صغيرة تحت حقل اللوحة (`#visitTypeNote`, `#dieselTypeNote`, `#inspTypeNote`) مع مصدرها. عند تعديل سجل موجود يبقى نوعه الأصلي ما لم تتغير اللوحة.
+
+## الاسم
+اسم التطبيق الظاهر: **فحص المركبات** (`<title>`, `h1`, `application-name`, `apple-mobile-web-app-title`). أسماء ملفات التصدير تبدأ بـ «فحص-المركبات» / «تقرير-فحص-المركبات» / «نسخة-فحص-المركبات». أسماء وحدات IndexedDB ومفاتيح localStorage لم تتغير (`diesel-inventory`, `diesel.settings.v2`) حفاظًا على البيانات.
+
+## قائمة الإعدادات والتحكم (الدرج الجانبي)
+- كل أوامر التحكم في درج جانبي `#controlMenu` يفتح من **الحافة اليمنى**، ويُفتح بزر واحد في الطرف الأيمن من الشريط العلوي `#btnMenu` (قبل الشعار في DOM؛ على الشاشات <430px يظهر أيقونة فقط).
+- داخل الدرج 7 بنود: بطاقة المستخدم الحالي `#userChip` ثم `#btnSettings` / `#btnUsers` / `#btnPrint` / `#btnBackup` / `#btnRestore` / `#btnPdf` / `#btnExport` (بأصناف `.drawer-item`، و`is-primary` لتصدير Excel). «المستخدمون والصلاحيات» بند مستقل خارج الإعدادات ويُخفى لمن ليست له صلاحية `users` عبر `body[data-can-users="0"] #btnUsers`، ومُعالجه يعيد التحقق بـ`can('users')`.
+- `openDrawer()`/`closeDrawer()` في `app.js`: خلفية معتمة `#drawerBackdrop`، إغلاق بـ Esc أو بالنقر على الخلفية أو زر الإغلاق أو بعد اختيار أي أمر، وقفل تمرير الصفحة عبر `body.drawer-open`. على ≤520px يصبح الدرج بعرض الشاشة.
+- تصدير لكل تبويب: زر `#btnViewExport` في `.topline` (بعد `.pricebar`) يصدّر بيانات التبويب الحالي عبر `exportViewExcel()`: المركبات → ورقة «المركبات» (`vehicleSheet`)، جولة الحافلة → «جولات الحافلات» (`filteredRecords().filter(r => r.visitId)`)، جرد الديزل → «جرد الديزل» + «ملخص الوحدات»، بيان الحافلات → «بيان الحافلات». `renderViewExport()` تُحدّث النص/`aria-label` من `VIEW_EXPORT` داخل `setView()`، ويُخفى الزر عبر `body[data-can-export="0"]`، وعلى ≤760px يظهر أيقونة فقط. أما تصدير الدرج `exportExcel()` فيبقى شاملًا (كل الأوراق). بُني الملف بمُولِّد `buildXlsx` المحلي: `dieselDetailSheet` / `dieselSummarySheet` / `inspectionSheet` / `vehicleSheet`.
+- الطباعة: `@media print` يخفي الدرج والخلفية، و`#btnPrint` يغلق الدرج قبل `window.print()` كي لا يُقتطع الناتج بسبب `overflow:hidden`.
+
+## المستخدمون والصلاحيات
+- التخزين: `localStorage['diesel.users.v1']` = `{ currentId, users: [{ id, name, role, pinHash, pinSalt, active, perms }], pinMigrated }` (مفتاح منفصل — لا تلمس `diesel.settings.v2`). الأرقام السرية تُخزَّن مشفّرة بـSHA-256 مملّح: `pinHash = sha256(pinSalt + ':' + pin)` عبر `hashPin()` (Web Crypto `crypto.subtle` مع بديل `sha256Bytes` يعمل على `file://`). الترحيل في `migratePins()`: أي `pin` نصي قديم يُحوَّل إلى `pinHash`/`pinSalt` ويُحذف، ثم يُمنح حساب المدير بلا رقم سري الرقم الافتراضي المُضمَّن كبصمة فقط (`DEFAULT_ADMIN_PIN` — لا نص صريح في الكود). المستخدم الافتراضي «مدير النظام» بدور `admin` ومحمي بهذا الرقم.
+- القفل عند البدء: `restoreLock()` تقفل الشاشة عند كل تحميل إذا كان للمستخدم الحالي `pinHash` (لا يُفتح التطبيق كمدير دون الرقم السري)، و`submitPin()` تتحقق بمقارنة البصمة. الرقم السري من 4 أحرف على الأقل ويقبل الحروف والرموز (حتى 40)، ويُحفظ عند `change` على حقل `.user-pin` لا مع كل ضغطة مفتاح، ولا يُعرض أبدًا في الحقل (`value=""` + placeholder «•••• محفوظ»)، مع زر `[data-act="pin-clear"]` لإزالته.
+- الصلاحيات اثنتا عشرة، معرَّفة في `PERMS` ومجموعاتها في `PERM_GROUPS`: البيانات (`add`, `edit`, `delete`, `fleet`, `import`, `inspect`) — التقارير (`export`, `print`) — الإدارة (`price`, `settings`, `users`, `restore`). `inspect` («بيان الحافلات») تحكم نموذج «بيان حالة حافلة» وحفظه وتعديله (`saveInspection` و`iedit`)، وتُظهر البطاقة عبر `body[data-can-inspect]` مع استثناء CSS لـ`.card.entry.insp-entry`، وملاحظات «وضع المشاهدة» في شاشة البيان عبر `[data-when-inspect]`/`[data-when-view-inspect]` و`.view-note-insp`. صلاحية `price` تحكم تعديل «تكلفة سعر اللتر» في الشريط العلوي: بدونها يصبح `#globalPrice` للقراءة فقط مع شارة `#priceLock` «للعرض فقط»، وأي محاولة تعديل تُرجِع القيمة وتظهر رسالة صلاحية (الحارس في `onPriceInput`، والحالة في `applyPermissions` عبر `body[data-can-price]`).
+- الأدوار في `ROLES` قوالب جاهزة لملء الصلاحيات (بهذا الترتيب في القائمة): `admin` مدير — `fleet` مدير الأسطول — `supervisor` مشرف — `inspector` فاحص حافلات (بيان الحافلات فقط) — `entry` مدخل بيانات — `tech` فني — `viewer` مشاهدة. تغيير دور المستخدم يعيد ضبط صلاحياته على قالب الدور.
+- كل مستخدم يخزّن `perms` (كائن من 12 قيمة منطقية) داخل `diesel.users.v1`؛ `normalizeUser` يدمج المحفوظ فوق قالب الدور، فالمستخدم القديم بلا `perms` يأخذ قالب دوره تلقائيًا. `hasCustomPerms(user)` يقارن الصلاحيات بالقالب لإظهار شارة «مخصص»، و`permSummary(user)` يكتب ملخصًا نصيًا للصلاحيات.
+- `can(action)` يقرأ `user.perms[action]` أولًا ثم قالب الدور. حماية: لا يمكن إزالة `users` من آخر مستخدم نشط يملكها (`activeUsersWithPerm`)، ولا تعطيل/حذف المستخدم الحالي أو آخر مدير نشط.
+- `applyPermissions()` يضبط `body[data-can-add|edit|delete|settings|users|restore|export|print|fleet|import|price]`، وقواعد CSS في نهاية `app.css` تُخفي الأزرار الممنوعة (`[data-act="edit"|"delete"|"veh-del"]`, `#btnSettings`, `#btnRestore`, `#btnExport`, `#fleetAdd` …). كل معالج (تعديل/حذف مركبة أو سجل) يتحقق من `can()` أيضًا كطبقة ثانية.
+- من ليست له `add` (دور «مشاهدة») تُخفى عنه نماذج الإدخال `.card.entry` و`.card.visit` ويظهر تنبيه `.view-note` «وضع المشاهدة»، وتُستبدل نصوص الحالات الفارغة عبر `[data-when-add]`/`[data-when-view]`؛ و`saveRecord`/`saveVisit`/`saveInspection`/`saveVehicle` ترفض الحفظ بـ`can('add')` (أو `can('edit')` في التعديل).
+- شريط علوي: `#userChip` (اسم + دور) يفتح `#userDialog` لتبديل المستخدم؛ من له `pin` يُطلب رقمه عبر `#lockScreen` (وضع `switch`). زر «قفل الشاشة» يضع `sessionStorage['diesel.locked.v1']` ويعيد القفل بعد إعادة التحميل حتى يُدخل الرقم.
+- شريط ترحيب ثابت `#welcomeBar` أسفل الشريط العلوي (صورة رمزية + «مرحبًا، الاسم» + شارة الدور + زر «تسجيل الخروج» `#btnLogoutTop`)، ويتحدث عبر `renderUserChip()`. زر «تسجيل الخروج» `#btnLogout` في أسفل الدرج دائمًا. `logout()` يقفل الشاشة بعنوان «تم تسجيل الخروج» إن كان للمستخدم رقم سري، وإلا يفتح منتقي المستخدمين. بعد الفتح/التبديل تظهر رسالة «مرحبًا، الاسم».
+- مجموعة «الإدارة» (`price`, `settings`, `users`, `restore`) للمدير فقط: `visiblePermKeys()` / `visiblePermGroups()` تُخفيها عن غير المدير، وعدّاد `perm-count` يُحسب على الصلاحيات الظاهرة، وحارس في معالج `change` يمنع تبديل أي صلاحية إدارية («صلاحيات الإدارة يحددها المدير فقط»). كروت حسابات المديرين لا تُعرض أصلًا لغير المدير (`listed` في `renderUserList` تستبعد `role === 'admin'`، والعدّاد يعرض الظاهر فقط)، ويُستبعد خيار دور «مدير» من قائمة الأدوار، ومنع ترقية أي حساب إلى «مدير» أو تغيير دور مدير من غير المدير (مع التحقق من `ROLES[next]`)، و«صلاحيات الدور» تحفظ صلاحيات الإدارة كما هي (`adminPermsOf`).
+- صلاحيتان منفصلتان للمركبات: `fleet` («المركبات») تُظهر زر «إضافة مركبة» الفردي أسفل القائمة، و`import` («استيراد المركبات») تتحكم ببطاقة «إضافة المركبات» (dropzone + `#fleetPick` + `#fleetTemplate` + خطوات الاستيراد). `body[data-can-import="0"]` تُخفي عناصر الاستيراد وتُظهر `#fleetImportNote`، و`importFleetFile()` ترفض بدون `can('import')`. المجموع الآن 12 صلاحية.
+- إدارة المستخدمين في نافذة مستقلة `#usersDialog` (عرض `min(94vw,560px)`) تُفتح من بند الدرج `#btnUsers`: ملخص `#usersSummary`، ثم كرت لكل مستخدم `.user-card` يحتوي الاسم والصورة الرمزية وشارات («أنت»/«مخصص»/«معطّل») ومفتاح التفعيل والدور وعدّاد الصلاحيات `perm-count` («12/12» للمدير) وزر «الصلاحيات»، ومعاينة دائمة `.perm-preview` بتسع شرائح `perm-chip.on|off` مجمّعة (البيانات/التقارير/الإدارة) الذي يفتح `.user-perms` (شبكة `[data-perm]` + الرقم السري + «صلاحيات الدور» لإرجاع القالب). التعديلات تُحفظ فورًا (لا زر حفظ)، والكرت المفتوح يبقى مفتوحًا بعد إعادة الرسم عبر `data-open`.
+- إذا لم يتبقَّ للمستخدم أي أداة في الدرج يظهر `#drawerNote` «لا توجد أدوات متاحة لدورك الحالي».
+- الإسناد: كل سجل جديد (ديزل، بيان فحص، جولة) يأخذ `user` = اسم المستخدم الحالي و`updatedBy` عند التعديل؛ يظهر في `title` خلية التاريخ وفي عمود «المستخدم» بتصدير Excel.
+
+## الشعار
+- الشعار ثابت: `<img id="brandLogo" src="icons/nogr-logo.png">` داخل `.logo.has-img` في الترويسة (ملف العلامة بخلفية شفافة مقصوصة، 210×101، ارتفاع 44px على الكمبيوتر و36px تحت 400px). لا يوجد أي تعديل للشعار من داخل التطبيق، ولا يُقرأ أي مفتاح شعار من التخزين.
+- أيقونات التثبيت (`icons/icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`) مولَّدة من نفس الشعار على خلفية بيضاء (الشعار 78% من الضلع الأطول، و55% للـ maskable)، و`sw.js` (VERSION=`v16`) يخزّن `icons/nogr-logo.png` ضمن SHELL ليعمل الشعار دون إنترنت.
+
+## PWA والتثبيت
+- `manifest.webmanifest`: `display: standalone`، `dir: rtl`، `start_url: ./`، اختصارات تفتح تبويبًا مباشرة عبر `?view=fleet|visit|diesel|buses` (يقرأها `init` قبل `setView`).
+- `sw.js`: كاش باسم `fm-shell-<VERSION>`. التنقّل وملفات `html/css/js/webmanifest` تُجلب من الشبكة أولًا (مهلة 2.5s) ثم من الكاش، والأصول الأخرى (vendor، أيقونات، خطوط Google) من الكاش أولًا مع تحديث في الخلفية. عند تغيير قائمة `SHELL` ارفع `VERSION`.
+- التسجيل في `setupPwa()` داخل `app.js` عند `load` (يُتخطى على `file://`).
+- زر `#btnInstall` داخل نافذة «الإعدادات» (قسم «تثبيت التطبيق») لا في الشريط العلوي: يظهر دائمًا خارج وضع `standalone`، ويستخدم `beforeinstallprompt` إن وُجد وإلا يعرض خطوات المتصفح/iOS. في وضع `standalone` يُستبدل بشارة `#installState` «التطبيق مثبَّت على هذا الجهاز».
+- عند تثبيت نسخة جديدة مع وجود متحكّم سابق يظهر تنبيه «تم تنزيل تحديث — أعد تحميل الصفحة».
+
+## التجاوب (الجوال واللوحي)
+- نقاط التوقف: 1080 (شبكة)، 760 (الجوال: عمود واحد، شريط أدوات أفقي قابل للتمرير، فلتر مطوي)، 640 (جدول → كروت بندين)، 520 (تبويبات قابلة للانكماش + تمرير أفقي)، 430 (تبويبات بسطرين بدون أيقونات، شريط سعر قابل للانكماش، كروت البنود بعمود واحد).
+- على الجوال `.topbar` غير مثبّت (position:static) ويبقى `.topline` (التبويبات + السعر + الفلتر) مثبتًا أعلى الشاشة؛ `syncStickyTop()` يضبط `--sticky-top` على 0 تحت 760px.
+- `env(safe-area-inset-*)` مضاف إلى `.topbar` و`.wrap` لشاشات iPhone ذات الحافة (viewport-fit=cover).
+- `.modal` بحد أقصى `92dvh` مع تمرير داخلي؛ `.data-table` تتحول إلى كروت تعرض `data-label` قبل كل قيمة.
+
+## الطباعة
+`@media print` على A4 أفقية. جدول «بيان الحافلات» يتحول إلى `table-layout:fixed` بعرض 100% مع `col{width:auto}` وخط 8px حتى تدخل البنود العشرون في الصفحة بدل أن تُقص. `.filter-chip` و`.filterbar` و`.pricebar` مخفية في الطباعة، و`[data-print-filter]` يظهر سطر «تصفية: …» فقط عند وجود فلتر.
+
+## الاختبارات
+Playwright + Python (ثبّتها بعد أي إعادة تشغيل للبيئة: `pip install playwright openpyxl pymupdf && python -m playwright install chromium`).
+ملفات الاختبار في `/tmp` (test7 للجولة، test8 للتعديل/النسخ الاحتياطي/الحذف، test_reg للوحدات القديمة) — شغّلها من جذر المشروع.
+
+## تنبيهات
+- الصور تُحفظ في IndexedDB؛ النسخ الاحتياطي JSON يتضمنها (بما فيها صور الأجزاء).
+- تعديل بيان من نموذج «بيان الحافلات» يحافظ على `visitId` و`itemPhotos`، ويحذف صور الجزء عند تحويل حالته إلى «سليم».
+- التصدير PDF يعتمد html2canvas (صفحة A4 أفقية بصورة)، فلا يحتوي طبقة نص قابلة للاستخراج.
