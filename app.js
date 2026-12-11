@@ -3548,10 +3548,9 @@ let lockRequest = null;
 /* ---------------- أرقام سرية مشفّرة (SHA-256) ---------------- */
 const PIN_MAX = 40;
 
-const DEFAULT_ADMIN_PIN = {
-  salt: 'nogr-admin-2026',
-  hash: 'ab6a90c0f9c349312da7cfd50c14fca9dd60e60701f872efd0d66fa23a7d064b',
-};
+/* بصمة الرقم الافتراضي القديم — تُرفض دائمًا ويُفرض تغييرها */
+const LEGACY_DEFAULT_PIN_HASH = 'ab6a90c0f9c349312da7cfd50c14fca9dd60e60701f872efd0d66fa23a7d064b';
+const PIN_MIN = 6;
 
 const rotr = (value, shift) => (value >>> shift) | (value << (32 - shift));
 
@@ -3661,13 +3660,6 @@ async function migratePins() {
     changed = true;
   }
   if (!usersState.pinMigrated) {
-    usersState.users
-      .filter((user) => user.role === 'admin' && !user.pinHash)
-      .forEach((user) => {
-        user.pinSalt = DEFAULT_ADMIN_PIN.salt;
-        user.pinHash = DEFAULT_ADMIN_PIN.hash;
-        changed = true;
-      });
     usersState.pinMigrated = true;
     changed = true;
   }
@@ -3996,10 +3988,10 @@ async function bioVerify(user) {
   return Boolean(assertion);
 }
 
-async function refreshLockBio(user) {
+async function refreshLockBio(user, allow = true) {
   const button = $('#lockBio');
   if (!button) return;
-  button.hidden = !bioOn(user) || !(await bioCapable());
+  button.hidden = !allow || !bioOn(user) || !(await bioCapable());
 }
 
 async function unlockWithBio() {
@@ -4018,8 +4010,17 @@ async function unlockWithBio() {
   }
 }
 
+function setAppInert(on) {
+  document.querySelectorAll('body > *').forEach((node) => {
+    if (node.id === 'lockScreen' || node.tagName === 'SCRIPT' || node.tagName === 'STYLE') return;
+    if (on) node.setAttribute('inert', '');
+    else node.removeAttribute('inert');
+  });
+}
+
 function askPin(user, mode, onSuccess, titleText = '', onCancel = null) {
   lockRequest = { user, mode, onSuccess, onCancel };
+  setAppInert(true);
   const title = $('#lockTitle');
   const label = $('#lockUser');
   if (title) title.textContent = titleText || (mode === 'lock' ? 'الشاشة مقفلة' : 'تأكيد المستخدم');
@@ -4029,10 +4030,20 @@ function askPin(user, mode, onSuccess, titleText = '', onCancel = null) {
   const screen = $('#lockScreen');
   if (screen) screen.hidden = false;
   const switchButton = $('#lockSwitch');
-  if (switchButton) switchButton.hidden = mode !== 'lock';
+  const setup = mode === 'setup';
   const cancelButton = $('#lockCancel');
-  if (cancelButton) cancelButton.hidden = mode === 'lock';
-  refreshLockBio(user);
+  if (cancelButton) cancelButton.hidden = mode === 'lock' || setup;
+  if (switchButton) switchButton.hidden = mode !== 'lock';
+  const confirm = $('#lockPin2');
+  if (confirm) {
+    confirm.hidden = !setup;
+    confirm.value = '';
+  }
+  const hint = $('#lockHint');
+  if (hint) hint.hidden = !setup;
+  const unlockButton = $('#lockUnlock');
+  if (unlockButton) unlockButton.textContent = setup ? 'حفظ وفتح' : 'فتح';
+  refreshLockBio(user, !setup);
   setTimeout(() => pin?.focus(), 40);
 }
 
@@ -4041,6 +4052,33 @@ async function submitPin() {
   const field = $('#lockPin');
   if (!request || !field) return;
   const value = field.value.trim();
+  if (request.mode === 'setup') {
+    const confirm = $('#lockPin2');
+    if (value.length < PIN_MIN) {
+      field.focus();
+      toast(`الرقم السري يجب أن يكون ${PIN_MIN} أحرف على الأقل`);
+      return;
+    }
+    if (value.toLowerCase() === 'admin@2026') {
+      field.value = '';
+      field.focus();
+      toast('هذا الرقم معروف للجميع — اختر رقمًا آخر');
+      return;
+    }
+    if (confirm && confirm.value.trim() !== value) {
+      confirm.value = '';
+      confirm.focus();
+      toast('التأكيد لا يطابق الرقم السري');
+      return;
+    }
+    request.user.pinSalt = randomSalt();
+    request.user.pinHash = await hashPin(value, request.user.pinSalt);
+    delete request.user.bio;
+    saveUsers();
+    completeUnlock(request);
+    toast('تم تعيين الرقم السري');
+    return;
+  }
   const expected = request.user.pinHash;
   const actual = value && expected ? await hashPin(value, request.user.pinSalt) : '';
   if (!expected || actual !== expected) {
@@ -4057,6 +4095,7 @@ function cancelLock() {
   lockRequest = null;
   const screen = $('#lockScreen');
   if (screen) screen.hidden = true;
+  setAppInert(false);
   const field = $('#lockPin');
   if (field) field.value = '';
   request?.onCancel?.();
@@ -4066,6 +4105,7 @@ function completeUnlock(request) {
   lockRequest = null;
   const screen = $('#lockScreen');
   if (screen) screen.hidden = true;
+  setAppInert(false);
   try {
     sessionStorage.removeItem(LOCK_KEY);
   } catch {
@@ -4116,7 +4156,16 @@ function restoreLock() {
     lockedId = '';
   }
   const user = usersState.users.find((item) => item.id === (lockedId || usersState.currentId) && item.active);
-  if (user?.pinHash) askPin(user, 'lock', null);
+  if (!user) return;
+  if (user.pinHash === LEGACY_DEFAULT_PIN_HASH) {
+    askPin(user, 'setup', null, 'عيّن رقمًا سريًا جديدًا — أُلغي الرقم الافتراضي');
+    return;
+  }
+  if (!user.pinHash) {
+    askPin(user, 'setup', null, 'أنشئ رقمًا سريًا لحماية النظام');
+    return;
+  }
+  askPin(user, 'lock', null);
 }
 
 function wireUsers() {
@@ -4163,11 +4212,13 @@ function wireUsers() {
   $('#lockUnlock')?.addEventListener('click', submitPin);
   $('#lockBio')?.addEventListener('click', unlockWithBio);
   $('#lockCancel')?.addEventListener('click', cancelLock);
-  $('#lockPin')?.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      submitPin();
-    }
+  ['#lockPin', '#lockPin2'].forEach((selector) => {
+    $(selector)?.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        submitPin();
+      }
+    });
   });
   $('#lockSwitch')?.addEventListener('click', () => {
     const screen = $('#lockScreen');

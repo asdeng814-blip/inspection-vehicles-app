@@ -1059,6 +1059,7 @@ body[data-can-import="0"] .import-steps{display:none}
 }
 .lock-actions{display:flex;gap:8px;width:100%}
 .lock-actions .btn{flex:1}
+.lock-hint{margin:0;font-size:11.5px;color:#b45309;text-align:center}
 .lock-bio,.btn.bio{width:100%;margin-top:10px;display:flex;align-items:center;justify-content:center;gap:8px;background:#eef7f5;border:1px solid #b9e0d8;color:#0c6b62;font-weight:700}
 .btn.bio[hidden]{display:none}
 .btn.bio svg{width:19px;height:19px}

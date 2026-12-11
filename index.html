@@ -840,6 +840,8 @@
     <h2 id="lockTitle">الشاشة مقفلة</h2>
     <p class="muted" id="lockUser"></p>
     <input id="lockPin" type="password" maxlength="40" autocomplete="current-password" placeholder="الرقم السري" aria-label="الرقم السري">
+    <input id="lockPin2" type="password" maxlength="40" autocomplete="new-password" placeholder="تأكيد الرقم السري" aria-label="تأكيد الرقم السري" hidden>
+    <p class="lock-hint" id="lockHint" hidden>6 أحرف على الأقل — لا تستخدم رقمًا يعرفه غيرك.</p>
     <div class="lock-actions">
       <button class="btn primary" type="button" id="lockUnlock">فتح</button>
       <button class="btn ghost" type="button" id="lockSwitch">تبديل المستخدم</button>
