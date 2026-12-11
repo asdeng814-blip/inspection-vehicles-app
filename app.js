@@ -2062,13 +2062,22 @@ async function exportBackup() {
   toast('تم إنشاء النسخة الاحتياطية');
 }
 
+async function backupText(file) {
+  const buffer = await file.arrayBuffer();
+  if (!(await isZipBuffer(file, buffer))) return decodeTextFile(buffer);
+  const entries = await readZipEntries(buffer);
+  const json = entries.find((entry) => /\.json$/i.test(entry.name) && zipEntryAllowed(entry.name));
+  if (!json) throw new Error('الملف المضغوط لا يحتوي على ملف نسخة احتياطية (json)');
+  return decodeTextFile(json.bytes.slice().buffer);
+}
+
 async function importBackup(file) {
   if (!can('restore')) {
     toast('لا تملك صلاحية الاستعادة');
     return;
   }
   try {
-    const payload = JSON.parse(await file.text());
+    const payload = JSON.parse(await backupText(file));
     if (!payload || !Array.isArray(payload.records)) throw new Error('ملف غير صالح');
     const inspectionCount = Array.isArray(payload.inspections) ? payload.inspections.length : 0;
     const vehicleCount = Array.isArray(payload.vehicles) ? payload.vehicles.length : 0;
@@ -3000,6 +3009,86 @@ function decodeTextFile(buffer) {
   }
 }
 
+const ZIP_ENTRY = /\.(xlsx|xls|csv)$/i;
+
+function isZipName(name) {
+  return /\.zip$/i.test(name || '');
+}
+
+async function isZipBuffer(file, buffer) {
+  if (isZipName(file?.name)) return true;
+  const head = new Uint8Array(buffer, 0, Math.min(4, buffer.byteLength));
+  return head.length === 4 && head[0] === 0x50 && head[1] === 0x4b && (head[2] === 3 || head[2] === 5);
+}
+
+async function inflateRaw(bytes) {
+  if (typeof DecompressionStream === 'undefined') {
+    throw new Error('المتصفح لا يدعم فك ضغط zip — حدّث المتصفح أو أرسل الملف بصيغة xlsx');
+  }
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+async function readZipEntries(buffer) {
+  const view = new DataView(buffer);
+  const bytes = new Uint8Array(buffer);
+  let eocd = -1;
+  for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 66000); i -= 1) {
+    if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error('ملف مضغوط غير صالح أو تالف');
+  const count = view.getUint16(eocd + 10, true);
+  if (count === 0xffff) throw new Error('الملف المضغوط كبير جدًا (zip64) — فك الضغط وأرسل الملف مباشرة');
+  let offset = view.getUint32(eocd + 16, true);
+  const decoder = new TextDecoder('utf-8');
+  const entries = [];
+  for (let i = 0; i < count && offset + 46 <= bytes.length; i += 1) {
+    if (view.getUint32(offset, true) !== 0x02014b50) break;
+    const method = view.getUint16(offset + 10, true);
+    const compressedSize = view.getUint32(offset + 20, true);
+    const nameLength = view.getUint16(offset + 28, true);
+    const extraLength = view.getUint16(offset + 30, true);
+    const commentLength = view.getUint16(offset + 32, true);
+    const localOffset = view.getUint32(offset + 42, true);
+    const name = decoder.decode(bytes.subarray(offset + 46, offset + 46 + nameLength));
+    offset += 46 + nameLength + extraLength + commentLength;
+    if (name.endsWith('/') || view.getUint32(localOffset, true) !== 0x04034b50) continue;
+    const dataStart = localOffset + 30 + view.getUint16(localOffset + 26, true) + view.getUint16(localOffset + 28, true);
+    const raw = bytes.subarray(dataStart, dataStart + compressedSize);
+    if (method === 0) entries.push({ name, bytes: raw });
+    else if (method === 8) entries.push({ name, bytes: await inflateRaw(raw) });
+  }
+  return entries;
+}
+
+function zipEntryPath(name) {
+  return name.replace(/\\/g, '/');
+}
+
+function zipEntryAllowed(name) {
+  const path = zipEntryPath(name);
+  return !/(^|\/)(__MACOSX|\.[^/]*$)/.test(path) && !/(^|\/)Thumbs\.db$/i.test(path);
+}
+
+async function fleetRowsFromFile(name, buffer) {
+  const isText = /\.(csv|txt|tsv)$/i.test(name || '');
+  const workbook = isText
+    ? XLSX.read(decodeTextFile(buffer), { type: 'string', raw: false })
+    : XLSX.read(buffer, { type: 'array' });
+  const sheet = workbook.Sheets[workbook.SheetNames[0]];
+  if (!sheet) return [];
+  return parseFleetRows(XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: '' }));
+}
+
+async function fleetRowsFromUpload(file, buffer) {
+  if (!(await isZipBuffer(file, buffer))) return fleetRowsFromFile(file.name, buffer);
+  const entries = (await readZipEntries(buffer)).filter((entry) => ZIP_ENTRY.test(entry.name) && zipEntryAllowed(entry.name));
+  if (!entries.length) throw new Error('الملف المضغوط لا يحتوي على ملفات مدعومة (xlsx أو xls أو csv)');
+  const rows = [];
+  for (const entry of entries) rows.push(...await fleetRowsFromFile(entry.name, entry.bytes.slice().buffer));
+  return rows;
+}
+
 async function importFleetFile(file) {
   if (!can('import')) {
     toast('لا تملك صلاحية استيراد ملف المركبات');
@@ -3007,15 +3096,7 @@ async function importFleetFile(file) {
   }
   const summary = { added: 0, updated: 0, skipped: 0, errors: [] };
   try {
-    const buffer = await file.arrayBuffer();
-    const isText = /\.(csv|txt|tsv)$/i.test(file.name || '');
-    const workbook = isText
-      ? XLSX.read(decodeTextFile(buffer), { type: 'string', raw: false })
-      : XLSX.read(buffer, { type: 'array' });
-    const sheet = workbook.Sheets[workbook.SheetNames[0]];
-    if (!sheet) throw new Error('الملف لا يحتوي على ورقة بيانات');
-    const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: '' });
-    const parsed = parseFleetRows(rows);
+    const parsed = await fleetRowsFromUpload(file, await file.arrayBuffer());
     if (!parsed.length) {
       summary.errors.push('لم يتم العثور على أرقام مركبات — تأكد من وجود عمود «رقم الحافلة».');
       showFleetResult(summary, true);

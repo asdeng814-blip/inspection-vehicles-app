@@ -24,7 +24,7 @@
 <body>
 
 <header class="topbar">
-  <input id="fileRestore" type="file" accept="application/json,.json" hidden>
+  <input id="fileRestore" type="file" accept="application/json,.json,.zip,application/zip,application/x-zip-compressed" hidden>
   <div class="brand">
     <span class="logo has-img" aria-hidden="true">
       <img id="brandLogo" src="./icons/nogr-logo.png" alt="شعار إدارة الصيانة">
@@ -304,16 +304,16 @@
     <section class="card">
       <div class="card-head">
         <h2>إضافة المركبات</h2>
-        <span class="muted">ارفع ملف Excel أو CSV — يمكن إضافة مئات المركبات دفعة واحدة</span>
+        <span class="muted">ارفع ملف Excel أو CSV أو ZIP — يمكن إضافة مئات المركبات دفعة واحدة</span>
       </div>
       <div class="fleet-import">
         <div class="dropzone" id="fleetDrop" tabindex="0" role="button" aria-label="رفع ملف المركبات">
           <svg class="dz-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
           <div class="dz-text">
-            <p>اسحب ملف Excel هنا أو اضغط للاختيار</p>
-            <small>الصيغ: xlsx, xls, csv — الأعمدة: رقم الحافلة، النوع، السائق، ملاحظات</small>
+            <p>اسحب ملف Excel أو ملفًا مضغوطًا هنا أو اضغط للاختيار</p>
+            <small>الصيغ: xlsx, xls, csv, zip — الأعمدة: رقم الحافلة، النوع، السائق، ملاحظات</small>
           </div>
-          <input id="fleetFile" type="file" accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+          <input id="fleetFile" type="file" accept=".xlsx,.xls,.csv,.zip,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/zip,application/x-zip-compressed" hidden>
         </div>
         <div class="fleet-import-actions">
           <button class="btn primary" type="button" id="fleetPick">اختيار ملف</button>
