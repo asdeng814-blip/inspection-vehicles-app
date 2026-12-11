@@ -1569,13 +1569,13 @@ function activeView() {
 function renderViewExport() {
   const view = activeView();
   const meta = VIEW_EXPORT[view] || VIEW_EXPORT.fleet;
-  const button = $('#btnViewExport');
-  if (!button) return;
-  const label = button.querySelector('.ve-label');
-  if (label) label.textContent = meta.label;
-  button.title = `${meta.label} — Excel`;
-  button.setAttribute('aria-label', meta.label);
-  button.dataset.view = view;
+  [['#btnViewExcel', 'Excel'], ['#btnViewPdf', 'PDF']].forEach(([selector, kind]) => {
+    const button = $(selector);
+    if (!button) return;
+    button.dataset.view = view;
+    button.title = `${meta.label} — ${kind}`;
+    button.setAttribute('aria-label', `${meta.label} — ${kind}`);
+  });
 }
 
 function exportViewExcel() {
@@ -1787,7 +1787,104 @@ function buildBusesReport(rows, meta) {
   });
 }
 
-async function exportPdf() {
+function buildFleetReport(rows, meta) {
+  const stats = visitStatsByPlate();
+  const sorted = [...rows].sort(compareVehicles);
+  const kpis = [
+    ['المركبات', `${nf.format(sorted.length)} مركبة`, `${nf.format(new Set(sorted.map((vehicle) => categoryName(vehicle))).size)} نوع`],
+    ['لها جولات', `${nf.format(sorted.filter((vehicle) => stats.get(vehicle.plateKey)).length)}`, 'تم فحصها مرة على الأقل'],
+    ['بها ملاحظات', `${nf.format(sorted.filter((vehicle) => (vehicle.notes || '').trim()).length)}`, 'ملاحظات مسجلة'],
+  ];
+
+  const body = sorted.map((vehicle, index) => {
+    const stat = stats.get(vehicle.plateKey);
+    return `<tr>
+      <td class="num">${index + 1}</td>
+      <td>${esc(vehicle.plate)}</td>
+      <td><span class="rpt-type">${esc(categoryName(vehicle))}</span></td>
+      <td>${esc(vehicle.driver || '—')}</td>
+      <td class="num" dir="ltr">${stat ? formatDate(stat.date) : '—'}</td>
+      <td class="num">${stat ? nf.format(stat.count) : '0'}</td>
+      <td>${esc(vehicle.notes || '—')}</td>
+    </tr>`;
+  }).join('');
+
+  const table = `
+    <thead><tr>
+      <th style="width:26px">م</th>
+      <th style="width:96px">رقم الحافلة</th>
+      <th style="width:118px">النوع</th>
+      <th style="width:112px">السائق</th>
+      <th style="width:78px">آخر جولة</th>
+      <th style="width:58px">الجولات</th>
+      <th>ملاحظات</th>
+    </tr></thead>
+    <tbody>${body}</tbody>`;
+
+  return pdfShell({
+    title: 'المركبات',
+    subtitle: `قائمة المركبات — ${nf.format(sorted.length)} مركبة`,
+    meta,
+    kpis,
+    table,
+    note: 'قائمة المركبات المسجلة مع آخر جولة وعدد الجولات.',
+  });
+}
+
+function buildVisitReport(rows, meta) {
+  const visits = new Set(rows.map((record) => record.visitId)).size;
+  const sorted = [...rows].sort((a, b) => new Date(a.date) - new Date(b.date));
+  const kpis = [
+    ['الجولات', `${nf.format(visits)} جولة`, `${nf.format(sorted.length)} عملية`],
+    ['إجمالي الديزل', `${nf.format(sum(sorted, (record) => record.liters))} لتر`, 'حسب الكميات المسجلة'],
+    ['إجمالي التكلفة', `${money.format(sum(sorted, (record) => record.total))} ${state.settings.currency}`, 'حسب الأسعار المدخلة'],
+  ];
+
+  const body = sorted.map((record, index) => `
+    <tr>
+      <td class="num">${index + 1}</td>
+      <td class="num" dir="ltr">${formatDate(record.date)}</td>
+      <td><span class="rpt-type">${esc(categoryName(record))}</span></td>
+      <td>${esc(record.plate)}</td>
+      <td>${esc(record.driver || '—')}</td>
+      <td class="num">${record.liters === null || record.liters === undefined ? '—' : nf.format(record.liters)}</td>
+      <td class="num">${record.odometer === null || record.odometer === undefined ? '—' : nf.format(record.odometer)}</td>
+      <td class="num">${record.total === null || record.total === undefined ? '—' : money.format(record.total)}</td>
+      <td>${esc(record.notes || '—')}</td>
+    </tr>`).join('');
+
+  const table = `
+    <thead><tr>
+      <th style="width:26px">م</th>
+      <th style="width:70px">التاريخ</th>
+      <th style="width:80px">النوع</th>
+      <th style="width:80px">الوحدة</th>
+      <th style="width:70px">السائق</th>
+      <th style="width:62px">الكمية (ل)</th>
+      <th style="width:58px">العداد</th>
+      <th style="width:62px">الإجمالي</th>
+      <th>ملاحظات</th>
+    </tr></thead>
+    <tbody>${body}</tbody>
+    <tfoot><tr>
+      <td colspan="5">الإجمالي (${nf.format(sorted.length)} عملية)</td>
+      <td class="num">${nf.format(sum(sorted, (record) => record.liters))}</td>
+      <td></td>
+      <td class="num">${money.format(sum(sorted, (record) => record.total))}</td>
+      <td></td>
+    </tr></tfoot>`;
+
+  return pdfShell({
+    title: 'جولات الحافلات',
+    subtitle: `تقرير جولات الحافلة — ${nf.format(visits)} جولة`,
+    meta,
+    kpis,
+    table,
+    note: 'كل جولة تجمع بيان الفحص وجرد الديزل في سجل واحد.',
+  });
+}
+
+async function exportPdf(trigger = null) {
   if (!can('export')) {
     toast('لا تملك صلاحية التصدير');
     return;
@@ -1797,21 +1894,28 @@ async function exportPdf() {
     return;
   }
 
-  const view = document.body.dataset.view === 'buses' ? 'buses' : 'diesel';
-  const rows = view === 'buses' ? filteredInspections() : filteredRecords();
+  const view = document.body.dataset.view || 'fleet';
+  const rows = view === 'fleet'
+    ? filteredVehicles()
+    : view === 'visit'
+      ? filteredRecords().filter((record) => record.visitId)
+      : view === 'diesel'
+        ? filteredRecords()
+        : filteredInspections();
   if (!rows.length) {
     toast('لا توجد بيانات للتصدير');
     return;
   }
 
-  const button = $('#btnPdf');
-  button.disabled = true;
+  const button = trigger || $('#btnPdf');
+  if (button) button.disabled = true;
   toast('جارٍ إنشاء ملف PDF…');
   const host = $('#pdfReport');
   const meta = `<div>تاريخ الإصدار: <span dir="ltr">${formatDateTime(new Date())}</span></div>
     <div class="meta-filter${filtersActive() ? ' on' : ''}">${esc(filterSummary(state.filters))}</div>`;
 
-  host.innerHTML = view === 'buses' ? buildBusesReport(rows, meta) : buildDieselReport(rows, meta);
+  const builder = { fleet: buildFleetReport, visit: buildVisitReport, diesel: buildDieselReport, buses: buildBusesReport }[view] || buildDieselReport;
+  host.innerHTML = builder(rows, meta);
   const report = host.firstElementChild;
 
   try {
@@ -1877,14 +1981,15 @@ async function exportPdf() {
       pdf.text(`${i + 1} / ${page}`, 297 - 7, 210 - 3, { align: 'right' });
     }
 
-    pdf.save(`فحص-المركبات-${view === 'buses' ? 'بيان-الحافلات' : 'جرد-الديزل'}-${localDateKey(new Date())}.pdf`);
+    const fileNames = { fleet: 'المركبات', visit: 'جولات-الحافلات', diesel: 'جرد-الديزل', buses: 'بيان-الحافلات' };
+    pdf.save(`فحص-المركبات-${fileNames[view] || 'تقرير'}-${localDateKey(new Date())}.pdf`);
     toast('تم إنشاء ملف PDF');
   } catch (error) {
     console.error(error);
     toast('تعذر إنشاء ملف PDF');
   } finally {
     host.innerHTML = '';
-    button.disabled = false;
+    if (button) button.disabled = false;
   }
 }
 
@@ -2158,7 +2263,8 @@ function wireEvents() {
 
   // navigation
   $$('.mod').forEach((button) => button.addEventListener('click', () => setView(button.dataset.view)));
-  $('#btnViewExport')?.addEventListener('click', exportViewExcel);
+  $('#btnViewExcel')?.addEventListener('click', exportViewExcel);
+  $('#btnViewPdf')?.addEventListener('click', (event) => exportPdf(event.currentTarget));
 
   // inspection form
   $('#inspectionForm').addEventListener('submit', saveInspection);
@@ -2233,7 +2339,7 @@ function wireEvents() {
 
   // export / backup / print
   $('#btnExport').addEventListener('click', exportExcel);
-  $('#btnPdf').addEventListener('click', exportPdf);
+  $('#btnPdf').addEventListener('click', (event) => exportPdf(event.currentTarget));
   $('#btnBackup').addEventListener('click', exportBackup);
   $('#btnRestore').addEventListener('click', () => $('#fileRestore').click());
   $('#fileRestore').addEventListener('change', async (event) => {

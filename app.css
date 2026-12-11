@@ -219,12 +219,18 @@ svg{width:100%;height:100%;display:block}
 .filter-chip[hidden]{display:none}
 body.is-filtering .data-table thead th{background:#fdf0d2;color:#7a4b06;border-bottom-color:#ecc27a}
 .print-filter{display:none}
-.view-export{
-  display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;white-space:nowrap;
-  padding:8px 12px;font-size:12.5px;font-weight:800;
+.view-exports{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto}
+.btn.icon-export{
+  width:38px;height:36px;padding:0;display:inline-flex;align-items:center;justify-content:center;
+  border-radius:11px;border:1px solid transparent;box-shadow:none;
 }
-.view-export svg{width:15px;height:15px;flex:0 0 auto}
-body[data-can-export="0"] #btnViewExport{display:none}
+.btn.icon-export svg{width:19px;height:19px;flex:0 0 auto}
+.btn.icon-export.xlsx{background:#e7f7ec;border-color:#b3e2c2;color:#15803d}
+.btn.icon-export.xlsx:hover{background:#d3f0de;border-color:#8ed3a6}
+.btn.icon-export.pdf{background:#fdeaea;border-color:#f2c2c2;color:#b91c1c}
+.btn.icon-export.pdf:hover{background:#fadada;border-color:#e9a5a5}
+.btn.icon-export:disabled{opacity:.55}
+body[data-can-export="0"] #viewExports{display:none}
 .pricebar{
   display:inline-flex;align-items:center;gap:10px;min-width:0;
   background:var(--card);border:1px solid var(--line);border-radius:14px;
@@ -1173,8 +1179,8 @@ body.drawer-open{overflow:hidden}
   .topline-main{grid-template-columns:minmax(0,1fr) auto auto auto}
   .topline-main .pricebar{grid-column:1;grid-row:2}
   .topline-main .menu-trigger{grid-column:2;grid-row:2;justify-content:center;align-self:stretch}
-  .view-export{grid-column:3;grid-row:2;justify-content:center;align-self:stretch;padding:9px 10px}
-  .view-export .ve-label{display:none}
+  .view-exports{grid-column:3;grid-row:2;justify-content:center;align-self:stretch}
+  .btn.icon-export{height:100%;min-height:36px}
   .filter-toggle{grid-column:4;grid-row:2}
 }
 @media (max-width:430px){
@@ -1194,7 +1200,7 @@ body.drawer-open{overflow:hidden}
 @media (max-width:380px){
   .topline-main{grid-template-columns:auto auto minmax(0,1fr)}
   .topline-main .menu-trigger{grid-column:1;grid-row:2;justify-self:start}
-  .view-export{grid-column:2;grid-row:2}
+  .view-exports{grid-column:2;grid-row:2}
   .filter-toggle{grid-column:3;grid-row:2;justify-self:end;align-self:center}
   .topline-main .pricebar{grid-column:1/-1;grid-row:3}
 }

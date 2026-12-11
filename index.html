@@ -136,10 +136,14 @@
         </span>
       </div>
     </div>
-    <button class="btn ghost view-export" id="btnViewExport" type="button" data-view="fleet" title="تصدير المركبات — Excel" aria-label="تصدير المركبات">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v11"/><path d="m7.5 10 4.5 4.5 4.5-4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
-      <span class="ve-label">تصدير المركبات</span>
-    </button>
+    <div class="view-exports" id="viewExports">
+      <button class="btn icon-export xlsx" id="btnViewExcel" type="button" data-view="fleet" title="تصدير Excel" aria-label="تصدير Excel">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path d="M9 9v11"/><path d="M15 9v11"/><path d="M3 14.5h18"/></svg>
+      </button>
+      <button class="btn icon-export pdf" id="btnViewPdf" type="button" data-view="fleet" title="تصدير PDF" aria-label="تصدير PDF">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M8.5 13h7M8.5 17h4.5"/></svg>
+      </button>
+    </div>
     </div>
 
     <div class="filterbar" id="filterBar">
