@@ -1670,8 +1670,19 @@ function pdfShell({ title, subtitle, meta, kpis, table, note }) {
 }
 
 /* html2canvas لا يقصّ محتوى الخلايا (overflow:hidden غير مدعوم)، فنقصّ النص بأنفسنا */
+function fitOneLine(root) {
+  root.querySelectorAll('.rpt-table td.plate').forEach((cell) => {
+    if (cell.scrollWidth <= cell.clientWidth + 1) return;
+    let size = parseFloat(getComputedStyle(cell).fontSize) || 9;
+    while (size > 5.4 && cell.scrollWidth > cell.clientWidth + 1) {
+      size -= 0.2;
+      cell.style.fontSize = `${size.toFixed(1)}px`;
+    }
+  });
+}
+
 function fitCellText(root) {
-  root.querySelectorAll('.rpt-table td, .rpt-table th').forEach((cell) => {
+  root.querySelectorAll('.rpt-table td:not(.plate), .rpt-table th').forEach((cell) => {
     if (cell.children.length || !cell.textContent.trim()) return;
     if (cell.scrollWidth <= cell.clientWidth + 1) return;
     const text = cell.textContent;
@@ -1714,7 +1725,7 @@ function buildDieselReport(rows, meta) {
       <td class="num">${index + 1}</td>
       <td class="num" dir="ltr">${formatDate(record.date)}</td>
       <td><span class="rpt-type">${esc(categoryName(record))}</span></td>
-      <td>${esc(record.plate)}</td>
+      <td class="plate">${esc(record.plate)}</td>
       <td>${esc(record.driver || '—')}</td>
       <td class="num">${nf.format(record.liters)}</td>
       <td class="num">${record.price === null || record.price === undefined ? '—' : nf.format(record.price)}</td>
@@ -1730,7 +1741,7 @@ function buildDieselReport(rows, meta) {
       <th style="width:26px">م</th>
       <th style="width:66px">التاريخ</th>
       <th style="width:70px">النوع</th>
-      <th style="width:88px">الوحدة</th>
+      <th style="width:112px">الوحدة</th>
       <th style="width:100px">السائق</th>
       <th style="width:62px">الكمية (ل)</th>
       <th style="width:44px">السعر</th>
@@ -1788,7 +1799,7 @@ function buildBusesReport(rows, meta) {
       <td class="num">${index + 1}</td>
       <td class="num" dir="ltr">${formatDate(record.date)}</td>
       <td><span class="rpt-type">${esc(categoryName(record))}</span></td>
-      <td>${esc(record.plate)}</td>
+      <td class="plate">${esc(record.plate)}</td>
       <td>${esc(record.driver || '—')}</td>
       <td class="num">${record.liters === null || record.liters === undefined ? '—' : nf.format(record.liters)}</td>
       <td class="num">${record.dieselOdometer === null || record.dieselOdometer === undefined ? '—' : nf.format(record.dieselOdometer)}</td>
@@ -1805,7 +1816,7 @@ function buildBusesReport(rows, meta) {
       <th style="width:20px">م</th>
       <th style="width:54px">التاريخ</th>
       <th style="width:50px">النوع</th>
-      <th style="width:72px">الحافلة</th>
+      <th style="width:100px">الحافلة</th>
       <th style="width:70px">السائق</th>
       <th style="width:40px">الديزل</th>
       <th style="width:44px">العداد</th>
@@ -1838,7 +1849,7 @@ function buildFleetReport(rows, meta) {
     const stat = stats.get(vehicle.plateKey);
     return `<tr>
       <td class="num">${index + 1}</td>
-      <td>${esc(vehicle.plate)}</td>
+      <td class="plate">${esc(vehicle.plate)}</td>
       <td><span class="rpt-type">${esc(categoryName(vehicle))}</span></td>
       <td>${esc(vehicle.driver || '—')}</td>
       <td class="num" dir="ltr">${stat ? formatDate(stat.date) : '—'}</td>
@@ -1850,7 +1861,7 @@ function buildFleetReport(rows, meta) {
   const table = `
     <thead><tr>
       <th style="width:26px">م</th>
-      <th style="width:104px">رقم الحافلة</th>
+      <th style="width:124px">رقم الحافلة</th>
       <th style="width:112px">النوع</th>
       <th style="width:120px">السائق</th>
       <th style="width:78px">آخر جولة</th>
@@ -1883,7 +1894,7 @@ function buildVisitReport(rows, meta) {
       <td class="num">${index + 1}</td>
       <td class="num" dir="ltr">${formatDate(record.date)}</td>
       <td><span class="rpt-type">${esc(categoryName(record))}</span></td>
-      <td>${esc(record.plate)}</td>
+      <td class="plate">${esc(record.plate)}</td>
       <td>${esc(record.driver || '—')}</td>
       <td class="num">${record.liters === null || record.liters === undefined ? '—' : nf.format(record.liters)}</td>
       <td class="num">${record.odometer === null || record.odometer === undefined ? '—' : nf.format(record.odometer)}</td>
@@ -1896,7 +1907,7 @@ function buildVisitReport(rows, meta) {
       <th style="width:26px">م</th>
       <th style="width:68px">التاريخ</th>
       <th style="width:76px">النوع</th>
-      <th style="width:92px">الوحدة</th>
+      <th style="width:112px">الوحدة</th>
       <th style="width:100px">السائق</th>
       <th style="width:62px">الكمية (ل)</th>
       <th style="width:58px">العداد</th>
@@ -1955,6 +1966,7 @@ async function exportPdf(trigger = null) {
   const builder = { fleet: buildFleetReport, visit: buildVisitReport, diesel: buildDieselReport, buses: buildBusesReport }[view] || buildDieselReport;
   host.innerHTML = builder(rows, meta);
   const report = host.firstElementChild;
+  fitOneLine(report);
   fitCellText(report);
 
   try {
@@ -2015,6 +2027,7 @@ async function exportPdf(trigger = null) {
     for (let index = 0; index < pages.length; index += 1) {
       host.innerHTML = pages[index];
       const pageEl = host.firstElementChild;
+      fitOneLine(pageEl);
       fitCellText(pageEl);
       const canvas = await html2canvas(pageEl, { scale: 2, backgroundColor: '#ffffff', useCORS: true, logging: false });
       if (index) pdf.addPage();

@@ -552,6 +552,7 @@ input[type=number]{font-variant-numeric:tabular-nums}
 .rpt-table.dense td{padding:3px 2px}
 .rpt-table.dense .rpt-chip{font-size:7px;padding:1px 3px}
 .rpt-table td{border:1px solid #e2e8f0;padding:4px 5px;text-align:right;vertical-align:middle;overflow:hidden;white-space:normal;overflow-wrap:anywhere;line-height:1.35}
+.rpt-table td.plate{white-space:nowrap;overflow-wrap:normal}
 .rpt-table td.num{text-align:center;font-variant-numeric:tabular-nums;white-space:nowrap}
 .rpt-table tbody tr:nth-child(even) td{background:#f8fafc}
 .rpt-table tfoot td{background:#eef4f7;font-weight:800;border-top:2px solid #0e7490}
