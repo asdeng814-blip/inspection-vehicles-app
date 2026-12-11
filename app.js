@@ -1322,6 +1322,17 @@ const xmlEsc = (value) => String(value ?? '')
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   .replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 
+function excelSerial(date) {
+  const ms = Date.UTC(date.getFullYear(), date.getMonth(), date.getDate(), date.getHours(), date.getMinutes(), date.getSeconds());
+  return (ms - Date.UTC(1899, 11, 30)) / 86400000;
+}
+
+function xlsxDate(value) {
+  if (!value) return '';
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? '' : date;
+}
+
 function sheetXml(sheet) {
   const rows = [sheet.header, ...sheet.rows];
   if (sheet.total) rows.push(sheet.total);
@@ -1332,6 +1343,7 @@ function sheetXml(sheet) {
     const cells = row.map((value, columnIndex) => {
       const ref = `${columnLetter(columnIndex)}${r}`;
       if (value === null || value === undefined || value === '') return `<c r="${ref}"${style}/>`;
+      if (value instanceof Date) return `<c r="${ref}" s="3"><v>${excelSerial(value)}</v></c>`;
       if (typeof value === 'number' && Number.isFinite(value)) return `<c r="${ref}"${style}><v>${value}</v></c>`;
       return `<c r="${ref}"${style} t="inlineStr"><is><t xml:space="preserve">${xmlEsc(value)}</t></is></c>`;
     }).join('');
@@ -1394,11 +1406,12 @@ ${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.open
       name: 'xl/styles.xml',
       data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yyyy\ hh:mm"/></numFmts>
 <fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts>
 <fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0E7490"/><bgColor indexed="64"/></patternFill></fill></fills>
 <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="2" fillId="3" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs>
+<cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="2" fillId="3" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`,
     },
@@ -1427,7 +1440,7 @@ function dieselDetailSheet(rows, name = 'جرد الديزل') {
       'سعر اللتر', 'الإجمالي', 'قراءة العداد', 'الاستهلاك (ل/100كم)', 'عدد الصور', 'ملاحظات', 'المستخدم'],
     rows: rows.map((record, index) => [
       index + 1,
-      formatDateTime(record.date),
+      xlsxDate(record.date),
       categoryName(record),
       record.plate,
       record.driver || '',
@@ -1497,7 +1510,7 @@ function inspectionSheet(rows) {
       const values = INSPECTION_ITEMS.map((item) => record.items?.[item.key] || 'ok');
       return [
         index + 1,
-        formatDateTime(record.date),
+        xlsxDate(record.date),
         categoryName(record),
         record.plate,
         record.driver || '',
@@ -1527,7 +1540,7 @@ function vehicleSheet(rows) {
         vehicle.plate,
         categoryName(vehicle),
         vehicle.driver || '',
-        stat ? formatDate(stat.date) : '',
+        stat ? xlsxDate(stat.date) : '',
         stat ? stat.count : 0,
         vehicle.notes || '',
       ];
@@ -1656,6 +1669,29 @@ function pdfShell({ title, subtitle, meta, kpis, table, note }) {
   </div>`;
 }
 
+/* html2canvas لا يقصّ محتوى الخلايا (overflow:hidden غير مدعوم)، فنقصّ النص بأنفسنا */
+function fitCellText(root) {
+  root.querySelectorAll('.rpt-table td, .rpt-table th').forEach((cell) => {
+    if (cell.children.length || !cell.textContent.trim()) return;
+    if (cell.scrollWidth <= cell.clientWidth + 1) return;
+    const text = cell.textContent;
+    let low = 0;
+    let high = text.length;
+    let best = '…';
+    while (low <= high) {
+      const mid = (low + high) >> 1;
+      cell.textContent = `${text.slice(0, mid).trimEnd()}…`;
+      if (cell.scrollWidth <= cell.clientWidth + 1) {
+        best = cell.textContent;
+        low = mid + 1;
+      } else {
+        high = mid - 1;
+      }
+    }
+    cell.textContent = best;
+  });
+}
+
 function thumbsHtml(photos) {
   const list = (photos || []).slice(0, 3);
   if (!list.length) return '<span class="rpt-empty">لا يوجد</span>';
@@ -1692,16 +1728,16 @@ function buildDieselReport(rows, meta) {
   const table = `
     <thead><tr>
       <th style="width:26px">م</th>
-      <th style="width:70px">التاريخ</th>
-      <th style="width:76px">النوع</th>
-      <th style="width:74px">الوحدة</th>
-      <th style="width:62px">السائق</th>
-      <th style="width:64px">الكمية (ل)</th>
-      <th style="width:46px">السعر</th>
-      <th style="width:56px">الإجمالي</th>
-      <th style="width:56px">العداد</th>
-      <th style="width:52px">ل/100كم</th>
-      <th style="width:58px">الصور</th>
+      <th style="width:66px">التاريخ</th>
+      <th style="width:70px">النوع</th>
+      <th style="width:88px">الوحدة</th>
+      <th style="width:100px">السائق</th>
+      <th style="width:62px">الكمية (ل)</th>
+      <th style="width:44px">السعر</th>
+      <th style="width:58px">الإجمالي</th>
+      <th style="width:58px">العداد</th>
+      <th style="width:50px">ل/100كم</th>
+      <th style="width:54px">الصور</th>
       <th>ملاحظات</th>
     </tr></thead>
     <tbody>${body}</tbody>
@@ -1733,8 +1769,10 @@ function reportItemLabel(item) {
 }
 
 function reportItemWidth() {
-  return Math.max(33, Math.min(42, Math.floor(700 / INSPECTION_ITEMS.length)));
+  return 26;
 }
+
+const ITEM_GLYPH = { ok: '✓', note: '!', bad: '✗' };
 
 function buildBusesReport(rows, meta) {
   const count = (status) => rows.filter((record) => overallStatus(record.items) === status).length;
@@ -1756,7 +1794,7 @@ function buildBusesReport(rows, meta) {
       <td class="num">${record.dieselOdometer === null || record.dieselOdometer === undefined ? '—' : nf.format(record.dieselOdometer)}</td>
       ${INSPECTION_ITEMS.map((item) => {
         const status = ITEM_STATUS[record.items?.[item.key]] || ITEM_STATUS.ok;
-        return `<td class="num"><span class="rpt-chip ${status.cls.replace('st-', '')}">${status.label}</span></td>`;
+        return `<td class="num"><span class="rpt-chip sym ${status.cls.replace('st-', '')}" title="${status.label}">${ITEM_GLYPH[status.cls.replace('st-', '')]}</span></td>`;
       }).join('')}
       <td>${esc(inspectionNoteText(record) || '—')}</td>
       <td>${thumbsHtml(inspectionPhotosOf(record))}</td>
@@ -1764,16 +1802,16 @@ function buildBusesReport(rows, meta) {
 
   const table = `
     <thead><tr>
-      <th style="width:22px">م</th>
+      <th style="width:20px">م</th>
       <th style="width:54px">التاريخ</th>
-      <th style="width:56px">النوع</th>
-      <th style="width:54px">الحافلة</th>
-      <th style="width:44px">السائق</th>
-      <th style="width:44px">الديزل</th>
-      <th style="width:46px">العداد</th>
+      <th style="width:50px">النوع</th>
+      <th style="width:72px">الحافلة</th>
+      <th style="width:70px">السائق</th>
+      <th style="width:40px">الديزل</th>
+      <th style="width:44px">العداد</th>
       ${INSPECTION_ITEMS.map((item) => `<th class="th-item" style="width:${reportItemWidth()}px">${reportItemLabel(item)}</th>`).join('')}
       <th>ملاحظات</th>
-      <th style="width:46px">الصور</th>
+      <th style="width:36px">الصور</th>
     </tr></thead>
     <tbody>${body}</tbody>`;
 
@@ -1783,7 +1821,7 @@ function buildBusesReport(rows, meta) {
     meta,
     kpis,
     table,
-    note: 'الحالات: سليم / ملاحظة / تالف — راجع الملاحظات والصور لكل حافلة.',
+    note: 'المفتاح: ✓ سليم · ! ملاحظة · ✗ تالف — راجع الملاحظات والصور لكل حافلة.',
   });
 }
 
@@ -1812,9 +1850,9 @@ function buildFleetReport(rows, meta) {
   const table = `
     <thead><tr>
       <th style="width:26px">م</th>
-      <th style="width:96px">رقم الحافلة</th>
-      <th style="width:118px">النوع</th>
-      <th style="width:112px">السائق</th>
+      <th style="width:104px">رقم الحافلة</th>
+      <th style="width:112px">النوع</th>
+      <th style="width:120px">السائق</th>
       <th style="width:78px">آخر جولة</th>
       <th style="width:58px">الجولات</th>
       <th>ملاحظات</th>
@@ -1856,10 +1894,10 @@ function buildVisitReport(rows, meta) {
   const table = `
     <thead><tr>
       <th style="width:26px">م</th>
-      <th style="width:70px">التاريخ</th>
-      <th style="width:80px">النوع</th>
-      <th style="width:80px">الوحدة</th>
-      <th style="width:70px">السائق</th>
+      <th style="width:68px">التاريخ</th>
+      <th style="width:76px">النوع</th>
+      <th style="width:92px">الوحدة</th>
+      <th style="width:100px">السائق</th>
       <th style="width:62px">الكمية (ل)</th>
       <th style="width:58px">العداد</th>
       <th style="width:62px">الإجمالي</th>
@@ -1917,68 +1955,70 @@ async function exportPdf(trigger = null) {
   const builder = { fleet: buildFleetReport, visit: buildVisitReport, diesel: buildDieselReport, buses: buildBusesReport }[view] || buildDieselReport;
   host.innerHTML = builder(rows, meta);
   const report = host.firstElementChild;
+  fitCellText(report);
 
   try {
     await document.fonts?.ready;
     await Promise.all(Array.from(host.querySelectorAll('img')).map((img) => img.decode?.().catch(() => {})));
 
-    const scale = report.offsetHeight > 9000 ? 1.4 : 2;
-    const canvas = await html2canvas(report, { scale, backgroundColor: '#ffffff', useCORS: true, logging: false });
     const { jsPDF } = window.jspdf;
     const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-
     const margin = 7;
     const contentWidth = 297 - margin * 2;
     const contentHeight = 210 - margin * 2;
-    const pxPerMm = canvas.width / contentWidth;
-    const maxSlice = Math.floor(contentHeight * pxPerMm);
 
-    const rect = report.getBoundingClientRect();
-    const ratio = canvas.width / report.offsetWidth;
-    const bounds = Array.from(host.querySelectorAll('tbody tr'))
-      .map((tr) => Math.round((tr.getBoundingClientRect().bottom - rect.top) * ratio))
-      .filter((value) => value > 0);
+    const headEl = report.querySelector('.rpt-head');
+    const kpisEl = report.querySelector('.rpt-kpis');
+    const tableEl = report.querySelector('.rpt-table');
+    const theadEl = tableEl?.querySelector('thead');
+    const tfootEl = tableEl?.querySelector('tfoot');
+    const footEl = report.querySelector('.rpt-foot');
+    const noteText = footEl?.querySelector('span')?.textContent || '';
+    const dense = tableEl?.classList.contains('dense') ? ' dense' : '';
+    const rowEls = Array.from(tableEl?.querySelectorAll('tbody tr') || []);
 
-    const theadEl = host.querySelector('thead');
-    let headCanvas = null;
-    let headHeight = 0;
-    if (theadEl) {
-      headCanvas = await html2canvas(theadEl, { scale, backgroundColor: '#ffffff', logging: false });
-      headHeight = Math.round(headCanvas.height * (canvas.width / headCanvas.width));
-    }
+    const widthPx = report.offsetWidth || 1123;
+    const pagePx = Math.floor(contentHeight * (widthPx / contentWidth));
+    const usable = pagePx - 56;
+    const footHeight = (footEl?.offsetHeight || 0) + 12;
+    const headHeight = (headEl?.offsetHeight || 0) + (kpisEl?.offsetHeight || 0) + 28;
+    const theadHeight = theadEl?.offsetHeight || 0;
+    const tfootHeight = tfootEl?.offsetHeight || 0;
+    const firstBudget = usable - headHeight - theadHeight - footHeight - tfootHeight - 12;
+    const nextBudget = usable - theadHeight - footHeight - tfootHeight - 12;
 
-    let y = 0;
-    let page = 0;
-    while (y < canvas.height - 2 && page < 80) {
-      const capacity = page === 0 ? maxSlice : maxSlice - headHeight;
-      let end = Math.min(canvas.height, y + capacity);
-      if (end < canvas.height) {
-        const fit = bounds.filter((value) => value > y + 40 && value <= end).pop();
-        if (fit && fit - y > 80) end = fit;
+    const chunks = [];
+    let current = [];
+    let used = 0;
+    let budget = firstBudget;
+    rowEls.forEach((tr, index) => {
+      const height = tr.offsetHeight;
+      if (current.length && used + height > budget) {
+        chunks.push(current);
+        current = [];
+        used = 0;
+        budget = nextBudget;
       }
-      const slice = document.createElement('canvas');
-      slice.width = canvas.width;
-      slice.height = page === 0 || !headCanvas ? end - y : headHeight + (end - y);
-      const ctx = slice.getContext('2d');
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, slice.width, slice.height);
-      if (page > 0 && headCanvas) {
-        ctx.drawImage(headCanvas, 0, 0, canvas.width, headHeight);
-        ctx.drawImage(canvas, 0, y, canvas.width, end - y, 0, headHeight, canvas.width, end - y);
-      } else {
-        ctx.drawImage(canvas, 0, y, canvas.width, end - y, 0, 0, canvas.width, end - y);
-      }
-      if (page > 0) pdf.addPage();
-      pdf.addImage(slice.toDataURL('image/jpeg', 0.92), 'JPEG', margin, margin, contentWidth, slice.height / pxPerMm);
-      y = end;
-      page += 1;
-    }
+      current.push(index);
+      used += height;
+    });
+    if (current.length) chunks.push(current);
+    if (!chunks.length) chunks.push([]);
 
-    for (let i = 0; i < page; i += 1) {
-      pdf.setPage(i + 1);
-      pdf.setFontSize(8);
-      pdf.setTextColor(148, 163, 184);
-      pdf.text(`${i + 1} / ${page}`, 297 - 7, 210 - 3, { align: 'right' });
+    const total = chunks.length;
+    const pages = chunks.map((indices, pageIndex) => `<div class="rpt">
+      ${pageIndex === 0 ? `${headEl?.outerHTML || ''}${kpisEl?.outerHTML || ''}` : ''}
+      <table class="rpt-table${dense}">${theadEl?.outerHTML || ''}<tbody>${indices.map((i) => rowEls[i].outerHTML).join('')}</tbody>${pageIndex === total - 1 && tfootEl ? tfootEl.outerHTML : ''}</table>
+      <footer class="rpt-foot"><span>${esc(noteText)}</span><span dir="ltr">${formatDateTime(new Date())} — ${pageIndex + 1} / ${total}</span></footer>
+    </div>`);
+
+    for (let index = 0; index < pages.length; index += 1) {
+      host.innerHTML = pages[index];
+      const pageEl = host.firstElementChild;
+      fitCellText(pageEl);
+      const canvas = await html2canvas(pageEl, { scale: 2, backgroundColor: '#ffffff', useCORS: true, logging: false });
+      if (index) pdf.addPage();
+      pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', margin, margin, contentWidth, canvas.height / (canvas.width / contentWidth));
     }
 
     const fileNames = { fleet: 'المركبات', visit: 'جولات-الحافلات', diesel: 'جرد-الديزل', buses: 'بيان-الحافلات' };

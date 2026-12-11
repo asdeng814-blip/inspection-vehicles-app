@@ -548,17 +548,18 @@ input[type=number]{font-variant-numeric:tabular-nums}
 .rpt-table th{background:#0e7490;color:#fff;font-size:9px;font-weight:700;padding:6px 4px;text-align:right;border:1px solid #0b5f77;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rpt-table th.th-item{font-size:7.6px;line-height:1.15;white-space:normal;overflow-wrap:break-word;padding:4px 1px;text-align:center;vertical-align:middle}
 .rpt-table th.th-item{overflow:visible}
-.rpt-table.dense th.th-item{font-size:6.2px;padding:3px 0}
+.rpt-table.dense th.th-item{font-size:6.2px;padding:3px 1px;line-height:1.15}
 .rpt-table.dense td{padding:3px 2px}
 .rpt-table.dense .rpt-chip{font-size:7px;padding:1px 3px}
-.rpt-table td{border:1px solid #e2e8f0;padding:4px;text-align:right;vertical-align:middle;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.rpt-table td.num{text-align:center;font-variant-numeric:tabular-nums}
+.rpt-table td{border:1px solid #e2e8f0;padding:4px 5px;text-align:right;vertical-align:middle;overflow:hidden;white-space:normal;overflow-wrap:anywhere;line-height:1.35}
+.rpt-table td.num{text-align:center;font-variant-numeric:tabular-nums;white-space:nowrap}
 .rpt-table tbody tr:nth-child(even) td{background:#f8fafc}
 .rpt-table tfoot td{background:#eef4f7;font-weight:800;border-top:2px solid #0e7490}
 .rpt-chip{display:inline-block;padding:1px 5px;border-radius:999px;font-size:8px;font-weight:700;white-space:nowrap}
 .rpt-chip.ok{background:#dcfae6;color:#067647}
 .rpt-chip.note{background:#fef3c7;color:#b45309}
 .rpt-chip.bad{background:#fee4e2;color:#b42318}
+.rpt-chip.sym{display:inline-block;min-width:14px;padding:1px 3px;text-align:center;font-size:9px;line-height:1.25}
 .rpt-type{display:inline-block;padding:1px 6px;border-radius:999px;background:#e6f4f7;color:#155e75;font-size:8px;font-weight:700;white-space:nowrap}
 .rpt-thumbs{display:flex;gap:2px;justify-content:center}
 .rpt-thumbs img{width:21px;height:21px;object-fit:cover;border-radius:3px;border:1px solid #dbe2ea;display:block}
