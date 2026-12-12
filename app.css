@@ -471,7 +471,7 @@ input[type=number]{font-variant-numeric:tabular-nums}
 .wash-type-label svg{width:16px;height:16px;color:var(--brand);flex:0 0 auto}
 .wash-type-field{grid-column:span 3}
 @media (max-width:1080px){.wash-type-field{grid-column:1/-1}}
-.wash-type-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.wash-type-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .wash-type{
   display:flex;align-items:center;justify-content:center;gap:7px;min-height:42px;padding:8px 10px;
   border:1px solid var(--line-2);border-radius:10px;background:#fff;color:var(--ink-2);

@@ -911,6 +911,8 @@ const WASH_TYPES = [
   { key: 'internal', label: 'داخلي' },
   { key: 'seats', label: 'المقاعد' },
   { key: 'curtains', label: 'الستائر' },
+  { key: 'waterTank', label: 'خزان المياه' },
+  { key: 'bathroom', label: 'الحمام' },
 ];
 
 const ITEM_STATUS = {
