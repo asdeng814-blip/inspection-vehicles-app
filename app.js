@@ -96,6 +96,18 @@ function nowInputValue(d = new Date()) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+function dateInputValue(value) {
+  if (!value) return '';
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? '' : `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function dateOnlyIso(value) {
+  if (!value) return null;
+  const d = new Date(`${value}T12:00:00`);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
 /* ---------------- IndexedDB ---------------- */
 function openDB() {
   return new Promise((resolve, reject) => {
@@ -989,6 +1001,8 @@ function setInspEditing(record) {
   form.inspDate.value = nowInputValue(new Date(record.date));
   form.inspLiters.value = record.liters ?? '';
   form.inspOdometer.value = record.dieselOdometer ?? '';
+  form.inspFormExpiry.value = dateInputValue(record.formExpiry);
+  form.inspInspectionExpiry.value = dateInputValue(record.inspectionExpiry);
   form.inspNotes.value = record.notes || '';
   resetInspectionDraft(record);
   buildPartsGrid();
@@ -1045,6 +1059,8 @@ async function saveInspection(event) {
     date: new Date(form.inspDate.value).toISOString(),
     liters: Number.isFinite(liters) ? liters : null,
     dieselOdometer: Number.isFinite(odometer) ? odometer : null,
+    formExpiry: dateOnlyIso(form.inspFormExpiry.value),
+    inspectionExpiry: dateOnlyIso(form.inspInspectionExpiry.value),
     items,
     itemNotes,
     notes: form.inspNotes.value.trim(),
@@ -1306,10 +1322,10 @@ function buildInspectionsHead() {
   const cols = table.querySelector('colgroup');
   const head = table.querySelector('thead tr');
   if (!cols || !head) return;
-  cols.innerHTML = `<col style="width:88px"><col style="width:102px"><col style="width:82px"><col style="width:70px"><col style="width:70px">`
+  cols.innerHTML = `<col style="width:88px"><col style="width:102px"><col style="width:82px"><col style="width:70px"><col style="width:70px"><col style="width:92px"><col style="width:100px">`
     + INSPECTION_ITEMS.map(() => '<col style="width:72px">').join('')
     + `<col style="width:104px"><col style="width:78px"><col style="width:78px">`;
-  head.innerHTML = `<th>التاريخ</th><th>النوع</th><th>الحافلة</th><th class="num">كمية الديزل</th><th class="num">قراءة العداد</th>`
+  head.innerHTML = `<th>التاريخ</th><th>النوع</th><th>الحافلة</th><th class="num">كمية الديزل</th><th class="num">قراءة العداد</th><th class="num th-expiry">انتهاء الاستمارة</th><th class="num th-expiry">انتهاء الفحص الدوري</th>`
     + INSPECTION_ITEMS.map((item) => `<th class="num th-item">${esc(item.label)}</th>`).join('')
     + `<th class="hide-sm">ملاحظات</th><th>مرفقات</th><th></th>`;
 }
@@ -1348,6 +1364,8 @@ function renderInspectionsAll() {
         <td class="plate" data-label="الحافلة" title="${esc(record.plate)}">${esc(record.plate)}</td>
         <td class="num" data-label="كمية الديزل">${record.liters === null || record.liters === undefined ? '—' : nf.format(record.liters)}</td>
         <td class="num" data-label="قراءة العداد">${record.dieselOdometer === null || record.dieselOdometer === undefined ? '—' : nf.format(record.dieselOdometer)}</td>
+        <td class="num" data-label="انتهاء الاستمارة"><span dir="ltr">${record.formExpiry ? formatDate(record.formExpiry) : '—'}</span></td>
+        <td class="num" data-label="انتهاء الفحص الدوري"><span dir="ltr">${record.inspectionExpiry ? formatDate(record.inspectionExpiry) : '—'}</span></td>
         ${cells}
         <td class="notes" data-label="ملاحظات" title="${esc(inspectionNoteText(record))}">${inspectionNoteText(record) ? esc(inspectionNoteText(record)) : '—'}</td>
         <td data-label="مرفقات"><div class="cell-photos">${thumbs}${more}${photos.length ? '' : '<span class="no-photos">لا يوجد</span>'}</div></td>
@@ -1597,6 +1615,11 @@ function xlsxDate(value) {
   return Number.isNaN(date.getTime()) ? '' : date;
 }
 
+function xlsxDateOnly(value) {
+  const date = xlsxDate(value);
+  return date ? { dateOnly: true, date } : '';
+}
+
 function sheetXml(sheet) {
   const rows = [sheet.header, ...sheet.rows];
   if (sheet.total) rows.push(sheet.total);
@@ -1607,6 +1630,7 @@ function sheetXml(sheet) {
     const cells = row.map((value, columnIndex) => {
       const ref = `${columnLetter(columnIndex)}${r}`;
       if (value === null || value === undefined || value === '') return `<c r="${ref}"${style}/>`;
+      if (value && value.dateOnly) return `<c r="${ref}" s="4"><v>${excelSerial(value.date)}</v></c>`;
       if (value instanceof Date) return `<c r="${ref}" s="3"><v>${excelSerial(value)}</v></c>`;
       if (typeof value === 'number' && Number.isFinite(value)) return `<c r="${ref}"${style}><v>${value}</v></c>`;
       return `<c r="${ref}"${style} t="inlineStr"><is><t xml:space="preserve">${xmlEsc(value)}</t></is></c>`;
@@ -1670,12 +1694,12 @@ ${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.open
       name: 'xl/styles.xml',
       data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-<numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yyyy\ hh:mm"/></numFmts>
+<numFmts count="2"><numFmt numFmtId="164" formatCode="dd/mm/yyyy\ hh:mm"/><numFmt numFmtId="165" formatCode="dd/mm/yyyy"/></numFmts>
 <fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts>
 <fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0E7490"/><bgColor indexed="64"/></patternFill></fill></fills>
 <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="2" fillId="3" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>
+<cellXfs count="5"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="2" fillId="3" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`,
     },
@@ -1766,8 +1790,9 @@ function inspectionSheet(rows) {
   const statusLabel = (value) => (ITEM_STATUS[value] || ITEM_STATUS.ok).label;
   return {
     name: 'بيان الحافلات',
-    widths: [6, 18, 16, 14, 14, 12, 12, ...INSPECTION_ITEMS.map(() => 11), 12, 12, 10, 34, 14],
+    widths: [6, 18, 16, 14, 14, 12, 12, 14, 14, ...INSPECTION_ITEMS.map(() => 11), 12, 12, 10, 34, 14],
     header: ['م', 'التاريخ', 'نوع الحافلة', 'رقم الحافلة', 'السائق', 'كمية الديزل (لتر)', 'قراءة العداد (كم)',
+      'انتهاء الاستمارة', 'انتهاء الفحص الدوري',
       ...INSPECTION_ITEMS.map((item) => item.label),
       'عدد الملاحظات', 'عدد الأعطال', 'عدد المرفقات', 'ملاحظات', 'المستخدم'],
     rows: rows.map((record, index) => {
@@ -1780,6 +1805,8 @@ function inspectionSheet(rows) {
         record.driver || '',
         record.liters ?? '',
         record.dieselOdometer ?? '',
+        xlsxDateOnly(record.formExpiry),
+        xlsxDateOnly(record.inspectionExpiry),
         ...values.map(statusLabel),
         values.filter((value) => value === 'note').length,
         values.filter((value) => value === 'bad').length,
@@ -2087,7 +2114,13 @@ function buildBusesReport(rows, meta) {
     ['بها أعطال', `${nf.format(count('bad'))}`, 'تحتاج صيانة'],
   ];
 
-  const body = rows.map((record, index) => `
+  const body = rows.map((record, index) => {
+    const expiry = [
+      record.formExpiry ? `استمارة: ${formatDate(record.formExpiry)}` : '',
+      record.inspectionExpiry ? `فحص دوري: ${formatDate(record.inspectionExpiry)}` : '',
+    ].filter(Boolean).join(' · ');
+    const notes = [expiry, inspectionNoteText(record)].filter(Boolean).join(' — ');
+    return `
     <tr>
       <td class="num">${index + 1}</td>
       <td class="num" dir="ltr">${formatDate(record.date)}</td>
@@ -2100,9 +2133,10 @@ function buildBusesReport(rows, meta) {
         const status = ITEM_STATUS[record.items?.[item.key]] || ITEM_STATUS.ok;
         return `<td class="num"><span class="rpt-chip sym ${status.cls.replace('st-', '')}" title="${status.label}">${ITEM_GLYPH[status.cls.replace('st-', '')]}</span></td>`;
       }).join('')}
-      <td>${esc(inspectionNoteText(record) || '—')}</td>
+      <td>${esc(notes || '—')}</td>
       <td>${thumbsHtml(inspectionPhotosOf(record))}</td>
-    </tr>`).join('');
+    </tr>`;
+  }).join('');
 
   const table = `
     <thead><tr>

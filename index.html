@@ -607,6 +607,16 @@
           </div>
 
           <div class="field">
+            <label for="inspFormExpiry">موعد انتهاء الاستمارة</label>
+            <input id="inspFormExpiry" name="inspFormExpiry" type="date" autocomplete="off">
+          </div>
+
+          <div class="field">
+            <label for="inspInspectionExpiry">موعد انتهاء الفحص الدوري</label>
+            <input id="inspInspectionExpiry" name="inspInspectionExpiry" type="date" autocomplete="off">
+          </div>
+
+          <div class="field">
             <span class="label">طريقة التقييم</span>
             <p class="field-hint">كل جزء يبدأ «سليم». اختر «ملاحظة» أو «تالف» فيظهر حقل ملاحظة للبند نفسه، ويُحفظ مع البيان.</p>
           </div>
@@ -672,6 +682,8 @@
             <col style="width:112px">
             <col style="width:70px">
             <col style="width:70px">
+            <col style="width:92px">
+            <col style="width:100px">
             <col span="7" style="width:70px">
             <col style="width:104px">
             <col style="width:78px">
@@ -684,6 +696,8 @@
               <th>الحافلة</th>
               <th class="num">كمية الديزل</th>
               <th class="num">قراءة العداد</th>
+              <th class="num th-expiry">انتهاء الاستمارة</th>
+              <th class="num th-expiry">انتهاء الفحص الدوري</th>
               <th class="num">زجاج</th>
               <th class="num">صاج</th>
               <th class="num">تجريح</th>
@@ -705,7 +719,7 @@
           <path d="M9 4h6a2 2 0 0 1 2 2v14H7V6a2 2 0 0 1 2-2z"/><path d="M7 8h10M7 12h10"/><path d="M10 20v-3h4v3"/>
         </svg>
         <h3>لا توجد بيانات حالة بعد</h3>
-        <p data-when-inspect>سجّل أول بيان حالة من النموذج بالأعلى: كمية الديزل، قراءة العداد، حالة الأجزاء، الملاحظات والصور.</p>
+        <p data-when-inspect>سجّل أول بيان حالة من النموذج بالأعلى: كمية الديزل، قراءة العداد، مواعيد انتهاء الاستمارة والفحص الدوري، حالة الأجزاء، الملاحظات والصور.</p>
         <p data-when-view-inspect hidden>لا توجد بيانات حالة معروضة حاليًا.</p>
       </div>
     </section>

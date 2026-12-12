@@ -1341,3 +1341,5 @@ body.drawer-open{overflow:hidden}
   .support-modal{padding:18px 16px}
   .support-contact{font-size:13px;padding:10px 11px}
 }
+
+.data-table th.th-expiry{white-space:normal;font-size:10.5px;line-height:1.2;padding:8px 6px}
