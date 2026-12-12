@@ -3988,6 +3988,7 @@ async function init() {
   applySettings();
   wireDrawer();
   wireNewUser();
+  wireSupport();
   wireFleetImport();
   await setupUsers();
   buildPartsGrid();
@@ -4179,6 +4180,30 @@ function wireNewUser() {
   $('#newUserForm')?.addEventListener('submit', createNewUser);
   $('#newUserDialog')?.addEventListener('click', (event) => {
     if (event.target === event.currentTarget) closeNewUserDialog();
+  });
+}
+
+function openSupportDialog() {
+  const dialog = $('#supportDialog');
+  if (!dialog) return;
+  if (!dialog.open) dialog.showModal();
+  setTimeout(() => $('#supportClose')?.focus(), 60);
+}
+
+function closeSupportDialog() {
+  const dialog = $('#supportDialog');
+  if (dialog?.open) dialog.close();
+}
+
+function wireSupport() {
+  $('#btnSupport')?.addEventListener('click', () => {
+    closeDrawer();
+    openSupportDialog();
+  });
+  $('#supportClose')?.addEventListener('click', closeSupportDialog);
+  $('#supportDone')?.addEventListener('click', closeSupportDialog);
+  $('#supportDialog')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) closeSupportDialog();
   });
 }
 
@@ -4604,8 +4629,6 @@ function applyPermissions() {
       ? 'لا تملك صلاحية رفع ملف Excel — أضف المركبات واحدة واحدة من زر «إضافة مركبة» بالأسفل.'
       : 'لا تملك صلاحية رفع ملف Excel أو إضافة مركبات.';
   }
-  const drawerNote = $('#drawerNote');
-  if (drawerNote) drawerNote.hidden = can('settings') || can('users') || canCreateUsers() || can('import') || can('print') || can('export') || can('restore');
   renderUserChip();
   renderUserPick();
   renderUserList();

@@ -1317,3 +1317,27 @@ body.drawer-open{overflow:hidden}
   .logo.has-img{height:44px;padding:4px 7px;border-radius:10px}
   .logo img{height:36px;max-width:110px}
 }
+
+/* ---------- technical support ---------- */
+.support-modal{padding:22px;display:grid;gap:14px}
+.support-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.support-head h2{font-size:17px;margin:0}
+.support-modal > .muted{margin:0;font-size:12.5px;color:var(--muted)}
+.support-list{display:grid;gap:8px}
+.support-contact{
+  display:flex;align-items:center;gap:11px;padding:11px 13px;border:1px solid var(--line);
+  border-radius:12px;background:#f8fafc;color:var(--ink);text-decoration:none;
+  font-size:14px;font-weight:800;transition:border-color .12s,background .12s;
+}
+.support-contact:hover,.support-contact:focus-visible{border-color:#25d366;background:#f0fdf4;outline:none}
+.wa-icon{
+  width:28px;height:28px;border-radius:50%;background:#25d366;color:#fff;
+  display:grid;place-items:center;flex:0 0 auto;
+}
+.wa-icon svg{width:18px;height:18px;display:block}
+.support-number{direction:ltr;unicode-bidi:isolate;font-variant-numeric:tabular-nums;letter-spacing:.2px}
+.support-note{margin:0;font-size:11.5px;color:var(--muted);line-height:1.7}
+@media (max-width:430px){
+  .support-modal{padding:18px 16px}
+  .support-contact{font-size:13px;padding:10px 11px}
+}
