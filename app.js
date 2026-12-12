@@ -1150,8 +1150,8 @@ function resetWashForm() {
   const form = $('#washForm');
   if (!form) return;
   form.reset();
-  $$('#washOps input, #washDept input').forEach((input) => { input.checked = false; });
-  renderWashMultiAll([]);
+  if ($('#washOpsCheck')) $('#washOpsCheck').checked = false;
+  if ($('#washDeptCheck')) $('#washDeptCheck').checked = false;
   state.editingWashId = null;
   $('#washEditBadge').hidden = true;
   $('#washCancelEdit').hidden = true;
@@ -1174,7 +1174,8 @@ function setWashEditing(record) {
   $('#washCancelEdit').hidden = false;
   $('#washFormTitle').textContent = 'تعديل سجل غسيل';
   $('#washSave').textContent = 'حفظ التعديلات';
-  renderWashMultiAll(record);
+  if ($('#washOpsCheck')) $('#washOpsCheck').checked = washMultiOf(record, 'operations').length > 0;
+  if ($('#washDeptCheck')) $('#washDeptCheck').checked = washMultiOf(record, 'storage').length > 0;
   form.plate.value = record.plate || '';
   const workers = washWorkersOf(record);
   ['washWorker1', 'washWorker2', 'washWorker3', 'washWorker4'].forEach((id, index) => {
@@ -1228,8 +1229,8 @@ async function saveWash(event) {
     type,
     typeName: categoryOf(type)?.name || '',
     washTypes: WASH_TYPES.map((type) => type.key).filter((key) => state.washTypeDraft.has(key)),
-    operations: $$('#washOps input:checked').map((input) => input.value),
-    storage: $$('#washDept input:checked').map((input) => input.value),
+    operations: $('#washOpsCheck')?.checked ? ['إدارة التشغيل'] : [],
+    storage: $('#washDeptCheck')?.checked ? ['إدارة التخزين'] : [],
     workers,
     notes: form.notes.value.trim(),
     washTime: time.toISOString(),
@@ -1249,31 +1250,6 @@ async function saveWash(event) {
     console.error(error);
     toast('تعذر الحفظ — حاول مرة أخرى');
   }
-}
-
-function uniqueWashValues(values) {
-  return [...new Set(values.map((value) => String(value || '').trim()).filter(Boolean))];
-}
-
-function washMultiValues(field) {
-  const previous = state.wash.flatMap((record) => washMultiOf(record, field));
-  const people = usersState.users.filter((user) => user.active).map((user) => user.name);
-  return uniqueWashValues([...previous, ...people]);
-}
-
-function renderWashMulti(field, selected = null) {
-  const host = $(field === 'operations' ? '#washOps' : '#washDept');
-  if (!host) return;
-  const current = selected ?? [...host.querySelectorAll('input:checked')].map((input) => input.value);
-  const values = uniqueWashValues([...washMultiValues(field), ...current]);
-  host.innerHTML = values.length
-    ? values.map((value) => `<label class="wash-check"><input type="checkbox" value="${esc(value)}"${current.includes(value) ? ' checked' : ''}><span>${esc(value)}</span></label>`).join('')
-    : '<span class="wash-checks-empty">لا توجد خيارات</span>';
-}
-
-function renderWashMultiAll(record = null) {
-  renderWashMulti('operations', record ? washMultiOf(record, 'operations') : undefined);
-  renderWashMulti('storage', record ? washMultiOf(record, 'storage') : undefined);
 }
 
 function startWashClock() {
@@ -1424,7 +1400,6 @@ function renderWash() {
 
   $('#washEmptyState').hidden = rows.length > 0;
   $('#washTable').hidden = rows.length === 0;
-  renderWashMultiAll();
 }
 
 function setView(view) {
