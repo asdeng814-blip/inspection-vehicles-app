@@ -44,6 +44,7 @@ const state = {
 
 let dieselPhotos = null;
 let inspectionPhotos = null;
+let washPhotos = null;
 
 const nf = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 const money = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -466,7 +467,7 @@ class PhotoPicker {
         ${photo.id ? '<span class="tag">محفوظة</span>' : ''}
         <button class="del" type="button" data-index="${index}" aria-label="حذف الصورة">×</button>
       </figure>`).join('');
-    this.count.textContent = `${this.photos.length} / ${this.max} صور`;
+    this.count.textContent = `${this.photos.length} من ${this.max} صور`;
   }
 }
 
@@ -1212,6 +1213,7 @@ function resetWashForm() {
   $('#washSave').textContent = 'حفظ سجل الغسيل';
   setWashTypeDraft([]);
   setWashTimeNow();
+  washPhotos?.set([]);
   paintTypeNote('#washTypeNote', '');
 }
 
@@ -1238,6 +1240,7 @@ function setWashEditing(record) {
   const time = new Date(record.washTime);
   form.washTime.value = Number.isNaN(time.getTime()) ? nowInputValue() : nowInputValue(time);
   form.notes.value = record.notes || '';
+  washPhotos?.set(record.photos || []);
   setWashTypeDraft(washTypesOf(record));
   setWashTimeMode(true);
   paintTypeNote('#washTypeNote', record.plate || '');
@@ -1294,6 +1297,7 @@ async function saveWash(event) {
   if (previous) record.updatedBy = currentUserName();
 
   try {
+    record.photos = await persistPhotos(washPhotos?.photos || [], previous?.photos);
     await idb.put('wash', record);
     await upsertVehicle(plate, type, '');
     resetWashForm();
@@ -1430,6 +1434,12 @@ function renderWash() {
   body.innerHTML = rows.map((record, index) => {
     const time = formatDateTime(record.washTime);
     const notes = String(record.notes || '').trim();
+    const photos = record.photos || [];
+    const thumbs = photos.slice(0, 3).map((photo, photoIndex) => `
+      <button type="button" data-act="wphoto" data-id="${record.id}" data-index="${photoIndex}" title="${esc(photo.name)}">
+        <img src="${photo.thumb}" alt="">
+      </button>`).join('');
+    const more = photos.length > 3 ? `<span class="more">+${photos.length - 3}</span>` : '';
     return `
       <tr data-id="${record.id}">
         <td class="num" data-label="م">${index + 1}</td>
@@ -1439,6 +1449,7 @@ function renderWash() {
         <td data-label="إدارة التخزين">${esc(washMultiText(record, 'storage') || '—')}</td>
         <td data-label="القائم بالمهام">${esc(washWorkersText(record) || '—')}</td>
         <td class="notes" data-label="الملاحظات" title="${esc(notes)}">${notes ? esc(notes) : '—'}</td>
+        <td data-label="الصور"><div class="cell-photos">${thumbs}${more}${photos.length ? '' : '<span class="no-photos">لا يوجد</span>'}</div></td>
         <td class="date" data-label="وقت الغسيل" title="${time}${record.user ? ` — أدخله: ${esc(record.user)}` : ''}"><span dir="ltr">${time}</span></td>
         <td>
           <div class="row-actions">
@@ -1879,8 +1890,8 @@ function vehicleSheet(rows) {
 function washSheet(rows) {
   return {
     name: 'متابعة الغسيل',
-    widths: [6, 20, 22, 22, 22, 22, 34, 18, 16],
-    header: ['م', 'رقم الحافلة', 'نوع الغسيل', 'إدارة التشغيل', 'إدارة التخزين', 'القائم بالمهام', 'الملاحظات', 'وقت الغسيل', 'المستخدم'],
+    widths: [6, 20, 22, 22, 22, 22, 10, 34, 18, 16],
+    header: ['م', 'رقم الحافلة', 'نوع الغسيل', 'إدارة التشغيل', 'إدارة التخزين', 'القائم بالمهام', 'عدد الصور', 'الملاحظات', 'وقت الغسيل', 'المستخدم'],
     rows: rows.map((record, index) => [
       index + 1,
       record.plate,
@@ -1888,6 +1899,7 @@ function washSheet(rows) {
       washMultiText(record, 'operations'),
       washMultiText(record, 'storage'),
       washWorkersText(record),
+      (record.photos || []).length,
       record.notes || '',
       xlsxDate(record.washTime),
       record.user || '',
@@ -2219,6 +2231,7 @@ function buildWashReport(rows, meta) {
       <td>${esc(washMultiText(record, 'storage') || '—')}</td>
       <td>${esc(washWorkersText(record) || '—')}</td>
       <td>${esc(record.notes || '—')}</td>
+      <td>${thumbsHtml(record.photos)}</td>
       <td class="num" dir="ltr">${formatDateTime(record.washTime)}</td>
     </tr>`).join('');
 
@@ -2231,6 +2244,7 @@ function buildWashReport(rows, meta) {
       <th style="width:130px">إدارة التخزين</th>
       <th style="width:130px">القائم بالمهام</th>
       <th>الملاحظات</th>
+      <th style="width:56px">الصور</th>
       <th style="width:110px">وقت الغسيل</th>
     </tr></thead>
     <tbody>${body}</tbody>`;
@@ -2466,7 +2480,7 @@ async function exportBackup() {
   }
   toast('جارٍ تجهيز النسخة الاحتياطية…');
   const photos = {};
-  for (const record of [...state.records, ...state.inspections]) {
+  for (const record of [...state.records, ...state.inspections, ...state.wash]) {
     for (const photo of (record.items ? inspectionPhotosOf(record) : record.photos || [])) {
       if (photos[photo.id]) continue;
       const stored = await idb.get('photos', photo.id);
@@ -2583,6 +2597,11 @@ function wireWash() {
     const record = state.wash.find((item) => item.id === button.dataset.id);
     if (!record) return;
 
+    if (button.dataset.act === 'wphoto') {
+      openLightbox(record, Number(button.dataset.index), record.photos || []);
+      return;
+    }
+
     if (button.dataset.act === 'wedit') {
       if (!can('edit')) {
         toast('لا تملك صلاحية التعديل');
@@ -2597,6 +2616,7 @@ function wireWash() {
         return;
       }
       if (!confirm(`حذف سجل غسيل ${record.plate} — ${formatDateTime(record.washTime)}؟`)) return;
+      await deletePhotos(record.photos);
       await idb.del('wash', record.id);
       if (state.editingWashId === record.id) resetWashForm();
       await refresh();
@@ -4097,6 +4117,10 @@ async function init() {
   inspectionPhotos = new PhotoPicker({
     dropzone: '#inspDropzone', input: '#inspPhotos', cameraButton: '#inspCamera', cameraInput: '#inspCameraInput',
     list: '#inspPhotoList', count: '#inspPhotoCount',
+  });
+  washPhotos = new PhotoPicker({
+    dropzone: '#washDropzone', input: '#washPhotos', cameraButton: '#washCamera', cameraInput: '#washCameraInput',
+    list: '#washPhotoList', count: '#washPhotoCount',
   });
   wireEvents();
   syncStickyTop();

@@ -824,6 +824,30 @@
             <label for="washNotes">الملاحظات</label>
             <textarea id="washNotes" name="notes" rows="2" placeholder="مثال: غسيل خارجي وداخلي، تنظيف المقاعد، ملاحظة على حالة الحافلة…"></textarea>
           </div>
+
+          <div class="field full">
+            <span class="label">صور بعد الغسيل</span>
+            <div class="dropzone" id="washDropzone" tabindex="0" role="button" aria-label="إضافة صور بعد الغسيل">
+              <svg class="dz-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+                <circle cx="12" cy="13" r="4"/>
+              </svg>
+              <div class="dz-text">
+                <p>اسحب الصور هنا أو <span class="link">اختر من الجهاز</span></p>
+                <small>صور الحافلة بعد الغسيل — حتى 6 صور، تُضغط تلقائيًا</small>
+              </div>
+              <input id="washPhotos" type="file" accept="image/*" multiple hidden>
+            </div>
+            <div class="dz-actions">
+              <button class="btn ghost sm" id="washCamera" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                التقاط صورة
+              </button>
+              <input id="washCameraInput" type="file" accept="image/*" capture="environment" hidden>
+              <span class="dz-count" id="washPhotoCount">0 من 6 صور</span>
+            </div>
+            <div class="thumbs" id="washPhotoList"></div>
+          </div>
         </div>
 
         <div class="form-actions">
@@ -852,6 +876,7 @@
             <col style="width:140px">
             <col style="width:140px">
             <col>
+            <col style="width:64px">
             <col style="width:135px">
             <col style="width:78px">
           </colgroup>
@@ -864,6 +889,7 @@
               <th>إدارة التخزين</th>
               <th>القائم بالمهام</th>
               <th>الملاحظات</th>
+              <th>الصور</th>
               <th>وقت الغسيل</th>
               <th></th>
             </tr>
