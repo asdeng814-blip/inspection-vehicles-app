@@ -4599,8 +4599,7 @@ function renderUserList() {
           </span>`).join('')}
       </div>
       <div class="user-perms"${open ? '' : ' hidden'}>
-        ${groups}
-        <div class="user-extra">
+        <div class="user-pin-row">
           <label class="user-pin-field">
             <span>الرقم السري</span>
             <span class="pin-box">
@@ -4613,6 +4612,10 @@ function renderUserList() {
               </button>` : ''}
             </span>
           </label>
+          <small class="user-pin-hint">${lockedAdmin ? 'الرقم السري لمدير النظام مدمج في التطبيق' : 'اكتب رقمًا جديدًا ثم اضغط Enter'}</small>
+        </div>
+        ${groups}
+        <div class="user-extra">
           <button class="btn ghost sm" type="button" data-act="perm-reset"${custom && !lockedAdmin ? '' : ' disabled'}>صلاحيات الدور</button>
           <div class="user-bio">
             <span class="user-bio-text">

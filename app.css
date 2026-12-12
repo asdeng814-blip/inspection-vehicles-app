@@ -1077,6 +1077,8 @@ body[data-can-import="0"] .import-steps{display:none}
 }
 .perm-item input{width:14px;height:14px;accent-color:#0f766e;margin:0}
 .perm-item:has(input:checked){background:#e7f6f3;border-color:#9fd8cf;color:#0f5f57;font-weight:700}
+.user-pin-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#f8fafc;border:1px solid var(--line);border-radius:10px;padding:7px 10px}
+.user-pin-hint{font-size:10.5px;color:var(--muted)}
 .user-extra{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .user-pin-field{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:#475569}
 .pin-box{display:inline-flex;align-items:center;gap:2px;border:1px solid var(--line);border-radius:9px;background:#fff;padding:0 2px}
