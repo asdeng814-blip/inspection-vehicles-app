@@ -5173,7 +5173,7 @@ function restoreLock() {
     usersState.currentId = '';
     saveUsers();
     applyPermissions();
-    openGate('admin', { user: ensureAdminUser() });
+    openGate('login');
     return;
   }
   if (sessionUser) {
