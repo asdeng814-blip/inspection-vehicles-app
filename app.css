@@ -1364,3 +1364,10 @@ body.drawer-open{overflow:hidden}
 .part-photo-actions{width:100%;flex:0 0 auto;min-width:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .part-file{display:none}
 .part-photo-count{font-size:11.5px}
+
+/* تغيير رقم مدير النظام */
+.admin-pin-row{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 10px;
+  border:1px dashed #cfe9e4;border-radius:10px;background:#f6fdfb;
+}
+.admin-pin-row small{font-size:10.5px;color:var(--muted)}

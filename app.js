@@ -4534,8 +4534,9 @@ const PIN_MAX = 40;
 
 const PIN_MIN = 6;
 
-/* حساب «مدير النظام»: الرقم السري ثابت ولا يُخزَّن هنا، فقط بصمة
-   sha256(salt + ':' + pin). لتغييره استبدل القيمتين ببصمة جديدة. */
+/* حساب «مدير النظام»: هذا الرقم الافتراضي المدمج، ويُخزَّن كبصمة
+   sha256(salt + ':' + pin). يمكن تغييره من نافذة المستخدمين بعد إدخال
+   الرقم الحالي، فتُحفظ البصمة المخصصة في سجل المدير. */
 const ADMIN_USER_ID = 'u-owner';
 const ADMIN_PIN_SALT = '3e09f4aeb3208d3f13bca118';
 const ADMIN_PIN_HASH = 'f007fa5114fea59ccb52bab11b66823c47b3bed54502663ee07668e8ddd4fed3';
@@ -4643,15 +4644,20 @@ function isAdminRecord(user) {
 }
 
 function adminUserRecord(raw = {}) {
+  const customPin = raw.pinCustom === true
+    && typeof raw.pinHash === 'string' && /^[0-9a-f]{64}$/i.test(raw.pinHash)
+    && typeof raw.pinSalt === 'string' && raw.pinSalt.length >= 8;
   const user = {
     id: ADMIN_USER_ID,
     name: String(raw.name || 'مدير النظام').slice(0, 30),
     role: 'admin',
-    pinHash: ADMIN_PIN_HASH,
-    pinSalt: ADMIN_PIN_SALT,
+    pinHash: customPin ? raw.pinHash : ADMIN_PIN_HASH,
+    pinSalt: customPin ? raw.pinSalt : ADMIN_PIN_SALT,
+    pinCustom: customPin,
     active: true,
     perms: rolePerms('admin'),
   };
+  if (customPin && raw.pinUpdatedAt) user.pinUpdatedAt = String(raw.pinUpdatedAt);
   if (raw.bio && typeof raw.bio.id === 'string' && raw.bio.id) {
     user.bio = { id: raw.bio.id, rp: String(raw.bio.rp || ''), at: String(raw.bio.at || '') };
   }
@@ -4904,6 +4910,11 @@ function renderUserList() {
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>
         </button>
       </div>
+      ${lockedAdmin ? `
+      <div class="admin-pin-row">
+        <button class="btn ghost sm" type="button" data-act="admin-pin">تغيير الرقم السري</button>
+        <small>يتطلب إدخال الرقم السري الحالي — تبقى البصمة مفعّلة.</small>
+      </div>` : ''}
       <div class="user-card-mid">
         <select class="user-role" aria-label="دور ${esc(user.name)}"${lockedAdmin ? ' disabled' : ''}>
           ${(lockedAdmin ? [['admin', ROLES.admin], ...roleOptions] : roleOptions).map(([key, role]) => `<option value="${key}"${user.role === key ? ' selected' : ''}>${role.label}</option>`).join('')}
@@ -4927,7 +4938,7 @@ function renderUserList() {
           <label class="user-pin-field">
             <span>الرقم السري</span>
             <span class="pin-box">
-              <input class="user-pin" type="password" maxlength="${PIN_MAX}" autocomplete="new-password" value="" placeholder="${lockedAdmin ? 'رقم إداري مدمج' : user.pinHash ? '•••• محفوظ' : '••••'}" aria-label="الرقم السري (6 أحرف على الأقل)"${lockedAdmin ? ' disabled' : ''}>
+              <input class="user-pin" type="password" maxlength="${PIN_MAX}" autocomplete="new-password" value="" placeholder="${lockedAdmin ? (user.pinCustom ? 'رقم إداري مخصص' : 'رقم إداري مدمج') : user.pinHash ? '•••• محفوظ' : '••••'}" aria-label="الرقم السري (6 أحرف على الأقل)"${lockedAdmin ? ' disabled' : ''}>
               <button class="pin-eye" type="button" data-act="pin-eye" aria-label="إظهار الرقم السري المكتوب" aria-pressed="false"${lockedAdmin ? ' disabled' : ''}>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/><path class="eye-slash" d="M4 20 20 4"/></svg>
               </button>
@@ -4936,7 +4947,7 @@ function renderUserList() {
               </button>` : ''}
             </span>
           </label>
-          <small class="user-pin-hint">${lockedAdmin ? 'الرقم السري لمدير النظام مدمج في التطبيق' : 'اكتب رقمًا جديدًا ثم اضغط Enter'}</small>
+          <small class="user-pin-hint">${lockedAdmin ? (user.pinCustom ? 'الرقم السري لمدير النظام مخصص — يمكن تغييره بزر «تغيير الرقم السري»' : 'الرقم السري لمدير النظام مدمج — يمكن تغييره بزر «تغيير الرقم السري»') : 'اكتب رقمًا جديدًا ثم اضغط Enter'}</small>
         </div>
         ${groups}
         <div class="user-extra">
@@ -4962,8 +4973,102 @@ function ensureAdminUser() {
   return existing || fresh;
 }
 
-const verifyAdminPin = async (pin) => Boolean(String(pin || '').trim())
-  && (await hashPin(pin, ADMIN_PIN_SALT)) === ADMIN_PIN_HASH;
+function adminPinError(message, field) {
+  const error = $('#adminPinError');
+  if (error) {
+    error.textContent = message;
+    error.hidden = false;
+  }
+  field?.focus();
+}
+
+function openAdminPinDialog() {
+  if (!isAdminUser()) {
+    toast('تغيير رقم مدير النظام متاح لمدير النظام فقط');
+    return;
+  }
+  const dialog = $('#adminPinDialog');
+  const form = $('#adminPinForm');
+  if (!dialog || !form) return;
+  form.reset();
+  const error = $('#adminPinError');
+  if (error) {
+    error.hidden = true;
+    error.textContent = '';
+  }
+  if (!dialog.open) dialog.showModal();
+  setTimeout(() => $('#adminCurrentPin')?.focus(), 60);
+}
+
+function closeAdminPinDialog() {
+  const dialog = $('#adminPinDialog');
+  if (dialog?.open) dialog.close();
+}
+
+async function saveAdminPin(event) {
+  event.preventDefault();
+  if (!isAdminUser()) {
+    toast('تغيير رقم مدير النظام متاح لمدير النظام فقط');
+    return;
+  }
+  const current = $('#adminCurrentPin')?.value.trim() || '';
+  const next = $('#adminNewPin')?.value.trim() || '';
+  const confirm = $('#adminNewPin2')?.value.trim() || '';
+  if (!current) {
+    adminPinError('أدخل الرقم السري الحالي', $('#adminCurrentPin'));
+    return;
+  }
+  if (!(await verifyAdminPin(current))) {
+    adminPinError('الرقم السري الحالي غير صحيح', $('#adminCurrentPin'));
+    return;
+  }
+  if (next.length < PIN_MIN) {
+    adminPinError(`الرقم السري الجديد ${PIN_MIN} أحرف على الأقل`, $('#adminNewPin'));
+    return;
+  }
+  if (next.length > PIN_MAX) {
+    adminPinError(`الرقم السري ${PIN_MAX} حرفًا كحد أقصى`, $('#adminNewPin'));
+    return;
+  }
+  if (next.toLowerCase() === 'admin@2026') {
+    adminPinError('هذا الرقم معروف للجميع — اختر رقمًا آخر', $('#adminNewPin'));
+    return;
+  }
+  if (next === current) {
+    adminPinError('اختر رقمًا جديدًا مختلفًا عن الحالي', $('#adminNewPin'));
+    return;
+  }
+  if (confirm !== next) {
+    adminPinError('التأكيد لا يطابق الرقم الجديد', $('#adminNewPin2'));
+    return;
+  }
+  const button = $('#adminPinSave');
+  if (button) button.disabled = true;
+  try {
+    const admin = ensureAdminUser();
+    admin.pinSalt = randomSalt();
+    admin.pinHash = await hashPin(next, admin.pinSalt);
+    admin.pinCustom = true;
+    admin.pinUpdatedAt = new Date().toISOString();
+    saveUsers();
+    closeAdminPinDialog();
+    renderUserList();
+    renderUserPick();
+    toast('تم تغيير الرقم السري لمدير النظام');
+  } catch (error) {
+    console.error(error);
+    adminPinError('تعذر حفظ الرقم السري — حاول مرة أخرى');
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+async function verifyAdminPin(pin) {
+  const value = String(pin || '').trim();
+  if (!value) return false;
+  const admin = usersState.users.find(isAdminRecord) || ensureAdminUser();
+  return (await hashPin(value, admin.pinSalt || ADMIN_PIN_SALT)) === (admin.pinHash || ADMIN_PIN_HASH);
+}
 
 async function verifyUserPin(user, pin) {
   if (!user) return false;
@@ -5172,7 +5277,7 @@ function renderLockScreen() {
   };
   const labels = {
     login: 'اختر حسابك للدخول',
-    admin: 'الرقم السري الإداري فقط — الحساب محمي برقم مدمج في التطبيق',
+    admin: 'الرقم السري الإداري فقط — الحساب محمي برقم سري خاص',
   };
 
   const title = $('#lockTitle');
@@ -5485,6 +5590,11 @@ function wireUsers() {
   });
 
   $('#lockAdmin')?.addEventListener('click', () => openGate('admin', { user: ensureAdminUser() }));
+  $('#adminPinCancel')?.addEventListener('click', closeAdminPinDialog);
+  $('#adminPinForm')?.addEventListener('submit', saveAdminPin);
+  $('#adminPinDialog')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) closeAdminPinDialog();
+  });
   $('#lockRegister')?.addEventListener('click', openRegisterDialog);
   $('#registerCancel')?.addEventListener('click', closeRegisterDialog);
   $('#registerForm')?.addEventListener('submit', createPublicUser);
@@ -5624,6 +5734,12 @@ function wireUsers() {
   });
 
   $('#userList')?.addEventListener('click', async (event) => {
+    const adminPin = event.target.closest('[data-act="admin-pin"]');
+    if (adminPin) {
+      openAdminPinDialog();
+      return;
+    }
+
     const toggle = event.target.closest('[data-act="perm-toggle"]');
     if (toggle) {
       const card = toggle.closest('.user-card');

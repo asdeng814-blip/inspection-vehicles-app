@@ -1013,6 +1013,30 @@
   </form>
 </dialog>
 
+<dialog id="adminPinDialog" class="modal" aria-labelledby="adminPinTitle">
+  <form id="adminPinForm" novalidate>
+    <h2 id="adminPinTitle">تغيير الرقم السري لمدير النظام</h2>
+    <p class="muted">أدخل الرقم السري الحالي، ثم اختر رقمًا جديدًا. يبقى الدخول بالبصمة متاحًا بعد التغيير.</p>
+    <div class="field">
+      <label for="adminCurrentPin">الرقم السري الحالي <span class="req">*</span></label>
+      <input id="adminCurrentPin" type="password" maxlength="40" autocomplete="current-password" placeholder="الرقم السري الحالي" required>
+    </div>
+    <div class="field">
+      <label for="adminNewPin">الرقم السري الجديد <span class="req">*</span></label>
+      <input id="adminNewPin" type="password" maxlength="40" autocomplete="new-password" placeholder="6 أحرف على الأقل" required>
+    </div>
+    <div class="field">
+      <label for="adminNewPin2">تأكيد الرقم الجديد <span class="req">*</span></label>
+      <input id="adminNewPin2" type="password" maxlength="40" autocomplete="new-password" placeholder="أعد كتابة الرقم الجديد" required>
+    </div>
+    <p class="lock-error" id="adminPinError" role="alert" hidden></p>
+    <div class="modal-actions">
+      <button class="btn ghost" type="button" id="adminPinCancel">إلغاء</button>
+      <button class="btn primary" type="submit" id="adminPinSave">حفظ الرقم الجديد</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="supportDialog" class="modal support-dialog" aria-labelledby="supportTitle">
   <div class="support-modal">
     <div class="support-head">
