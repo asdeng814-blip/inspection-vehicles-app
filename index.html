@@ -68,6 +68,10 @@
       <span class="di-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 5.5a3 3 0 0 1 0 5.8"/><path d="M17.5 20a5.6 5.6 0 0 0-2-4.3"/></svg></span>
       <span class="di-text"><strong>المستخدمون والصلاحيات</strong><small>إضافة المستخدمين وتحديد صلاحياتهم</small></span>
     </button>
+    <button class="drawer-item" id="btnFleetImport" type="button">
+      <span class="di-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M12 18v-6"/><path d="m9 15 3-3 3 3"/></svg></span>
+      <span class="di-text"><strong>إضافة المركبات</strong><small>استيراد Excel / CSV / ZIP</small></span>
+    </button>
     <button class="drawer-item" id="btnPrint" type="button">
       <span class="di-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V3h12v6"/><rect x="4" y="9" width="16" height="8" rx="2"/><path d="M8 17h8v4H8z"/></svg></span>
       <span class="di-text"><strong>طباعة</strong><small>طباعة الجداول الحالية</small></span>
@@ -309,35 +313,6 @@
 
     <section class="card">
       <div class="card-head">
-        <h2>إضافة المركبات</h2>
-        <span class="muted">ارفع ملف Excel أو CSV أو ZIP — يمكن إضافة مئات المركبات دفعة واحدة</span>
-      </div>
-      <div class="fleet-import">
-        <div class="dropzone" id="fleetDrop" tabindex="0" role="button" aria-label="رفع ملف المركبات">
-          <svg class="dz-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
-          <div class="dz-text">
-            <p>اسحب ملف Excel أو ملفًا مضغوطًا هنا أو اضغط للاختيار</p>
-            <small>الصيغ: xlsx, xls, csv, zip — الأعمدة: رقم الحافلة، النوع، السائق، ملاحظات</small>
-          </div>
-          <input id="fleetFile" type="file" accept=".xlsx,.xls,.csv,.zip,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/zip,application/x-zip-compressed" hidden>
-        </div>
-        <div class="fleet-import-actions">
-          <button class="btn primary" type="button" id="fleetPick">اختيار ملف</button>
-          <button class="btn ghost" type="button" id="fleetTemplate">تنزيل قالب Excel</button>
-          <button class="btn ghost" type="button" id="fleetExport">تصدير القائمة</button>
-        </div>
-      </div>
-      <p class="fleet-import-note" id="fleetImportNote" hidden></p>
-      <ol class="import-steps">
-        <li>نزّل <b>قالب Excel</b> واملأ عمود «رقم الحافلة» — وأضف النوع والسائق إن أردت.</li>
-        <li>ارفع الملف هنا: تُضاف كل الصفوف مرة واحدة (حتى آلاف المركبات).</li>
-        <li>رفع الملف نفسه مرة أخرى يحدّث البيانات فقط دون تكرار المركبات.</li>
-      </ol>
-      <div class="import-result" id="fleetResult" role="status" hidden></div>
-    </section>
-
-    <section class="card">
-      <div class="card-head">
         <h2>قائمة المركبات</h2>
         <span class="muted" id="fleetCount"></span>
       </div>
@@ -363,7 +338,7 @@
           <tbody id="fleetBody"></tbody>
         </table>
       </div>
-      <p class="empty-state" id="fleetEmpty" hidden>لا توجد مركبات مطابقة — ارفع ملف Excel أو أضف مركبة.</p>
+      <p class="empty-state" id="fleetEmpty" hidden>لا توجد مركبات مطابقة — أضف مركبة أو استوردها من «إضافة المركبات» في القائمة.</p>
       <button class="btn ghost" id="fleetMore" type="button" hidden>عرض المزيد</button>
     </section>
   </div>
@@ -985,6 +960,43 @@
       <button class="btn primary" value="close" type="submit">إغلاق</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="fleetImportDialog" class="modal fleet-import-dialog" aria-labelledby="fleetImportTitle">
+  <div class="fleet-import-modal">
+    <div class="fleet-import-head">
+      <h2 id="fleetImportTitle">إضافة المركبات</h2>
+      <button class="icon-btn fleet-import-close" type="button" aria-label="إغلاق نافذة إضافة المركبات">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <p class="fleet-import-sub">ارفع ملف Excel أو CSV أو ZIP — يمكن إضافة مئات المركبات دفعة واحدة</p>
+    <div class="fleet-import">
+      <div class="dropzone" id="fleetDrop" tabindex="0" role="button" aria-label="رفع ملف المركبات">
+        <svg class="dz-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+        <div class="dz-text">
+          <p>اسحب ملف Excel أو ملفًا مضغوطًا هنا أو اضغط للاختيار</p>
+          <small>الصيغ: xlsx, xls, csv, zip — الأعمدة: رقم الحافلة، النوع، السائق، ملاحظات</small>
+        </div>
+        <input id="fleetFile" type="file" accept=".xlsx,.xls,.csv,.zip,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/zip,application/x-zip-compressed" hidden>
+      </div>
+      <div class="fleet-import-actions">
+        <button class="btn primary" type="button" id="fleetPick">اختيار ملف</button>
+        <button class="btn ghost" type="button" id="fleetTemplate">تنزيل قالب Excel</button>
+        <button class="btn ghost" type="button" id="fleetExport">تصدير القائمة</button>
+      </div>
+    </div>
+    <p class="fleet-import-note" id="fleetImportNote" hidden></p>
+    <ol class="import-steps">
+      <li>نزّل <b>قالب Excel</b> واملأ عمود «رقم الحافلة» — وأضف النوع والسائق إن أردت.</li>
+      <li>ارفع الملف هنا: تُضاف كل الصفوف مرة واحدة (حتى آلاف المركبات).</li>
+      <li>رفع الملف نفسه مرة أخرى يحدّث البيانات فقط دون تكرار المركبات.</li>
+    </ol>
+    <div class="import-result" id="fleetResult" role="status" hidden></div>
+    <div class="modal-actions">
+      <button class="btn ghost fleet-import-close" type="button">إغلاق</button>
+    </div>
+  </div>
 </dialog>
 
 <dialog id="userDialog" class="modal">

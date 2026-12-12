@@ -3778,7 +3778,7 @@ function renderFleet() {
   $('#fleetResetOrder').hidden = !reordered;
   const fleetEmpty = $('#fleetEmpty');
   const emptyParts = [];
-  if (can('import')) emptyParts.push('ارفع ملف Excel');
+  if (can('import')) emptyParts.push('استوردها من «إضافة المركبات» في القائمة');
   if (can('fleet')) emptyParts.push('أضف مركبة');
   fleetEmpty.textContent = emptyParts.length
     ? `لا توجد مركبات مطابقة — ${emptyParts.join(' أو ')}.`
@@ -4012,6 +4012,7 @@ async function init() {
   loadSettings();
   applySettings();
   wireDrawer();
+  wireFleetImport();
   await setupUsers();
   buildPartsGrid();
   buildInspectionsHead();
@@ -4087,6 +4088,34 @@ function wireDrawer() {
   });
   $('#controlMenu')?.addEventListener('click', (event) => {
     if (event.target.closest('.drawer-item')) setTimeout(closeDrawer, 80);
+  });
+}
+
+function openFleetImportDialog() {
+  if (!can('import')) {
+    toast('لا تملك صلاحية استيراد المركبات');
+    return;
+  }
+  const dialog = $('#fleetImportDialog');
+  if (!dialog) return;
+  if (!dialog.open) dialog.showModal();
+  setTimeout(() => $('#fleetDrop')?.focus(), 60);
+}
+
+function closeFleetImportDialog() {
+  const dialog = $('#fleetImportDialog');
+  if (dialog?.open) dialog.close();
+}
+
+function wireFleetImport() {
+  $('#btnFleetImport')?.addEventListener('click', () => {
+    closeDrawer();
+    setView('fleet');
+    openFleetImportDialog();
+  });
+  $$('.fleet-import-close').forEach((button) => button.addEventListener('click', closeFleetImportDialog));
+  $('#fleetImportDialog')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) closeFleetImportDialog();
   });
 }
 
@@ -4498,6 +4527,7 @@ function applyPermissions() {
   document.body.dataset.canFleet = can('fleet') ? '1' : '0';
   const importAllowed = can('import');
   document.body.dataset.canImport = importAllowed ? '1' : '0';
+  if (!importAllowed) closeFleetImportDialog();
   const importNote = $('#fleetImportNote');
   if (importNote) {
     importNote.hidden = importAllowed || can('export');
@@ -4506,7 +4536,7 @@ function applyPermissions() {
       : 'لا تملك صلاحية رفع ملف Excel أو إضافة مركبات.';
   }
   const drawerNote = $('#drawerNote');
-  if (drawerNote) drawerNote.hidden = can('settings') || can('users') || can('print') || can('export') || can('restore');
+  if (drawerNote) drawerNote.hidden = can('settings') || can('users') || can('import') || can('print') || can('export') || can('restore');
   renderUserChip();
   renderUserPick();
   renderUserList();
