@@ -36,6 +36,8 @@ const state = {
   editingPrice: null,
   editingInspId: null,
   editingWashId: null,
+  washTypeDraft: new Set(),
+  washTimeManual: false,
   filters: { q: '', type: '', status: '', item: '', itemStatus: '', from: '', to: '' },
   lightbox: { photos: [], index: 0, url: null, record: null },
 };
@@ -904,6 +906,13 @@ const INSPECTION_ITEMS = [
   { key: 'scratch', label: 'تجريح' },
 ];
 
+const WASH_TYPES = [
+  { key: 'external', label: 'خارجي' },
+  { key: 'internal', label: 'داخلي' },
+  { key: 'seats', label: 'المقاعد' },
+  { key: 'curtains', label: 'الستائر' },
+];
+
 const ITEM_STATUS = {
   ok: { label: 'سليم', cls: 'st-ok' },
   note: { label: 'ملاحظة', cls: 'st-note' },
@@ -1068,6 +1077,53 @@ async function saveInspection(event) {
   }
 }
 
+function washTypeLabel(key) {
+  return WASH_TYPES.find((type) => type.key === key)?.label || '';
+}
+
+function washTypesOf(record) {
+  const keys = Array.isArray(record?.washTypes) ? record.washTypes : [];
+  return WASH_TYPES.map((type) => type.key).filter((key) => keys.includes(key));
+}
+
+function washTypesText(record) {
+  return washTypesOf(record).map(washTypeLabel).join('، ');
+}
+
+function washTypeBadges(record) {
+  const types = washTypesOf(record);
+  if (!types.length) return '—';
+  return `<span class="wash-type-tags">${types.map((key) => `<span class="wt-tag">${esc(washTypeLabel(key))}</span>`).join('')}</span>`;
+}
+
+function renderWashTypeDraft() {
+  $$('#washTypes .wash-type').forEach((button) => {
+    const on = state.washTypeDraft.has(button.dataset.washType);
+    button.classList.toggle('is-on', on);
+    button.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+}
+
+function setWashTypeDraft(keys = []) {
+  state.washTypeDraft = new Set(keys.filter((key) => WASH_TYPES.some((type) => type.key === key)));
+  renderWashTypeDraft();
+}
+
+function setWashTimeMode(manual) {
+  state.washTimeManual = manual;
+  const hint = $('#washTimeHint');
+  if (hint) {
+    hint.textContent = manual ? 'يدوي' : 'تلقائي';
+    hint.classList.toggle('manual', manual);
+  }
+}
+
+function setWashTimeNow() {
+  const input = $('#washTime');
+  if (input) input.value = nowInputValue();
+  setWashTimeMode(false);
+}
+
 function resetWashForm() {
   const form = $('#washForm');
   if (!form) return;
@@ -1077,8 +1133,11 @@ function resetWashForm() {
   $('#washCancelEdit').hidden = true;
   $('#washFormTitle').textContent = 'تسجيل متابعة غسيل';
   $('#washSave').textContent = 'حفظ سجل الغسيل';
-  form.washTime.value = nowInputValue();
+  setWashTypeDraft([]);
+  setWashTimeNow();
   paintTypeNote('#washTypeNote', '');
+  syncPickChipState($('#washOps'), $('#washOpsChips'));
+  syncPickChipState($('#washDept'), $('#washStorageChips'));
 }
 
 function setWashEditing(record) {
@@ -1095,10 +1154,16 @@ function setWashEditing(record) {
   $('#washSave').textContent = 'حفظ التعديلات';
   form.plate.value = record.plate || '';
   form.operations.value = record.operations || '';
+  form.storage.value = record.storage || '';
   form.washing.value = record.washing || '';
-  form.washTime.value = nowInputValue(new Date(record.washTime));
+  const time = new Date(record.washTime);
+  form.washTime.value = Number.isNaN(time.getTime()) ? nowInputValue() : nowInputValue(time);
   form.notes.value = record.notes || '';
+  setWashTypeDraft(washTypesOf(record));
+  setWashTimeMode(true);
   paintTypeNote('#washTypeNote', record.plate || '');
+  syncPickChipState(form.operations, $('#washOpsChips'));
+  syncPickChipState(form.storage, $('#washStorageChips'));
 }
 
 function renderWashType() {
@@ -1121,12 +1186,7 @@ async function saveWash(event) {
     toast('أدخل رقم الحافلة');
     return;
   }
-  if (!form.washTime.value) {
-    form.washTime.focus();
-    toast('حدد وقت الغسيل');
-    return;
-  }
-  const time = new Date(form.washTime.value);
+  const time = state.washTimeManual ? new Date(form.washTime.value) : new Date();
   if (Number.isNaN(time.getTime())) {
     form.washTime.focus();
     toast('وقت الغسيل غير صالح');
@@ -1141,7 +1201,9 @@ async function saveWash(event) {
     plateKey: plateKey(plate),
     type,
     typeName: categoryOf(type)?.name || '',
+    washTypes: WASH_TYPES.map((type) => type.key).filter((key) => state.washTypeDraft.has(key)),
     operations: form.operations.value.trim(),
+    storage: form.storage.value.trim(),
     washing: form.washing.value.trim(),
     notes: form.notes.value.trim(),
     washTime: time.toISOString(),
@@ -1161,6 +1223,51 @@ async function saveWash(event) {
     console.error(error);
     toast('تعذر الحفظ — حاول مرة أخرى');
   }
+}
+
+function uniqueWashValues(values) {
+  return [...new Set(values.map((value) => String(value || '').trim()).filter(Boolean))];
+}
+
+function paintWashPicks(selector, values) {
+  const host = $(selector);
+  if (!host) return;
+  host.hidden = values.length === 0;
+  host.innerHTML = values.map((value) => `<button type="button" class="pick-chip" data-value="${esc(value)}" title="${esc(value)}">${esc(value)}</button>`).join('');
+}
+
+function renderWashPicks() {
+  const people = usersState.users.filter((user) => user.active).map((user) => user.name);
+  paintWashPicks('#washOpsChips', uniqueWashValues([...state.wash.map((record) => record.operations), ...people]));
+  paintWashPicks('#washStorageChips', uniqueWashValues([...state.wash.map((record) => record.storage || record.washing), ...people]));
+}
+
+function syncPickChipState(input, host) {
+  if (!input || !host) return;
+  const value = input.value.trim();
+  $$('.pick-chip', host).forEach((chip) => chip.classList.toggle('is-on', chip.dataset.value === value));
+}
+
+function wireWashPicks(hostSelector, inputSelector) {
+  const host = $(hostSelector);
+  const input = $(inputSelector);
+  if (!host || !input) return;
+  host.addEventListener('click', (event) => {
+    const chip = event.target.closest('.pick-chip');
+    if (!chip) return;
+    input.value = chip.dataset.value;
+    input.focus();
+    syncPickChipState(input, host);
+  });
+  input.addEventListener('input', () => syncPickChipState(input, host));
+}
+
+function startWashClock() {
+  setInterval(() => {
+    if (state.washTimeManual || state.editingWashId) return;
+    const input = $('#washTime');
+    if (input && document.activeElement !== input) input.value = nowInputValue();
+  }, 30000);
 }
 
 function filteredInspections() {
@@ -1198,7 +1305,7 @@ function filteredWash() {
     if (from && key < from) return false;
     if (to && key > to) return false;
     if (!term) return true;
-    return [record.plate, record.operations, record.washing, record.notes, categoryName(record)]
+    return [record.plate, record.operations, record.storage, record.washing, record.notes, washTypesText(record), categoryName(record)]
       .some((value) => String(value || '').toLowerCase().includes(term));
   });
 }
@@ -1282,7 +1389,9 @@ function renderWash() {
       <tr data-id="${record.id}">
         <td class="num" data-label="م">${index + 1}</td>
         <td class="plate" data-label="رقم الحافلة" title="${esc(record.plate)}">${esc(record.plate)}</td>
+        <td data-label="نوع الغسيل">${washTypeBadges(record)}</td>
         <td data-label="إدارة التشغيل">${esc(record.operations || '—')}</td>
+        <td data-label="إدارة التخزين">${esc(record.storage || '—')}</td>
         <td data-label="إدارة الغسيل">${esc(record.washing || '—')}</td>
         <td class="notes" data-label="الملاحظات" title="${esc(notes)}">${notes ? esc(notes) : '—'}</td>
         <td class="date" data-label="وقت الغسيل" title="${time}${record.user ? ` — أدخله: ${esc(record.user)}` : ''}"><span dir="ltr">${time}</span></td>
@@ -1301,6 +1410,7 @@ function renderWash() {
 
   $('#washEmptyState').hidden = rows.length > 0;
   $('#washTable').hidden = rows.length === 0;
+  renderWashPicks();
 }
 
 function setView(view) {
@@ -1716,12 +1826,14 @@ function vehicleSheet(rows) {
 function washSheet(rows) {
   return {
     name: 'متابعة الغسيل',
-    widths: [6, 22, 24, 24, 38, 18, 16],
-    header: ['م', 'رقم الحافلة', 'إدارة التشغيل', 'إدارة الغسيل', 'الملاحظات', 'وقت الغسيل', 'المستخدم'],
+    widths: [6, 20, 22, 22, 22, 22, 34, 18, 16],
+    header: ['م', 'رقم الحافلة', 'نوع الغسيل', 'إدارة التشغيل', 'إدارة التخزين', 'إدارة الغسيل', 'الملاحظات', 'وقت الغسيل', 'المستخدم'],
     rows: rows.map((record, index) => [
       index + 1,
       record.plate,
+      washTypesText(record),
       record.operations || '',
+      record.storage || '',
       record.washing || '',
       record.notes || '',
       xlsxDate(record.washTime),
@@ -2042,7 +2154,9 @@ function buildWashReport(rows, meta) {
     <tr>
       <td class="num">${index + 1}</td>
       <td class="plate">${esc(record.plate)}</td>
+      <td>${esc(washTypesText(record) || '—')}</td>
       <td>${esc(record.operations || '—')}</td>
+      <td>${esc(record.storage || '—')}</td>
       <td>${esc(record.washing || '—')}</td>
       <td>${esc(record.notes || '—')}</td>
       <td class="num" dir="ltr">${formatDateTime(record.washTime)}</td>
@@ -2051,11 +2165,13 @@ function buildWashReport(rows, meta) {
   const table = `
     <thead><tr>
       <th style="width:26px">م</th>
-      <th style="width:140px">رقم الحافلة</th>
-      <th style="width:170px">إدارة التشغيل</th>
-      <th style="width:170px">إدارة الغسيل</th>
+      <th style="width:120px">رقم الحافلة</th>
+      <th style="width:140px">نوع الغسيل</th>
+      <th style="width:130px">إدارة التشغيل</th>
+      <th style="width:130px">إدارة التخزين</th>
+      <th style="width:130px">إدارة الغسيل</th>
       <th>الملاحظات</th>
-      <th style="width:130px">وقت الغسيل</th>
+      <th style="width:110px">وقت الغسيل</th>
     </tr></thead>
     <tbody>${body}</tbody>`;
 
@@ -2065,7 +2181,7 @@ function buildWashReport(rows, meta) {
     meta,
     kpis,
     table,
-    note: 'سجل واحد لكل عملية غسيل — يشمل إدارة التشغيل وإدارة الغسيل والملاحظات ووقت الغسيل.',
+    note: 'سجل واحد لكل عملية غسيل — يشمل نوع الغسيل وإدارة التشغيل وإدارة التخزين وإدارة الغسيل والملاحظات ووقت الغسيل.',
     dense: false,
   });
 }
@@ -2385,6 +2501,18 @@ async function importBackup(file) {
 function wireWash() {
   $('#washForm')?.addEventListener('submit', saveWash);
   $('#washPlate')?.addEventListener('input', renderWashType);
+  $('#washTime')?.addEventListener('input', () => setWashTimeMode(true));
+  $('#washNow')?.addEventListener('click', setWashTimeNow);
+  $('#washTypes')?.addEventListener('click', (event) => {
+    const button = event.target.closest('.wash-type');
+    if (!button) return;
+    const key = button.dataset.washType;
+    if (state.washTypeDraft.has(key)) state.washTypeDraft.delete(key);
+    else state.washTypeDraft.add(key);
+    renderWashTypeDraft();
+  });
+  wireWashPicks('#washOpsChips', '#washOps');
+  wireWashPicks('#washStorageChips', '#washDept');
   $('#washReset')?.addEventListener('click', resetWashForm);
   $('#washCancelEdit')?.addEventListener('click', () => {
     resetWashForm();
@@ -3880,6 +4008,7 @@ async function init() {
   wireVisitVehicles();
   wireFleet();
   wireWash();
+  startWashClock();
   dieselPhotos = new PhotoPicker({
     dropzone: '#dropzone', input: '#filePhotos', cameraButton: '#btnCamera', cameraInput: '#fileCamera',
     list: '#photoList', count: '#photoCount',

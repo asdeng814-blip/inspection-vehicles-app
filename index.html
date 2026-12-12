@@ -130,15 +130,17 @@
       فلتر
     </button>
     <div class="pricebar" title="سعر واحد يُطبّق على كل جولة وتعبئة — عدّله هنا عند تغيّر السعر">
-      <label for="globalPrice">تكلفة سعر اللتر</label>
-      <div class="pricebar-field">
-        <input id="globalPrice" type="number" min="0" step="0.001" inputmode="decimal" placeholder="0.000" autocomplete="off">
-        <span class="pricebar-unit" id="globalPriceUnit">ر.س</span>
-        <span class="price-lock" id="priceLock" hidden title="سعر اللتر للعرض فقط — لا تملك صلاحية تعديله">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
-          <span>للعرض فقط</span>
+      <label class="pricebar-label" for="globalPrice">
+        <span class="pricebar-caption">سعر اللتر</span>
+        <span class="pricebar-field">
+          <input id="globalPrice" type="number" min="0" step="0.001" inputmode="decimal" placeholder="0.000" autocomplete="off">
+          <span class="pricebar-unit" id="globalPriceUnit">ر.س</span>
         </span>
-      </div>
+      </label>
+      <span class="price-lock" id="priceLock" hidden title="سعر اللتر للعرض فقط — لا تملك صلاحية تعديله">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+        <span>للعرض فقط</span>
+      </span>
     </div>
     <div class="view-exports" id="viewExports">
       <button class="btn icon-export xlsx" id="btnViewExcel" type="button" data-view="fleet" title="تصدير Excel" aria-label="تصدير Excel">
@@ -754,16 +756,51 @@
           <div class="field">
             <label for="washOps">إدارة التشغيل</label>
             <input id="washOps" name="operations" type="text" placeholder="اسم المسؤول أو ملاحظة إدارة التشغيل" autocomplete="off">
+            <div class="pick-chips" id="washOpsChips" hidden></div>
           </div>
 
           <div class="field">
-            <label for="washDept">إدارة الغسيل</label>
-            <input id="washDept" name="washing" type="text" placeholder="اسم المسؤول أو ملاحظة إدارة الغسيل" autocomplete="off">
+            <label for="washDept">إدارة التخزين</label>
+            <input id="washDept" name="storage" type="text" placeholder="اسم المسؤول أو ملاحظة إدارة التخزين" autocomplete="off">
+            <div class="pick-chips" id="washStorageChips" hidden></div>
           </div>
 
           <div class="field">
-            <label for="washTime">وقت الغسيل <span class="req">*</span></label>
-            <input id="washTime" name="washTime" type="datetime-local" required>
+            <label for="washWash">إدارة الغسيل</label>
+            <input id="washWash" name="washing" type="text" placeholder="اسم المسؤول أو ملاحظة إدارة الغسيل" autocomplete="off">
+          </div>
+
+          <div class="field">
+            <label for="washTime">وقت الغسيل <span class="req">*</span> <span class="hint-auto" id="washTimeHint">تلقائي</span></label>
+            <div class="time-row">
+              <input id="washTime" name="washTime" type="datetime-local" required>
+              <button class="btn ghost sm" type="button" id="washNow">الآن</button>
+            </div>
+          </div>
+
+          <div class="field wash-type-field">
+            <span class="label wash-type-label">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="13" r="4"/><path d="M8 7h.01M11 7h.01"/></svg>
+              نوع الغسيل
+            </span>
+            <div class="wash-type-grid" id="washTypes" role="group" aria-label="نوع الغسيل">
+              <button class="wash-type" type="button" data-wash-type="external" aria-pressed="false">
+                <span class="wt-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg></span>
+                <span>خارجي</span>
+              </button>
+              <button class="wash-type" type="button" data-wash-type="internal" aria-pressed="false">
+                <span class="wt-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg></span>
+                <span>داخلي</span>
+              </button>
+              <button class="wash-type" type="button" data-wash-type="seats" aria-pressed="false">
+                <span class="wt-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg></span>
+                <span>المقاعد</span>
+              </button>
+              <button class="wash-type" type="button" data-wash-type="curtains" aria-pressed="false">
+                <span class="wt-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg></span>
+                <span>الستائر</span>
+              </button>
+            </div>
           </div>
 
           <div class="field full">
@@ -791,19 +828,23 @@
       <div class="table-wrap">
         <table class="data-table table-compact table-fixed wash-table" id="washTable">
           <colgroup>
-            <col style="width:60px">
-            <col style="width:170px">
-            <col style="width:170px">
-            <col style="width:170px">
+            <col style="width:54px">
+            <col style="width:140px">
+            <col style="width:150px">
+            <col style="width:140px">
+            <col style="width:140px">
+            <col style="width:140px">
             <col>
-            <col style="width:160px">
-            <col style="width:86px">
+            <col style="width:135px">
+            <col style="width:78px">
           </colgroup>
           <thead>
             <tr>
               <th class="num">م</th>
               <th>رقم الحافلة</th>
+              <th>نوع الغسيل</th>
               <th>إدارة التشغيل</th>
+              <th>إدارة التخزين</th>
               <th>إدارة الغسيل</th>
               <th>الملاحظات</th>
               <th>وقت الغسيل</th>
@@ -819,7 +860,7 @@
           <path d="M12 3s6 6.5 6 10a6 6 0 0 1-12 0c0-3.5 6-10 6-10z"/><path d="m9 13 2 2 4-4"/>
         </svg>
         <h3>لا توجد سجلات غسيل بعد</h3>
-        <p data-when-add>سجّل أول عملية غسيل من النموذج بالأعلى: رقم الحافلة، إدارة التشغيل، إدارة الغسيل، وقت الغسيل والملاحظات.</p>
+        <p data-when-add>سجّل أول عملية غسيل من النموذج بالأعلى: رقم الحافلة، نوع الغسيل، إدارة التشغيل، إدارة التخزين، وقت الغسيل والملاحظات.</p>
         <p data-when-view hidden>لا توجد سجلات غسيل معروضة حاليًا.</p>
       </div>
     </section>
