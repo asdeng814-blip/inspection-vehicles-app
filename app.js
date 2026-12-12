@@ -3667,6 +3667,8 @@ function wireDrawer() {
 /* ---------------- المستخدمون والصلاحيات ---------------- */
 const USERS_KEY = 'diesel.users.v1';
 const LOCK_KEY = 'diesel.locked.v1';
+const SESSION_KEY = 'diesel.session.v1';
+const ADMIN_SESSION_KEY = 'diesel.admin.v1';
 
 const PERMS = {
   add: { label: 'إضافة', group: 'data', hint: 'تسجيل الجولات وسجلات الديزل' },
@@ -3709,6 +3711,11 @@ const ROLES = {
     label: 'فاحص حافلات',
     hint: 'بيان الحافلات فقط: تسجيل بيانات الحالة وطباعتها — بلا جرد ديزل أو جولات أو إعدادات',
     can: { add: false, edit: false, delete: false, fleet: false, import: false, inspect: true, export: false, print: true, price: false, settings: false, users: false, restore: false },
+  },
+  user: {
+    label: 'مستخدم / فاحص',
+    hint: 'الدور الافتراضي للحسابات الجديدة: جولات الديزل وبيانات الفحص بلا إعدادات أو مستخدمين أو تصدير',
+    can: { add: true, edit: false, delete: false, fleet: false, import: false, inspect: true, export: false, print: true, price: false, settings: false, users: false, restore: false },
   },
   entry: {
     label: 'مدخل بيانات',
@@ -3784,13 +3791,20 @@ function userInitials(name) {
 
 const usersState = { currentId: '', users: [] };
 let lockRequest = null;
+let lockNotice = '';
+let lockErrorText = '';
 
 /* ---------------- أرقام سرية مشفّرة (SHA-256) ---------------- */
 const PIN_MAX = 40;
 
-/* بصمة الرقم الافتراضي القديم — تُرفض دائمًا ويُفرض تغييرها */
-const LEGACY_DEFAULT_PIN_HASH = 'ab6a90c0f9c349312da7cfd50c14fca9dd60e60701f872efd0d66fa23a7d064b';
 const PIN_MIN = 6;
+
+/* حساب «مدير النظام»: الرقم السري ثابت ولا يُخزَّن هنا، فقط بصمة
+   sha256(salt + ':' + pin). لتغييره استبدل القيمتين ببصمة جديدة. */
+const ADMIN_USER_ID = 'u-owner';
+const ADMIN_PIN_SALT = '3e09f4aeb3208d3f13bca118';
+const ADMIN_PIN_HASH = 'f007fa5114fea59ccb52bab11b66823c47b3bed54502663ee07668e8ddd4fed3';
+const DEFAULT_ROLE = 'user';
 
 const rotr = (value, shift) => (value >>> shift) | (value << (32 - shift));
 
@@ -3866,12 +3880,56 @@ function randomSalt() {
 
 const hashPin = (pin, salt) => sha256Hex(`${salt}:${String(pin).trim()}`);
 
+const sessionValue = (key) => {
+  try {
+    return sessionStorage.getItem(key) || '';
+  } catch {
+    return '';
+  }
+};
+const setSessionValue = (key, value) => {
+  try {
+    sessionStorage.setItem(key, value);
+  } catch {
+    /* تجاهل */
+  }
+};
+const removeSessionValue = (key) => {
+  try {
+    sessionStorage.removeItem(key);
+  } catch {
+    /* تجاهل */
+  }
+};
+const adminSessionOn = () => sessionValue(ADMIN_SESSION_KEY) === '1';
+
+function isAdminRecord(user) {
+  return Boolean(user) && user.id === ADMIN_USER_ID;
+}
+
+function adminUserRecord(raw = {}) {
+  const user = {
+    id: ADMIN_USER_ID,
+    name: String(raw.name || 'مدير النظام').slice(0, 30),
+    role: 'admin',
+    pinHash: ADMIN_PIN_HASH,
+    pinSalt: ADMIN_PIN_SALT,
+    active: true,
+    perms: rolePerms('admin'),
+  };
+  if (raw.bio && typeof raw.bio.id === 'string' && raw.bio.id) {
+    user.bio = { id: raw.bio.id, rp: String(raw.bio.rp || ''), at: String(raw.bio.at || '') };
+  }
+  return user;
+}
+
 function defaultUsers() {
-  return { currentId: 'u-owner', users: [{ id: 'u-owner', name: 'مدير النظام', role: 'admin', pin: '', active: true }] };
+  return { currentId: '', users: [adminUserRecord()] };
 }
 
 function normalizeUser(raw) {
-  const role = ROLES[raw.role] ? raw.role : 'entry';
+  if (raw.id === ADMIN_USER_ID) return adminUserRecord(raw);
+  const role = raw.role && raw.role !== 'admin' && ROLES[raw.role] ? raw.role : DEFAULT_ROLE;
   const pinHash = typeof raw.pinHash === 'string' ? raw.pinHash : '';
   const legacyPin = !pinHash && typeof raw.pin === 'string' ? raw.pin.trim() : '';
   const user = {
@@ -3915,16 +3973,21 @@ function loadUsers() {
   }
   if (parsed && Array.isArray(parsed.users) && parsed.users.length) {
     usersState.users = parsed.users.map(normalizeUser);
-    usersState.currentId = parsed.currentId || usersState.users[0].id;
+    usersState.currentId = parsed.currentId || '';
     usersState.pinMigrated = Boolean(parsed.pinMigrated);
   } else {
     const fresh = defaultUsers();
     usersState.users = fresh.users.map(normalizeUser);
     usersState.currentId = fresh.currentId;
   }
-  if (!usersState.users.some((user) => user.id === usersState.currentId && user.active)) {
-    usersState.currentId = (usersState.users.find((user) => user.active) || usersState.users[0]).id;
+  if (!usersState.users.some((user) => isAdminRecord(user))) {
+    usersState.users.unshift(adminUserRecord());
   }
+  if (!usersState.users.some((user) => user.id === usersState.currentId && user.active)) {
+    const fallback = usersState.users.find((user) => user.active && !isAdminRecord(user));
+    usersState.currentId = fallback ? fallback.id : '';
+  }
+  if (isAdminRecord(currentUser())) usersState.currentId = '';
   saveUsers();
 }
 
@@ -4050,7 +4113,7 @@ function renderUserList() {
   const permGroups = visiblePermGroups();
   const openIds = new Set($$('#userList .user-card[data-open="1"]').map((card) => card.dataset.id));
   const listed = adminView ? usersState.users : usersState.users.filter((user) => user.role !== 'admin');
-  const roleOptions = Object.entries(ROLES).filter(([key]) => adminView || key !== 'admin');
+  const roleOptions = Object.entries(ROLES).filter(([key]) => key !== 'admin');
   const activeCount = listed.filter((user) => user.active).length;
   const summary = $('#usersSummary');
   if (summary) summary.textContent = `${listed.length} مستخدم · ${activeCount} نشط`;
@@ -4070,13 +4133,14 @@ function renderUserList() {
     const isCurrent = user.id === usersState.currentId;
     const custom = hasCustomPerms(user);
     const open = openIds.has(user.id);
+    const lockedAdmin = isAdminRecord(user);
     const granted = permKeys.filter((key) => user.perms[key]).length;
     const groups = permGroups.map((group) => `
         <fieldset class="perm-group">
           <legend>${group.label}</legend>
           ${permKeys.filter((key) => PERMS[key].group === group.key).map((key) => `
             <label class="perm-item" title="${esc(PERMS[key].hint)}">
-              <input type="checkbox" data-perm="${key}"${user.perms[key] ? ' checked' : ''}>
+              <input type="checkbox" data-perm="${key}"${user.perms[key] ? ' checked' : ''}${lockedAdmin ? ' disabled' : ''}>
               <span>${PERMS[key].label}</span>
             </label>`).join('')}
         </fieldset>`).join('');
@@ -4089,19 +4153,20 @@ function renderUserList() {
         <span class="user-flags">
           ${isCurrent ? '<span class="user-tag me">أنت</span>' : ''}
           ${custom ? '<span class="user-tag custom">مخصص</span>' : ''}
+          ${lockedAdmin ? '<span class="user-tag">محمي</span>' : ''}
           ${user.active ? '' : '<span class="user-tag off">معطّل</span>'}
         </span>
         <label class="user-switch" title="حساب نشط">
-          <input class="user-active" type="checkbox"${user.active ? ' checked' : ''}${user.active && activeCount === 1 ? ' disabled' : ''}>
+          <input class="user-active" type="checkbox"${user.active ? ' checked' : ''}${lockedAdmin || (user.active && activeCount === 1) ? ' disabled' : ''}>
           <span>نشط</span>
         </label>
-        <button class="icon-btn danger" type="button" data-act="user-del" title="حذف المستخدم" aria-label="حذف المستخدم ${esc(user.name)}">
+        <button class="icon-btn danger" type="button" data-act="user-del" title="${lockedAdmin ? 'حساب مدير النظام محمي' : 'حذف المستخدم'}" aria-label="حذف المستخدم ${esc(user.name)}"${lockedAdmin ? ' disabled' : ''}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>
         </button>
       </div>
       <div class="user-card-mid">
-        <select class="user-role" aria-label="دور ${esc(user.name)}">
-          ${roleOptions.map(([key, role]) => `<option value="${key}"${user.role === key ? ' selected' : ''}>${role.label}</option>`).join('')}
+        <select class="user-role" aria-label="دور ${esc(user.name)}"${lockedAdmin ? ' disabled' : ''}>
+          ${(lockedAdmin ? [['admin', ROLES.admin], ...roleOptions] : roleOptions).map(([key, role]) => `<option value="${key}"${user.role === key ? ' selected' : ''}>${role.label}</option>`).join('')}
         </select>
         <span class="perm-count" title="عدد الصلاحيات الممنوحة من ${permKeys.length}">${granted}/${permKeys.length}</span>
         <button class="btn ghost sm perm-toggle" type="button" data-act="perm-toggle" aria-expanded="${open ? 'true' : 'false'}">
@@ -4123,16 +4188,16 @@ function renderUserList() {
           <label class="user-pin-field">
             <span>الرقم السري</span>
             <span class="pin-box">
-              <input class="user-pin" type="password" maxlength="${PIN_MAX}" autocomplete="new-password" value="" placeholder="${user.pinHash ? '•••• محفوظ' : '••••'}" aria-label="الرقم السري (4 أحرف على الأقل)">
-              <button class="pin-eye" type="button" data-act="pin-eye" aria-label="إظهار الرقم السري المكتوب" aria-pressed="false">
+              <input class="user-pin" type="password" maxlength="${PIN_MAX}" autocomplete="new-password" value="" placeholder="${lockedAdmin ? 'رقم إداري مدمج' : user.pinHash ? '•••• محفوظ' : '••••'}" aria-label="الرقم السري (6 أحرف على الأقل)"${lockedAdmin ? ' disabled' : ''}>
+              <button class="pin-eye" type="button" data-act="pin-eye" aria-label="إظهار الرقم السري المكتوب" aria-pressed="false"${lockedAdmin ? ' disabled' : ''}>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/><path class="eye-slash" d="M4 20 20 4"/></svg>
               </button>
-              ${user.pinHash ? `<button class="pin-eye" type="button" data-act="pin-clear" title="إزالة الرقم السري" aria-label="إزالة الرقم السري">
+              ${user.pinHash && !lockedAdmin ? `<button class="pin-eye" type="button" data-act="pin-clear" title="إزالة الرقم السري" aria-label="إزالة الرقم السري">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
               </button>` : ''}
             </span>
           </label>
-          <button class="btn ghost sm" type="button" data-act="perm-reset"${custom ? '' : ' disabled'}>صلاحيات الدور</button>
+          <button class="btn ghost sm" type="button" data-act="perm-reset"${custom && !lockedAdmin ? '' : ' disabled'}>صلاحيات الدور</button>
           <div class="user-bio">
             <span class="user-bio-text">
               <strong>الدخول بالبصمة</strong>
@@ -4146,14 +4211,50 @@ function renderUserList() {
   }).join('');
 }
 
+function ensureAdminUser() {
+  const existing = usersState.users.find(isAdminRecord);
+  const fresh = adminUserRecord(existing || {});
+  if (existing) Object.assign(existing, fresh);
+  else usersState.users.unshift(fresh);
+  return existing || fresh;
+}
+
+const verifyAdminPin = async (pin) => Boolean(String(pin || '').trim())
+  && (await hashPin(pin, ADMIN_PIN_SALT)) === ADMIN_PIN_HASH;
+
+async function verifyUserPin(user, pin) {
+  if (!user) return false;
+  if (isAdminRecord(user)) return verifyAdminPin(pin);
+  const expected = user.pinHash;
+  const value = String(pin || '').trim();
+  if (!expected || !value) return false;
+  return (await hashPin(value, user.pinSalt)) === expected;
+}
+
+async function startSession(user, options = {}) {
+  const admin = isAdminRecord(user);
+  usersState.currentId = user.id;
+  saveUsers();
+  setSessionValue(SESSION_KEY, user.id);
+  if (admin) setSessionValue(ADMIN_SESSION_KEY, '1');
+  else removeSessionValue(ADMIN_SESSION_KEY);
+  removeSessionValue(LOCK_KEY);
+  lockRequest = null;
+  lockNotice = '';
+  lockErrorText = '';
+  const screen = $('#lockScreen');
+  if (screen) screen.hidden = true;
+  setAppInert(false);
+  applyPermissions();
+  if (state.db) await refresh();
+  if (!options.silent) toast(`مرحبًا، ${user.name}`);
+}
+
 async function switchUser(id, options = {}) {
   const user = usersState.users.find((item) => item.id === id);
   if (!user || !user.active) return;
-  usersState.currentId = user.id;
-  saveUsers();
-  applyPermissions();
-  if (state.db) await refresh();
-  if (!options.silent) toast(`مرحبًا، ${user.name} — ${roleOf(user.role).label}`);
+  if (isAdminRecord(user) && !options.adminVerified && !adminSessionOn()) return;
+  await startSession(user, options);
 }
 
 /* ---------------- الدخول بالبصمة (WebAuthn) ---------------- */
@@ -4231,7 +4332,11 @@ async function bioVerify(user) {
 async function refreshLockBio(user, allow = true) {
   const button = $('#lockBio');
   if (!button) return;
-  button.hidden = !allow || !bioOn(user) || !(await bioCapable());
+  const request = lockRequest;
+  const show = Boolean(allow && user && bioOn(user) && (await bioCapable()));
+  if (lockRequest !== request) return;
+  button.hidden = !show;
+  button.dataset.user = show ? user.id : '';
 }
 
 async function unlockWithBio() {
@@ -4240,7 +4345,10 @@ async function unlockWithBio() {
   const button = $('#lockBio');
   if (button) button.disabled = true;
   try {
-    if (await bioVerify(request.user)) completeUnlock(request);
+    if (await bioVerify(request.user)) {
+      if (request.mode === 'bio') completeUnlock(request);
+      else await startSession(request.user);
+    }
   } catch (error) {
     toast(error && error.name === 'NotAllowedError'
       ? 'لم يتم التحقق من البصمة — يمكنك استخدام الرقم السري'
@@ -4258,81 +4366,278 @@ function setAppInert(on) {
   });
 }
 
+function loginCandidates() {
+  return usersState.users.filter((user) => user.active && !isAdminRecord(user));
+}
+
+function openGate(mode, options = {}) {
+  lockRequest = {
+    mode,
+    user: options.user || null,
+    onSuccess: options.onSuccess || null,
+    onCancel: options.onCancel || null,
+  };
+  lockNotice = options.message || '';
+  lockErrorText = '';
+  renderLockScreen();
+}
+
 function askPin(user, mode, onSuccess, titleText = '', onCancel = null) {
-  lockRequest = { user, mode, onSuccess, onCancel };
+  openGate(mode, { user, onSuccess, onCancel, message: titleText });
+}
+
+function renderLockUsers() {
+  const host = $('#lockUsers');
+  if (!host) return;
+  const users = loginCandidates();
+  if (!users.length) {
+    host.innerHTML = '<p class="lock-empty">لا توجد حسابات على هذا الجهاز بعد — أنشئ حسابًا جديدًا.</p>';
+    return;
+  }
+  host.innerHTML = users.map((user) => `
+    <button class="lock-user" type="button" data-lock-user="${user.id}">
+      <span class="lock-user-avatar" aria-hidden="true">${esc(userInitials(user.name))}</span>
+      <span class="lock-user-main">
+        <strong>${esc(user.name)}</strong>
+        <small>${roleOf(user.role).label}${user.pinHash ? '' : ' · بلا رقم سري'}</small>
+      </span>
+      ${bioOn(user) ? '<span class="lock-user-badge">بصمة</span>' : ''}
+    </button>`).join('');
+}
+
+function renderLockScreen() {
+  const request = lockRequest;
+  if (!request) return;
   setAppInert(true);
-  const title = $('#lockTitle');
-  const label = $('#lockUser');
-  if (title) title.textContent = titleText || (mode === 'lock' ? 'الشاشة مقفلة' : 'تأكيد المستخدم');
-  if (label) label.textContent = `${user.name} — ${roleOf(user.role).label}`;
-  const pin = $('#lockPin');
-  if (pin) pin.value = '';
   const screen = $('#lockScreen');
   if (screen) screen.hidden = false;
-  const switchButton = $('#lockSwitch');
-  const setup = mode === 'setup';
-  const cancelButton = $('#lockCancel');
-  if (cancelButton) cancelButton.hidden = mode === 'lock' || setup;
-  if (switchButton) switchButton.hidden = mode !== 'lock';
+
+  const mode = request.mode;
+  const user = request.user;
+  const isLogin = mode === 'login';
+  const isAdmin = mode === 'admin';
+  const isCreate = mode === 'create';
+  const isSetup = mode === 'setup';
+  const needsPin = !isLogin || Boolean(user);
+
+  const titles = {
+    login: 'تسجيل الدخول',
+    admin: 'دخول مدير النظام',
+    create: 'إنشاء حساب جديد',
+    setup: 'تعيين رقم سري',
+    lock: 'الشاشة مقفلة',
+    switch: 'تأكيد المستخدم',
+    bio: 'تفعيل الدخول بالبصمة',
+  };
+  const labels = {
+    login: 'اختر حسابك، أو أنشئ حسابًا جديدًا',
+    admin: 'الرقم السري الإداري فقط — الحساب محمي برقم مدمج في التطبيق',
+    create: 'حساب جديد بصلاحيات محدودة',
+  };
+
+  const title = $('#lockTitle');
+  if (title) title.textContent = titles[mode] || titles.login;
+  const label = $('#lockUser');
+  if (label) {
+    label.textContent = lockNotice
+      || labels[mode]
+      || (user ? `${user.name} — ${roleOf(user.role).label}` : '');
+  }
+
+  const usersHost = $('#lockUsers');
+  if (usersHost) {
+    usersHost.hidden = !(isLogin && !user);
+    if (isLogin && !user) renderLockUsers();
+  }
+
+  const nameField = $('#lockName');
+  if (nameField) {
+    nameField.hidden = !isCreate;
+    if (isCreate) nameField.value = '';
+  }
+
+  const pin = $('#lockPin');
+  if (pin) {
+    pin.hidden = !needsPin;
+    pin.value = '';
+    pin.placeholder = isAdmin ? 'الرقم السري الإداري' : 'الرقم السري';
+  }
+
   const confirm = $('#lockPin2');
   if (confirm) {
-    confirm.hidden = !setup;
+    confirm.hidden = !(isCreate || isSetup);
     confirm.value = '';
   }
+
   const hint = $('#lockHint');
-  if (hint) hint.hidden = !setup;
-  const unlockButton = $('#lockUnlock');
-  if (unlockButton) unlockButton.textContent = setup ? 'حفظ وفتح' : 'فتح';
-  refreshLockBio(user, !setup);
-  setTimeout(() => pin?.focus(), 40);
+  if (hint) hint.hidden = !(isCreate || isSetup);
+
+  const error = $('#lockError');
+  if (error) {
+    error.hidden = !lockErrorText;
+    error.textContent = lockErrorText;
+  }
+
+  const unlock = $('#lockUnlock');
+  if (unlock) {
+    unlock.hidden = !needsPin;
+    unlock.textContent = isCreate ? 'إنشاء ودخول' : isSetup ? 'حفظ وفتح' : 'دخول';
+  }
+
+  const switchButton = $('#lockSwitch');
+  if (switchButton) switchButton.hidden = mode !== 'lock';
+
+  const cancel = $('#lockCancel');
+  if (cancel) cancel.hidden = !(mode === 'switch' || mode === 'bio' || mode === 'setup');
+
+  const back = $('#lockBack');
+  if (back) back.hidden = !(isAdmin || isCreate || (isLogin && Boolean(user)));
+
+  const createButton = $('#lockCreate');
+  if (createButton) createButton.hidden = !(isLogin && !user);
+  const adminButton = $('#lockAdmin');
+  if (adminButton) adminButton.hidden = !(isLogin && !user);
+
+  const bioUser = (isAdmin || (isLogin && user) || mode === 'lock' || mode === 'switch') ? user : null;
+  refreshLockBio(bioUser, Boolean(bioUser));
+
+  setTimeout(() => {
+    if (isCreate) nameField?.focus();
+    else if (needsPin) pin?.focus();
+  }, 40);
+}
+
+function gateError(message) {
+  lockErrorText = message;
+  const error = $('#lockError');
+  if (error) {
+    error.hidden = !message;
+    error.textContent = message;
+  }
+  const pin = $('#lockPin');
+  if (pin && !pin.hidden) {
+    pin.value = '';
+    pin.focus();
+  }
 }
 
 async function submitPin() {
   const request = lockRequest;
+  if (!request) return;
   const field = $('#lockPin');
-  if (!request || !field) return;
-  const value = field.value.trim();
-  if (request.mode === 'setup') {
-    const confirm = $('#lockPin2');
+  const value = field ? field.value.trim() : '';
+
+  if (request.mode === 'login') {
+    if (!request.user) {
+      gateError('اختر حسابًا من القائمة أولًا');
+      return;
+    }
+    if (!(await verifyUserPin(request.user, value))) {
+      gateError('الرقم السري غير صحيح');
+      return;
+    }
+    await startSession(request.user);
+    return;
+  }
+
+  if (request.mode === 'admin') {
+    if (!(await verifyAdminPin(value))) {
+      gateError('الرقم السري الإداري غير صحيح');
+      return;
+    }
+    await startSession(ensureAdminUser());
+    return;
+  }
+
+  if (request.mode === 'create') {
+    const nameField = $('#lockName');
+    const name = nameField ? nameField.value.trim() : '';
+    if (name.length < 2) {
+      gateError('اكتب اسمًا من حرفين على الأقل');
+      nameField?.focus();
+      return;
+    }
+    if (usersState.users.some((item) => normalizeArabic(item.name) === normalizeArabic(name))) {
+      gateError('هذا الاسم مستخدم على هذا الجهاز — اختر اسمًا آخر');
+      nameField?.focus();
+      return;
+    }
     if (value.length < PIN_MIN) {
-      field.focus();
-      toast(`الرقم السري يجب أن يكون ${PIN_MIN} أحرف على الأقل`);
+      gateError(`الرقم السري يجب أن يكون ${PIN_MIN} أحرف على الأقل`);
       return;
     }
     if (value.toLowerCase() === 'admin@2026') {
-      field.value = '';
-      field.focus();
-      toast('هذا الرقم معروف للجميع — اختر رقمًا آخر');
+      gateError('هذا الرقم معروف للجميع — اختر رقمًا آخر');
       return;
     }
+    const confirm = $('#lockPin2');
     if (confirm && confirm.value.trim() !== value) {
       confirm.value = '';
+      gateError('التأكيد لا يطابق الرقم السري');
       confirm.focus();
-      toast('التأكيد لا يطابق الرقم السري');
+      return;
+    }
+    const salt = randomSalt();
+    const user = normalizeUser({
+      id: uid(),
+      name,
+      role: DEFAULT_ROLE,
+      pinSalt: salt,
+      pinHash: await hashPin(value, salt),
+    });
+    usersState.users.push(user);
+    await startSession(user);
+    return;
+  }
+
+  if (request.mode === 'setup') {
+    if (!request.user) return;
+    if (value.length < PIN_MIN) {
+      gateError(`الرقم السري يجب أن يكون ${PIN_MIN} أحرف على الأقل`);
+      return;
+    }
+    if (value.toLowerCase() === 'admin@2026') {
+      gateError('هذا الرقم معروف للجميع — اختر رقمًا آخر');
+      return;
+    }
+    const confirm = $('#lockPin2');
+    if (confirm && confirm.value.trim() !== value) {
+      confirm.value = '';
+      gateError('التأكيد لا يطابق الرقم السري');
+      confirm.focus();
       return;
     }
     request.user.pinSalt = randomSalt();
     request.user.pinHash = await hashPin(value, request.user.pinSalt);
     delete request.user.bio;
     saveUsers();
+    if (request.onSuccess) {
+      completeUnlock(request);
+      toast('تم تعيين الرقم السري');
+    } else {
+      await startSession(request.user);
+      toast('تم تعيين الرقم السري');
+    }
+    return;
+  }
+
+  if (!request.user) return;
+  if (!(await verifyUserPin(request.user, value))) {
+    gateError('الرقم السري غير صحيح');
+    return;
+  }
+  if (request.mode === 'bio') {
     completeUnlock(request);
-    toast('تم تعيين الرقم السري');
     return;
   }
-  const expected = request.user.pinHash;
-  const actual = value && expected ? await hashPin(value, request.user.pinSalt) : '';
-  if (!expected || actual !== expected) {
-    field.value = '';
-    field.focus();
-    toast('الرقم السري غير صحيح');
-    return;
-  }
-  completeUnlock(request);
+  await startSession(request.user);
 }
 
 function cancelLock() {
   const request = lockRequest;
   lockRequest = null;
+  lockNotice = '';
+  lockErrorText = '';
   const screen = $('#lockScreen');
   if (screen) screen.hidden = true;
   setAppInert(false);
@@ -4343,14 +4648,12 @@ function cancelLock() {
 
 function completeUnlock(request) {
   lockRequest = null;
+  lockNotice = '';
+  lockErrorText = '';
   const screen = $('#lockScreen');
   if (screen) screen.hidden = true;
   setAppInert(false);
-  try {
-    sessionStorage.removeItem(LOCK_KEY);
-  } catch {
-    /* تجاهل */
-  }
+  removeSessionValue(LOCK_KEY);
   request.onSuccess?.();
   if (request.user && request.mode !== 'bio') toast(`مرحبًا، ${request.user.name}`);
 }
@@ -4358,54 +4661,67 @@ function completeUnlock(request) {
 function logout() {
   const user = currentUser();
   closeDrawer();
-  if (!user) return;
-  if (user.pinHash) {
-    try {
-      sessionStorage.setItem(LOCK_KEY, user.id);
-    } catch {
-      /* تجاهل */
-    }
-    askPin(user, 'lock', null, 'تم تسجيل الخروج');
-    return;
-  }
-  renderUserPick(true);
-  $('#userDialog')?.showModal();
-  toast('تم تسجيل الخروج — اختر المستخدم للدخول');
+  removeSessionValue(SESSION_KEY);
+  removeSessionValue(ADMIN_SESSION_KEY);
+  removeSessionValue(LOCK_KEY);
+  usersState.currentId = '';
+  saveUsers();
+  applyPermissions();
+  openGate('login', {
+    message: user ? `تم تسجيل الخروج من حساب ${user.name} — اختر حسابك للدخول` : '',
+  });
 }
 
 function lockApp() {
   const user = currentUser();
-  if (!user) return;
-  if (!user.pinHash) {
-    toast('عيّن رقمًا سريًا لهذا المستخدم من الإعدادات أولًا');
+  if (!user) {
+    openGate('login');
     return;
   }
-  try {
-    sessionStorage.setItem(LOCK_KEY, user.id);
-  } catch {
-    /* تجاهل */
+  removeSessionValue(SESSION_KEY);
+  removeSessionValue(ADMIN_SESSION_KEY);
+  if (!user.pinHash) {
+    openGate('login', { message: 'هذا الحساب بلا رقم سري — عيّنه من الإعدادات أولًا' });
+    return;
   }
-  askPin(user, 'lock', null);
+  setSessionValue(LOCK_KEY, user.id);
+  openGate('lock', { user });
 }
 
 function restoreLock() {
-  let lockedId = '';
-  try {
-    lockedId = sessionStorage.getItem(LOCK_KEY) || '';
-  } catch {
-    lockedId = '';
-  }
-  const user = usersState.users.find((item) => item.id === (lockedId || usersState.currentId) && item.active);
-  if (!user) return;
-  if (user.pinHash === LEGACY_DEFAULT_PIN_HASH) {
-    askPin(user, 'setup', null, 'عيّن رقمًا سريًا جديدًا — أُلغي الرقم الافتراضي');
+  const sessionUser = usersState.users.find((item) => item.id === sessionValue(SESSION_KEY) && item.active);
+  if (sessionUser && isAdminRecord(sessionUser)) {
+    removeSessionValue(ADMIN_SESSION_KEY);
+    removeSessionValue(SESSION_KEY);
+    usersState.currentId = '';
+    saveUsers();
+    applyPermissions();
+    openGate('admin', { user: ensureAdminUser() });
     return;
   }
-  if (!user.pinHash) {
-    askPin(user, 'setup', null, 'أنشئ رقمًا سريًا لحماية النظام');
+  if (sessionUser) {
+    usersState.currentId = sessionUser.id;
+    saveUsers();
+    applyPermissions();
     return;
   }
-  askPin(user, 'lock', null);
+
+  const lockedId = sessionValue(LOCK_KEY);
+  const lockedUser = usersState.users.find((item) => item.id === lockedId && item.active);
+  removeSessionValue(SESSION_KEY);
+  removeSessionValue(ADMIN_SESSION_KEY);
+  usersState.currentId = '';
+  saveUsers();
+  applyPermissions();
+  if (lockedUser) {
+    if (isAdminRecord(lockedUser)) {
+      openGate('admin', { user: ensureAdminUser(), message: 'أدخل الرقم السري الإداري للمتابعة' });
+      return;
+    }
+    openGate('lock', { user: lockedUser });
+    return;
+  }
+  openGate('login');
 }
 
 function wireUsers() {
@@ -4429,7 +4745,7 @@ function wireUsers() {
     }
     $('#userDialog')?.close();
     if (user.pinHash) {
-      askPin(user, 'switch', () => switchUser(user.id));
+      askPin(user, 'switch', () => startSession(user));
       return;
     }
     switchUser(user.id);
@@ -4452,7 +4768,7 @@ function wireUsers() {
   $('#lockUnlock')?.addEventListener('click', submitPin);
   $('#lockBio')?.addEventListener('click', unlockWithBio);
   $('#lockCancel')?.addEventListener('click', cancelLock);
-  ['#lockPin', '#lockPin2'].forEach((selector) => {
+  ['#lockPin', '#lockPin2', '#lockName'].forEach((selector) => {
     $(selector)?.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') {
         event.preventDefault();
@@ -4460,22 +4776,34 @@ function wireUsers() {
       }
     });
   });
-  $('#lockSwitch')?.addEventListener('click', () => {
-    const screen = $('#lockScreen');
-    if (screen) screen.hidden = true;
-    lockRequest = null;
-    try {
-      sessionStorage.removeItem(LOCK_KEY);
-    } catch {
-      /* تجاهل */
+
+  $('#lockUsers')?.addEventListener('click', (event) => {
+    const option = event.target.closest('[data-lock-user]');
+    if (!option) return;
+    const user = usersState.users.find((item) => item.id === option.dataset.lockUser);
+    if (!user) return;
+    if (!user.pinHash) {
+      openGate('setup', { user, message: 'أنشئ رقمًا سريًا لحسابك أولًا', onCancel: () => openGate('login') });
+      return;
     }
-    renderUserPick(true);
-    $('#userDialog')?.showModal();
+    lockRequest = { ...lockRequest, mode: 'login', user };
+    lockNotice = '';
+    lockErrorText = '';
+    renderLockScreen();
+  });
+
+  $('#lockCreate')?.addEventListener('click', () => openGate('create'));
+  $('#lockAdmin')?.addEventListener('click', () => openGate('admin', { user: ensureAdminUser() }));
+  $('#lockBack')?.addEventListener('click', () => openGate('login'));
+
+  $('#lockSwitch')?.addEventListener('click', () => {
+    removeSessionValue(LOCK_KEY);
+    openGate('login');
   });
 
   $('#btnAddUser')?.addEventListener('click', () => {
-    const user = normalizeUser({ id: uid(), name: `مستخدم ${usersState.users.length + 1}`, role: 'entry' });
-    user.perms = rolePerms('entry');
+    const user = normalizeUser({ id: uid(), name: `مستخدم ${usersState.users.length + 1}`, role: DEFAULT_ROLE });
+    user.perms = rolePerms(DEFAULT_ROLE);
     usersState.users.push(user);
     saveUsers();
     applyPermissions();
@@ -4507,11 +4835,16 @@ function wireUsers() {
     if (!user) return;
 
     if (event.target.classList.contains('user-pin')) {
+      if (isAdminRecord(user)) {
+        event.target.value = '';
+        toast('الرقم السري لمدير النظام مدمج في التطبيق ولا يمكن تغييره من هنا');
+        return;
+      }
       const value = event.target.value.trim();
       event.target.value = '';
       if (!value) return;
-      if (value.length < 4) {
-        toast('الرقم السري 4 أحرف على الأقل');
+      if (value.length < PIN_MIN) {
+        toast(`الرقم السري ${PIN_MIN} أحرف على الأقل`);
         return;
       }
       user.pinSalt = randomSalt();
@@ -4525,22 +4858,16 @@ function wireUsers() {
 
     if (event.target.classList.contains('user-role')) {
       const next = event.target.value;
-      const adminView = isAdminUser();
+      if (isAdminRecord(user) || next === 'admin') {
+        event.target.value = user.role;
+        toast('دور «مدير النظام» ثابت ولا يمكن منحه أو تغييره من هنا');
+        return;
+      }
       if (!ROLES[next]) {
         event.target.value = user.role;
         return;
       }
-      if (!adminView && (user.role === 'admin' || next === 'admin')) {
-        event.target.value = user.role;
-        toast('تعديل حساب المدير أو منح دور «مدير» للمدير فقط');
-        return;
-      }
-      if (user.role === 'admin' && next !== 'admin' && !otherActiveAdmins(user.id)) {
-        event.target.value = user.role;
-        toast('يجب أن يبقى مدير واحد على الأقل');
-        return;
-      }
-      const keepAdmin = adminView ? {} : adminPermsOf(user);
+      const keepAdmin = isAdminUser() ? {} : adminPermsOf(user);
       user.role = next;
       user.perms = { ...rolePerms(next), ...keepAdmin };
       saveUsers();
@@ -4549,17 +4876,15 @@ function wireUsers() {
     }
 
     if (event.target.classList.contains('user-active')) {
-      if (!event.target.checked) {
-        if (user.id === usersState.currentId) {
-          event.target.checked = true;
-          toast('لا يمكن تعطيل المستخدم الحالي — بدّل المستخدم أولًا');
-          return;
-        }
-        if (user.role === 'admin' && !otherActiveAdmins(user.id)) {
-          event.target.checked = true;
-          toast('يجب أن يبقى مدير نشط واحد على الأقل');
-          return;
-        }
+      if (isAdminRecord(user)) {
+        event.target.checked = true;
+        toast('حساب مدير النظام لا يمكن تعطيله');
+        return;
+      }
+      if (!event.target.checked && user.id === usersState.currentId) {
+        event.target.checked = true;
+        toast('لا يمكن تعطيل المستخدم الحالي — بدّل المستخدم أولًا');
+        return;
       }
       user.active = event.target.checked;
       saveUsers();
@@ -4569,6 +4894,11 @@ function wireUsers() {
 
     const perm = event.target.dataset?.perm;
     if (perm) {
+      if (isAdminRecord(user)) {
+        event.target.checked = Boolean(user.perms[perm]);
+        toast('صلاحيات مدير النظام ثابتة');
+        return;
+      }
       if (!isAdminUser() && PERMS[perm]?.group === ADMIN_GROUP) {
         event.target.checked = Boolean(user.perms[perm]);
         toast('صلاحيات الإدارة يحددها المدير فقط');
@@ -4621,6 +4951,10 @@ function wireUsers() {
       const card = clearPin.closest('.user-card');
       const user = card && usersState.users.find((item) => item.id === card.dataset.id);
       if (!user) return;
+      if (isAdminRecord(user)) {
+        toast('الرقم السري لمدير النظام مدمج في التطبيق ولا يمكن حذفه');
+        return;
+      }
       user.pinHash = '';
       user.pinSalt = '';
       delete user.bio;
@@ -4675,6 +5009,10 @@ function wireUsers() {
       const card = reset.closest('.user-card');
       const user = card && usersState.users.find((item) => item.id === card.dataset.id);
       if (!user) return;
+      if (isAdminRecord(user)) {
+        toast('صلاحيات مدير النظام ثابتة');
+        return;
+      }
       const keepAdmin = isAdminUser() ? {} : adminPermsOf(user);
       user.perms = { ...rolePerms(user.role), ...keepAdmin };
       saveUsers();
@@ -4688,6 +5026,10 @@ function wireUsers() {
     const card = button.closest('.user-card');
     const user = card && usersState.users.find((item) => item.id === card.dataset.id);
     if (!user) return;
+    if (isAdminRecord(user)) {
+      toast('حساب مدير النظام محمي ولا يمكن حذفه');
+      return;
+    }
     if (!isAdminUser() && user.role === 'admin') {
       toast('حذف حساب المدير للمدير فقط');
       return;
