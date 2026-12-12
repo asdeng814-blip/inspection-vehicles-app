@@ -1108,6 +1108,16 @@ function washWorkersText(record) {
   return washWorkersOf(record).join('، ');
 }
 
+function washMultiOf(record, field) {
+  const value = record?.[field];
+  if (Array.isArray(value)) return value.map((item) => String(item || '').trim()).filter(Boolean);
+  return value ? [String(value).trim()].filter(Boolean) : [];
+}
+
+function washMultiText(record, field) {
+  return washMultiOf(record, field).join('، ');
+}
+
 function renderWashTypeDraft() {
   $$('#washTypes .wash-type').forEach((button) => {
     const on = state.washTypeDraft.has(button.dataset.washType);
@@ -1140,6 +1150,8 @@ function resetWashForm() {
   const form = $('#washForm');
   if (!form) return;
   form.reset();
+  $$('#washOps input, #washDept input').forEach((input) => { input.checked = false; });
+  renderWashMultiAll([]);
   state.editingWashId = null;
   $('#washEditBadge').hidden = true;
   $('#washCancelEdit').hidden = true;
@@ -1162,10 +1174,8 @@ function setWashEditing(record) {
   $('#washCancelEdit').hidden = false;
   $('#washFormTitle').textContent = 'تعديل سجل غسيل';
   $('#washSave').textContent = 'حفظ التعديلات';
-  renderWashSelects(record);
+  renderWashMultiAll(record);
   form.plate.value = record.plate || '';
-  form.operations.value = record.operations || '';
-  form.storage.value = record.storage || '';
   const workers = washWorkersOf(record);
   ['washWorker1', 'washWorker2', 'washWorker3', 'washWorker4'].forEach((id, index) => {
     const input = $(`#${id}`);
@@ -1218,8 +1228,8 @@ async function saveWash(event) {
     type,
     typeName: categoryOf(type)?.name || '',
     washTypes: WASH_TYPES.map((type) => type.key).filter((key) => state.washTypeDraft.has(key)),
-    operations: form.operations.value.trim(),
-    storage: form.storage.value.trim(),
+    operations: $$('#washOps input:checked').map((input) => input.value),
+    storage: $$('#washDept input:checked').map((input) => input.value),
     workers,
     notes: form.notes.value.trim(),
     washTime: time.toISOString(),
@@ -1245,25 +1255,25 @@ function uniqueWashValues(values) {
   return [...new Set(values.map((value) => String(value || '').trim()).filter(Boolean))];
 }
 
-function washSelectValues(field) {
-  const previous = state.wash.map((record) => record[field]);
+function washMultiValues(field) {
+  const previous = state.wash.flatMap((record) => washMultiOf(record, field));
   const people = usersState.users.filter((user) => user.active).map((user) => user.name);
   return uniqueWashValues([...previous, ...people]);
 }
 
-function fillWashSelect(selector, preferred) {
-  const select = $(selector);
-  if (!select) return;
-  const field = selector === '#washOps' ? 'operations' : 'storage';
-  const value = preferred ?? select.value;
-  const values = uniqueWashValues([...washSelectValues(field), value]);
-  select.innerHTML = `<option value="">— اختر —</option>${values.map((item) => `<option value="${esc(item)}">${esc(item)}</option>`).join('')}`;
-  select.value = value && values.includes(value) ? value : '';
+function renderWashMulti(field, selected = null) {
+  const host = $(field === 'operations' ? '#washOps' : '#washDept');
+  if (!host) return;
+  const current = selected ?? [...host.querySelectorAll('input:checked')].map((input) => input.value);
+  const values = uniqueWashValues([...washMultiValues(field), ...current]);
+  host.innerHTML = values.length
+    ? values.map((value) => `<label class="wash-check"><input type="checkbox" value="${esc(value)}"${current.includes(value) ? ' checked' : ''}><span>${esc(value)}</span></label>`).join('')
+    : '<span class="wash-checks-empty">لا توجد خيارات</span>';
 }
 
-function renderWashSelects(record = null) {
-  fillWashSelect('#washOps', record ? record.operations : undefined);
-  fillWashSelect('#washDept', record ? record.storage : undefined);
+function renderWashMultiAll(record = null) {
+  renderWashMulti('operations', record ? washMultiOf(record, 'operations') : undefined);
+  renderWashMulti('storage', record ? washMultiOf(record, 'storage') : undefined);
 }
 
 function startWashClock() {
@@ -1309,7 +1319,7 @@ function filteredWash() {
     if (from && key < from) return false;
     if (to && key > to) return false;
     if (!term) return true;
-    return [record.plate, record.operations, record.storage, washWorkersText(record), record.notes, washTypesText(record), categoryName(record)]
+    return [record.plate, washMultiText(record, 'operations'), washMultiText(record, 'storage'), washWorkersText(record), record.notes, washTypesText(record), categoryName(record)]
       .some((value) => String(value || '').toLowerCase().includes(term));
   });
 }
@@ -1394,8 +1404,8 @@ function renderWash() {
         <td class="num" data-label="م">${index + 1}</td>
         <td class="plate" data-label="رقم الحافلة" title="${esc(record.plate)}">${esc(record.plate)}</td>
         <td data-label="نوع الغسيل">${washTypeBadges(record)}</td>
-        <td data-label="إدارة التشغيل">${esc(record.operations || '—')}</td>
-        <td data-label="إدارة التخزين">${esc(record.storage || '—')}</td>
+        <td data-label="إدارة التشغيل">${esc(washMultiText(record, 'operations') || '—')}</td>
+        <td data-label="إدارة التخزين">${esc(washMultiText(record, 'storage') || '—')}</td>
         <td data-label="القائم بالمهام">${esc(washWorkersText(record) || '—')}</td>
         <td class="notes" data-label="الملاحظات" title="${esc(notes)}">${notes ? esc(notes) : '—'}</td>
         <td class="date" data-label="وقت الغسيل" title="${time}${record.user ? ` — أدخله: ${esc(record.user)}` : ''}"><span dir="ltr">${time}</span></td>
@@ -1414,7 +1424,7 @@ function renderWash() {
 
   $('#washEmptyState').hidden = rows.length > 0;
   $('#washTable').hidden = rows.length === 0;
-  renderWashSelects();
+  renderWashMultiAll();
 }
 
 function setView(view) {
@@ -1836,8 +1846,8 @@ function washSheet(rows) {
       index + 1,
       record.plate,
       washTypesText(record),
-      record.operations || '',
-      record.storage || '',
+      washMultiText(record, 'operations'),
+      washMultiText(record, 'storage'),
       washWorkersText(record),
       record.notes || '',
       xlsxDate(record.washTime),
@@ -2159,8 +2169,8 @@ function buildWashReport(rows, meta) {
       <td class="num">${index + 1}</td>
       <td class="plate">${esc(record.plate)}</td>
       <td>${esc(washTypesText(record) || '—')}</td>
-      <td>${esc(record.operations || '—')}</td>
-      <td>${esc(record.storage || '—')}</td>
+      <td>${esc(washMultiText(record, 'operations') || '—')}</td>
+      <td>${esc(washMultiText(record, 'storage') || '—')}</td>
       <td>${esc(washWorkersText(record) || '—')}</td>
       <td>${esc(record.notes || '—')}</td>
       <td class="num" dir="ltr">${formatDateTime(record.washTime)}</td>

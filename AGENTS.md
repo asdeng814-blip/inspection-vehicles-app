@@ -25,7 +25,7 @@ cd /workspace/project && python3 -m http.server 12000 --bind 0.0.0.0 &
 - `inspections` (بيان الحافلات): `{id, visitId?, type, typeName, plate, driver, date, liters, dieselOdometer, items{key:ok|note|bad}, itemNotes{key}, itemPhotos{key:[photo]}, notes, photos[]}`.
 - `photos`: `{id, blob, name, createdAt}` — الصور تُشار إليها بالمعرّف مع `thumb` (dataURL) داخل السجل.
 - `vehicles` (المركبات): `{id, plate, plateKey, type, typeName, driver, notes, createdAt, updatedAt}`.
-- `wash` (متابعة الغسيل): `{id, plate, plateKey, type, typeName, washTypes[], operations, storage, workers[], notes, washTime, user, createdAt, updatedAt}`. السجلات القديمة قد تحمل `washing` نصيًا بدل `workers` ويُقرأ كاحتياط (`washWorkersOf`).
+- `wash` (متابعة الغسيل): `{id, plate, plateKey, type, typeName, washTypes[], operations[], storage[], workers[], notes, washTime, user, createdAt, updatedAt}`. السجلات القديمة قد تحمل `washing` نصيًا بدل `workers`، و`operations`/`storage` نصًا بدل مصفوفة؛ تُقرأ جميعها كاحتياط (`washWorkersOf` و`washMultiOf`).
 - `settings` في localStorage بمفتاح `diesel.settings.v2` (ترحيل تلقائي من `v1`).
 
 ## التبويبات
@@ -64,9 +64,9 @@ cd /workspace/project && python3 -m http.server 12000 --bind 0.0.0.0 &
 ## متابعة الغسيل
 وحدة خامسة `#viewWash` (تبويب «متابعة الغسيل» بجوار «بيان الحافلات»): شاشة إدخال ثم جدول النتائج أسفلها بالأعمدة: م، رقم الحافلة، نوع الغسيل، إدارة التشغيل، إدارة التخزين، القائم بالمهام، الملاحظات، وقت الغسيل.
 - التخزين في مخزن IndexedDB جديد `wash` (`DB_VERSION = 4`)؛ السجل يحمل `type`/`typeName` المشتقين من اللوحة (`derivedType`) و`washTypes` (خارجي/داخلي/المقاعد/الستائر/خزان المياه/الحمام) و`user`/`updatedBy`، ويُستدعى `upsertVehicle` بعد الحفظ فتضاف الحافلة إلى قائمة المركبات تلقائيًا.
-- النموذج `#washForm`: `#washPlate` (مع `#washTypeNote`)، `#washOps` (قائمة اختيار إدارة التشغيل)، `#washDept` (قائمة اختيار إدارة التخزين)، `#washWorker1..4` (القائم بالمهام، أربعة حقول متراصة لاحتمال أكثر من شخص)، `#washTime` (datetime-local تلقائي + زر `#washNow` + شارة `#washTimeHint`)، `#washTypes` (أزرار تبديل `external`/`internal`/`seats`/`curtains`/`waterTank`/`bathroom`)، `#washNotes`. الحفظ `saveWash` يتحقق من `can('add')` أو `can('edit')`، والتعديل `setWashEditing`، والتفريغ `resetWashForm`.
+- النموذج `#washForm`: `#washPlate` (مع `#washTypeNote`)، `#washOps` (مجموعة Checkbox إدارة التشغيل)، `#washDept` (مجموعة Checkbox إدارة التخزين)، `#washWorker1..4` (القائم بالمهام، أربعة حقول متراصة لاحتمال أكثر من شخص)، `#washTime` (datetime-local تلقائي + زر `#washNow` + شارة `#washTimeHint`)، `#washTypes` (أزرار تبديل `external`/`internal`/`seats`/`curtains`/`waterTank`/`bathroom`)، `#washNotes`. الحفظ `saveWash` يتحقق من `can('add')` أو `can('edit')`، والتعديل `setWashEditing`، والتفريغ `resetWashForm`.
 - وقت الغسيل تلقائي: `state.washTimeManual` و`startWashClock()` يحدّثان الحقل كل 30 ثانية ما لم يعدّله المستخدم؛ عند الحفظ يُستخدم الوقت الحالي إن كان تلقائيًا، ووقت الحقل إن عُدّل. زر «الآن» يعيده تلقائيًا، واختيار وقت من الحقل يحوّل الشارة إلى «يدوي».
-- إدارة التشغيل وإدارة التخزين قائمتان منسدلتان (`select`) تُملآن من القيم السابقة وأسماء المستخدمين النشطين عبر `renderWashSelects`، بلا شرائح مستخدمين ظاهرة على الشاشة. القائم بالمهام أربعة حقول نصية متراصة تُحفظ في `workers[]` وتُعرض مجمّعة بفاصل «،» (`washWorkersText`)، وتُبحث أيضًا. السجلات القديمة التي تحمل `washing` تُقرأ كاحتياط.
+- إدارة التشغيل وإدارة التخزين مجموعتا Checkbox (`#washOps`/`#washDept`) تُملآن من القيم السابقة وأسماء المستخدمين النشطين عبر `renderWashMultiAll`، ويمكن اختيار أكثر من قيمة؛ تُحفظ في `operations[]`/`storage[]` وتُعرض مجمّعة بفاصل «،» (`washMultiText`). القائم بالمهام أربعة حقول نصية متراصة تُحفظ في `workers[]` وتُعرض مجمّعة بفاصل «،» (`washWorkersText`)، وتُبحث أيضًا. السجلات القديمة التي تحمل `washing` أو `operations`/`storage` نصًا تُقرأ كاحتياط.
 - الجدول `#washBody` بأزرار `wedit`/`wdelete` (محجوبة بـCSS حسب صلاحيتي `edit`/`delete`)، والبحث/التاريخ من `.filterbar` عبر `filteredWash()` (يشمل نوع الغسيل والإدارات)؛ يُخفى `#gType` في هذا التبويب وتُصفَّر `type/status/item` عند الدخول.
 - التصدير: `washSheet` لـExcel (مع عمود المستخدم) و`buildWashReport` لـPDF بنفس الأعمدة، ويُضاف `wash` إلى `VIEW_EXPORT` و`exportViewExcel` و`exportPdf` و`exportExcel`. النسخ الاحتياطي/الاستعادة يشملان `payload.wash`.
 - `pdfShell` يقبل الآن `dense` (افتراضيًا حسب عدد بنود الفحص) ويمرّره تقرير الغسيل بـ`false` لأن أعمدته قليلة.
@@ -109,7 +109,7 @@ cd /workspace/project && python3 -m http.server 12000 --bind 0.0.0.0 &
 
 ## الشعار
 - الشعار ثابت: `<img id="brandLogo" src="icons/nogr-logo.png">` داخل `.logo.has-img` في الترويسة (ملف العلامة بخلفية شفافة مقصوصة، 210×101، ارتفاع 44px على الكمبيوتر و36px تحت 400px). لا يوجد أي تعديل للشعار من داخل التطبيق، ولا يُقرأ أي مفتاح شعار من التخزين.
-- أيقونات التثبيت (`icons/icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`) مولَّدة من نفس الشعار على خلفية بيضاء (الشعار 78% من الضلع الأطول، و55% للـ maskable)، و`sw.js` (VERSION=`v30`) يخزّن `icons/nogr-logo.png` ضمن SHELL ليعمل الشعار دون إنترنت.
+- أيقونات التثبيت (`icons/icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`) مولَّدة من نفس الشعار على خلفية بيضاء (الشعار 78% من الضلع الأطول، و55% للـ maskable)، و`sw.js` (VERSION=`v31`) يخزّن `icons/nogr-logo.png` ضمن SHELL ليعمل الشعار دون إنترنت.
 
 ## PWA والتثبيت
 - `manifest.webmanifest`: `display: standalone`، `dir: rtl`، `start_url: ./`، اختصارات تفتح تبويبًا مباشرة عبر `?view=fleet|visit|diesel|buses` (يقرأها `init` قبل `setView`).
@@ -129,7 +129,7 @@ cd /workspace/project && python3 -m http.server 12000 --bind 0.0.0.0 &
 
 ## الاختبارات
 Playwright + Python (ثبّتها بعد أي إعادة تشغيل للبيئة: `pip install playwright openpyxl pymupdf && python -m playwright install chromium`).
-ملفات الاختبار في `/tmp` (test7 للجولة، test8 للتعديل/النسخ الاحتياطي/الحذف، test_reg للوحدات القديمة، test_auth_gate لبوابة الدخول ومدير النظام، test_wash_new لمتابعة الغسيل) — شغّلها من جذر المشروع.
+ملفات الاختبار في `/tmp` (test7 للجولة، test8 للتعديل/النسخ الاحتياطي/الحذف، test_reg للوحدات القديمة، test_auth_gate لبوابة الدخول ومدير النظام، test_wash_checkboxes لمتابعة الغسيل) — شغّلها من جذر المشروع.
 
 ## تنبيهات
 - الصور تُحفظ في IndexedDB؛ النسخ الاحتياطي JSON يتضمنها (بما فيها صور الأجزاء).

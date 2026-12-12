@@ -489,6 +489,12 @@ input[type=number]{font-variant-numeric:tabular-nums}
 .wash-type.is-on .wt-box svg{opacity:1}
 .worker-list{display:flex;flex-direction:column;gap:6px}
 .worker-list input{min-height:36px;padding:7px 10px;font-size:13px}
+.wash-checks{display:flex;flex-wrap:wrap;gap:6px;min-height:42px;max-height:116px;overflow:auto;padding:6px 8px;border:1px solid var(--line-2);border-radius:10px;background:#fff}
+.wash-check{display:inline-flex;align-items:center;gap:5px;max-width:100%;font-size:11.5px;color:#334155;background:#f8fafc;border:1px solid var(--line);border-radius:999px;padding:4px 9px;cursor:pointer}
+.wash-check span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wash-check input{width:14px;height:14px;accent-color:var(--brand);margin:0}
+.wash-check:has(input:checked){background:var(--brand-soft);border-color:#9fd8cf;color:var(--brand-2);font-weight:700}
+.wash-checks-empty{font-size:11.5px;color:var(--muted);padding:6px 2px}
 .time-row{display:flex;align-items:center;gap:6px}
 .time-row input[type="datetime-local"]{flex:1 1 auto;min-width:0}
 .time-row .btn{flex:0 0 auto;min-height:38px;white-space:nowrap}
