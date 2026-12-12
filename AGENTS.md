@@ -40,7 +40,7 @@ cd /workspace/project && python3 -m http.server 12000 --bind 0.0.0.0 &
 - `inspectionNoteText(record)` تدمج الملاحظات العامة مع ملاحظات الأجزاء.
 - الحقلان المشتركان في الشاشات الثلاث (`#visitLiters`/`#liters`/`#inspLiters` و`#visitOdometer`/`#odometer`/`#inspOdometer`) بنفس التسمية «كمية الديزل (لتر)» و«قراءة العداد (كم)». بيان الحافلات يحفظ `liters`، والجولات تنسخ كمية الديزل والعداد إلى سجل البيان (`saveVisit`)، ويُعرضان في جدول البيان وعمودي التصدير و`buildBusesReport`. كمية الديزل في بيان الحافلات لا تُضاف تلقائيًا إلى جرد الديزل (تبقى لقطة البيان فقط).
 - حقلان اختياريان في «بيان الحافلات»: `#inspFormExpiry` «موعد انتهاء الاستمارة» و`#inspInspectionExpiry` «موعد انتهاء الفحص الدوري» (`type=date`). يُخزَّنان ISO عند منتصف النهار المحلي في `formExpiry`/`inspectionExpiry` (أو `null`) عبر `dateOnlyIso`، ويُعاد تحميلهما في التعديل عبر `dateInputValue`، ويظهران في جدول البيان بعمودين بعد «قراءة العداد» وفي تصدير Excel بعمودين بنمط تاريخ `dd/mm/yyyy` بلا وقت (`xlsxDateOnly` + `cellXfs` رقم 4)، ويُضافان إلى خلية «ملاحظات» في `buildBusesReport`. السجلات القديمة بلا الحقلين تعرض «—». الجولة التي تنشئ بيانًا لا تملأهما.
-- نموذج «بيان الحافلات» (`#partsGrid`) يدعم ملاحظة لكل بند: حالة المسودة في `inspectionDraft` (`status`, `notes`, `openKey`) و`buildPartsGrid()` تعيد الرسم، فيظهر `input.part-note` للبند المفتوح فقط ويختفي عند اختيار بند آخر (`.part.is-open`)، ويُحفظ في `record.itemNotes` عبر `inspectionItemNotes()`. `setInspEditing(record)` تستدعي `resetInspectionDraft(record)` وتعيد البناء، واختيار «سليم» يحذف ملاحظة البند. النقر على الحالة المختارة نفسها يفتح/يغلق الحقل (لأن `change` لا يُطلق عند إعادة اختيار نفس القيمة).
+- نموذج «بيان الحافلات» (`#partsGrid`) يدعم ملاحظة وصورًا لكل بند: حالة المسودة في `inspectionDraft` (`status`, `notes`, `photos`, `openKey`) و`buildPartsGrid()` تعيد الرسم، فيظهر `input.part-note` و`.part-photos` وزر «إضافة صور» للبند المفتوح فقط ويختفي عند اختيار بند آخر (`.part.is-open`)، ويُحفظ النص في `record.itemNotes` عبر `inspectionItemNotes()`. `addInspectionPartPhotos()` تضيف حتى `MAX_INSPECTION_PHOTOS = 6` صور للبند (اختيار متعدد أو التقاط متكرر)، وتُحفظ في `record.itemPhotos[key]` عبر `persistPhotos`، وتُحمّل عند التعديل في `resetInspectionDraft(record)`، ويحذف اختيار «سليم» ملاحظة البند وصوره (من المسودة والـIndexedDB). `setInspEditing(record)` تستدعي `resetInspectionDraft(record)` وتعيد البناء. النقر على الحالة المختارة نفسها يفتح/يغلق الحقل (لأن `change` لا يُطلق عند إعادة اختيار نفس القيمة).
 
 ## بنود الفحص
 `INSPECTION_ITEMS` (21 بندًا) هي المصدر الوحيد لبنود الفحص، بترتيب بيان الفحص:
@@ -112,7 +112,7 @@ cd /workspace/project && python3 -m http.server 12000 --bind 0.0.0.0 &
 
 ## الشعار
 - الشعار ثابت: `<img id="brandLogo" src="icons/nogr-logo.png">` داخل `.logo.has-img` في الترويسة (ملف العلامة بخلفية شفافة مقصوصة، 210×101، ارتفاع 44px على الكمبيوتر و36px تحت 400px). لا يوجد أي تعديل للشعار من داخل التطبيق، ولا يُقرأ أي مفتاح شعار من التخزين.
-- أيقونات التثبيت (`icons/icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`) مولَّدة من نفس الشعار على خلفية بيضاء (الشعار 78% من الضلع الأطول، و55% للـ maskable)، و`sw.js` (VERSION=`v37`) يخزّن `icons/nogr-logo.png` ضمن SHELL ليعمل الشعار دون إنترنت.
+- أيقونات التثبيت (`icons/icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`) مولَّدة من نفس الشعار على خلفية بيضاء (الشعار 78% من الضلع الأطول، و55% للـ maskable)، و`sw.js` (VERSION=`v39`) يخزّن `icons/nogr-logo.png` ضمن SHELL ليعمل الشعار دون إنترنت.
 
 ## PWA والتثبيت
 - `manifest.webmanifest`: `display: standalone`، `dir: rtl`، `start_url: ./`، اختصارات تفتح تبويبًا مباشرة عبر `?view=fleet|visit|diesel|buses` (يقرأها `init` قبل `setView`).
@@ -132,7 +132,7 @@ cd /workspace/project && python3 -m http.server 12000 --bind 0.0.0.0 &
 
 ## الاختبارات
 Playwright + Python (ثبّتها بعد أي إعادة تشغيل للبيئة: `pip install playwright openpyxl pymupdf && python -m playwright install chromium`).
-ملفات الاختبار في `/tmp` (test7 للجولة، test8 للتعديل/النسخ الاحتياطي/الحذف، test_reg للوحدات القديمة، test_auth_gate لبوابة الدخول ومدير النظام، test_wash_single_checks لمتابعة الغسيل، test_fleet_import_dialog لنافذة إضافة المركبات، test_user_creation لصلاحية إنشاء الحسابات، test_login_account_list لشاشة اختيار الحسابات، test_public_signup للتسجيل العام من البوابة، test_support لقائمة الدعم الفني وروابط واتساب، test_inspection_expiry لحقلي انتهاء الاستمارة والفحص الدوري) — شغّلها من جذر المشروع.
+ملفات الاختبار في `/tmp` (test7 للجولة، test8 للتعديل/النسخ الاحتياطي/الحذف، test_reg للوحدات القديمة، test_auth_gate لبوابة الدخول ومدير النظام، test_wash_single_checks لمتابعة الغسيل، test_fleet_import_dialog لنافذة إضافة المركبات، test_user_creation لصلاحية إنشاء الحسابات، test_login_account_list لشاشة اختيار الحسابات، test_public_signup للتسجيل العام من البوابة، test_support لقائمة الدعم الفني وروابط واتساب، test_inspection_expiry لحقلي انتهاء الاستمارة والفحص الدوري، test_inspection_multi_photos لصور البنود المتعددة) — شغّلها من جذر المشروع.
 
 ## تنبيهات
 - الصور تُحفظ في IndexedDB؛ النسخ الاحتياطي JSON يتضمنها (بما فيها صور الأجزاء).

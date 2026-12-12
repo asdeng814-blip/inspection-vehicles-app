@@ -933,17 +933,21 @@ const ITEM_STATUS = {
   bad: { label: 'تالف', cls: 'st-bad' },
 };
 
-const inspectionDraft = { status: {}, notes: {}, openKey: null };
+const MAX_INSPECTION_PHOTOS = 6;
+const inspectionDraft = { status: {}, notes: {}, photos: {}, openKey: null };
 
 function resetInspectionDraft(record) {
   inspectionDraft.status = {};
   inspectionDraft.notes = {};
+  inspectionDraft.photos = {};
   inspectionDraft.openKey = null;
   INSPECTION_ITEMS.forEach((item) => {
     const status = record?.items?.[item.key];
     inspectionDraft.status[item.key] = ITEM_STATUS[status] ? status : 'ok';
     const note = record?.itemNotes?.[item.key];
     if (note) inspectionDraft.notes[item.key] = note;
+    const photos = record?.itemPhotos?.[item.key];
+    if (photos?.length) inspectionDraft.photos[item.key] = photos.map((photo) => ({ ...photo }));
   });
 }
 
@@ -960,6 +964,9 @@ function buildPartsGrid() {
   $('#partsGrid').innerHTML = INSPECTION_ITEMS.map((item) => {
     const status = inspectionDraft.status[item.key] || 'ok';
     const open = inspectionDraft.openKey === item.key && status !== 'ok';
+    const photos = inspectionDraft.photos[item.key] || [];
+    const thumbs = photos.map((photo, index) => `
+      <figure><img src="${photo.thumb}" alt=""><button class="del" type="button" data-index="${index}" aria-label="حذف الصورة">×</button></figure>`).join('');
     return `
     <div class="part${open ? ' is-open' : ''}" data-key="${item.key}">
       <span class="part-label">${item.label}</span>
@@ -967,9 +974,35 @@ function buildPartsGrid() {
         ${Object.entries(ITEM_STATUS).map(([value, meta]) => `
           <label><input type="radio" name="part-${item.key}" value="${value}"${status === value ? ' checked' : ''}><span>${meta.label}</span></label>`).join('')}
       </div>
-      ${open ? `<input class="part-note" type="text" maxlength="120" placeholder="ملاحظة على ${item.label}…" value="${esc(inspectionDraft.notes[item.key] || '')}" aria-label="ملاحظة ${item.label}">` : ''}
+      ${open ? `
+        <input class="part-note" type="text" maxlength="120" placeholder="ملاحظة على ${item.label}…" value="${esc(inspectionDraft.notes[item.key] || '')}" aria-label="ملاحظة ${item.label}">
+        <div class="part-photos">${thumbs}</div>
+        <div class="part-photo-actions">
+          <button class="btn ghost sm part-add" type="button"${photos.length >= MAX_INSPECTION_PHOTOS ? ' disabled' : ''}>إضافة صور</button>
+          <span class="muted part-photo-count">${photos.length} من ${MAX_INSPECTION_PHOTOS} صور</span>
+        </div>
+        <input class="part-file" type="file" accept="image/*" capture="environment" multiple hidden>
+      ` : ''}
     </div>`;
   }).join('');
+}
+
+async function addInspectionPartPhotos(key, fileList) {
+  const photos = inspectionDraft.photos[key] || (inspectionDraft.photos[key] = []);
+  const files = Array.from(fileList || []).filter((file) => file.type.startsWith('image/'));
+  for (const file of files) {
+    if (photos.length >= MAX_INSPECTION_PHOTOS) {
+      toast(`الحد الأقصى ${MAX_INSPECTION_PHOTOS} صور للبند`);
+      break;
+    }
+    try {
+      photos.push(await processImage(file));
+    } catch (error) {
+      console.error(error);
+      toast('تعذر معالجة الصورة');
+    }
+  }
+  buildPartsGrid();
 }
 
 function overallStatus(items) {
@@ -1071,19 +1104,23 @@ async function saveInspection(event) {
   };
   if (previous) record.updatedBy = currentUserName();
 
-  if (previous) {
-    record.visitId = previous.visitId;
-    record.itemPhotos = {};
-    for (const item of INSPECTION_ITEMS) {
-      if (items[item.key] === 'ok') {
-        if (previous.itemPhotos?.[item.key]?.length) await deletePhotos(previous.itemPhotos[item.key]);
-        continue;
-      }
-      if (previous.itemPhotos?.[item.key]?.length) record.itemPhotos[item.key] = previous.itemPhotos[item.key];
-    }
-  }
+  record.itemPhotos = {};
+  if (previous) record.visitId = previous.visitId;
 
   try {
+    for (const item of INSPECTION_ITEMS) {
+      const key = item.key;
+      const oldPhotos = previous?.itemPhotos?.[key] || [];
+      if (items[key] === 'ok') {
+        if (oldPhotos.length) await deletePhotos(oldPhotos);
+        continue;
+      }
+      const draftPhotos = inspectionDraft.photos[key] || [];
+      if (oldPhotos.length || draftPhotos.length) {
+        const saved = await persistPhotos(draftPhotos, oldPhotos);
+        if (saved.length) record.itemPhotos[key] = saved;
+      }
+    }
     record.photos = await persistPhotos(inspectionPhotos.photos, previous?.photos);
     await idb.put('inspections', record);
     resetInspectionForm();
@@ -2758,15 +2795,23 @@ function wireEvents() {
 
   // inspection form
   $('#inspectionForm').addEventListener('submit', saveInspection);
-  $('#partsGrid').addEventListener('change', (event) => {
+  $('#partsGrid').addEventListener('change', async (event) => {
     const part = event.target.closest('.part');
-    if (!part || !event.target.name?.startsWith('part-')) return;
+    if (!part) return;
     const key = part.dataset.key;
+    if (event.target.classList.contains('part-file')) {
+      const files = Array.from(event.target.files || []);
+      event.target.value = '';
+      await addInspectionPartPhotos(key, files);
+      return;
+    }
+    if (!event.target.name?.startsWith('part-')) return;
     const value = event.target.value;
     if (!ITEM_STATUS[value]) return;
     inspectionDraft.status[key] = value;
     if (value === 'ok') {
       delete inspectionDraft.notes[key];
+      delete inspectionDraft.photos[key];
       if (inspectionDraft.openKey === key) inspectionDraft.openKey = null;
     } else {
       inspectionDraft.openKey = key;
@@ -2778,11 +2823,23 @@ function wireEvents() {
   });
   $('#partsGrid').addEventListener('click', (event) => {
     const part = event.target.closest('.part');
+    if (!part) return;
+    const key = part.dataset.key;
+    if (event.target.closest('.part-add')) {
+      part.querySelector('.part-file')?.click();
+      return;
+    }
+    const remove = event.target.closest('.part-photos .del');
+    if (remove) {
+      inspectionDraft.photos[key]?.splice(Number(remove.dataset.index), 1);
+      buildPartsGrid();
+      return;
+    }
     const label = event.target.closest('.segmented label');
-    if (!part || !label) return;
+    if (!label) return;
     const value = label.querySelector('input')?.value;
-    if (!value || value === 'ok' || inspectionDraft.status[part.dataset.key] !== value) return;
-    inspectionDraft.openKey = inspectionDraft.openKey === part.dataset.key ? null : part.dataset.key;
+    if (!value || value === 'ok' || inspectionDraft.status[key] !== value) return;
+    inspectionDraft.openKey = inspectionDraft.openKey === key ? null : key;
     buildPartsGrid();
   });
   $('#partsGrid').addEventListener('input', (event) => {
