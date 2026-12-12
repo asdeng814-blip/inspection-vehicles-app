@@ -1343,3 +1343,9 @@ body.drawer-open{overflow:hidden}
 }
 
 .data-table th.th-expiry{white-space:normal;font-size:10.5px;line-height:1.2;padding:8px 6px}
+
+/* إنشاء حساب مستخدم / فاحص من شاشة الدخول */
+.lock-link.primary{display:flex;align-items:center;justify-content:center;gap:7px}
+.lock-link.primary svg{width:16px;height:16px}
+.register-hint{margin:-4px 0 0;font-size:11px;line-height:1.6}
+#registerDialog .modal-actions{margin-top:4px}

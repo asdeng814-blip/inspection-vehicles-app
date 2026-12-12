@@ -1108,6 +1108,10 @@
       الدخول بالبصمة
     </button>
     <div class="lock-links">
+      <button class="lock-link primary" type="button" id="lockRegister">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/></svg>
+        إنشاء حساب مستخدم / فاحص
+      </button>
       <button class="lock-link admin" type="button" id="lockAdmin">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.4-2.9 8.4-7 10-4.1-1.6-7-5.6-7-10V6l7-3z"/><path d="M9.5 12l1.8 1.8 3.4-3.6"/></svg>
         دخول مدير النظام
@@ -1115,6 +1119,31 @@
       <button class="lock-link" type="button" id="lockBack" hidden>رجوع</button>
     </div>
   </div>
+
+  <dialog id="registerDialog" class="modal" aria-labelledby="registerTitle">
+    <form id="registerForm" novalidate>
+      <h2 id="registerTitle">إنشاء حساب مستخدم / فاحص</h2>
+      <p class="muted">حساب محدود لتسجيل الجولات وبيانات الفحص فقط، بلا إعدادات أو مستخدمين أو نسخ احتياطي. رقمك السري يبقى على هذا الجهاز.</p>
+      <div class="field">
+        <label for="registerName">الاسم <span class="req">*</span></label>
+        <input id="registerName" type="text" maxlength="30" autocomplete="name" placeholder="اسم المستخدم" required>
+      </div>
+      <div class="field">
+        <label for="registerPin">الرقم السري <span class="req">*</span></label>
+        <input id="registerPin" type="password" maxlength="40" autocomplete="new-password" placeholder="6 أحرف على الأقل" required>
+        <p class="muted register-hint">6 أحرف على الأقل — لا تستخدم رقمًا يعرفه غيرك.</p>
+      </div>
+      <div class="field">
+        <label for="registerPin2">تأكيد الرقم السري <span class="req">*</span></label>
+        <input id="registerPin2" type="password" maxlength="40" autocomplete="new-password" placeholder="أعد كتابة الرقم السري" required>
+      </div>
+      <p class="lock-error" id="registerError" role="alert" hidden></p>
+      <div class="modal-actions">
+        <button class="btn ghost" type="button" id="registerCancel">إلغاء</button>
+        <button class="btn primary" type="submit" id="registerSubmit">إنشاء الحساب</button>
+      </div>
+    </form>
+  </dialog>
 </div>
 
 <div id="pdfReport" class="pdf-report" aria-hidden="true"></div>

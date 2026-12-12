@@ -4205,6 +4205,83 @@ async function createNewUser(event) {
   toast(`تم إنشاء حساب ${user.name}`);
 }
 
+function openRegisterDialog() {
+  if (lockRequest?.mode !== 'login') return;
+  const dialog = $('#registerDialog');
+  const form = $('#registerForm');
+  if (!dialog || !form) return;
+  form.reset();
+  const error = $('#registerError');
+  if (error) {
+    error.hidden = true;
+    error.textContent = '';
+  }
+  if (!dialog.open) dialog.showModal();
+  setTimeout(() => $('#registerName')?.focus(), 60);
+}
+
+function closeRegisterDialog() {
+  const dialog = $('#registerDialog');
+  if (dialog?.open) dialog.close();
+}
+
+function registerError(message, field) {
+  const error = $('#registerError');
+  if (error) {
+    error.textContent = message;
+    error.hidden = false;
+  }
+  field?.focus();
+}
+
+async function createPublicUser(event) {
+  event.preventDefault();
+  if (lockRequest?.mode !== 'login') return;
+  const name = $('#registerName')?.value.trim() || '';
+  const pin = $('#registerPin')?.value.trim() || '';
+  const confirm = $('#registerPin2')?.value.trim() || '';
+  if (name.length < 2) {
+    registerError('اكتب اسمًا من حرفين على الأقل', $('#registerName'));
+    return;
+  }
+  if (name.length > 30) {
+    registerError('الاسم أطول من 30 حرفًا', $('#registerName'));
+    return;
+  }
+  if (usersState.users.some((user) => normalizeArabic(user.name) === normalizeArabic(name))) {
+    registerError('يوجد حساب بهذا الاسم — اختر اسمًا آخر', $('#registerName'));
+    return;
+  }
+  if (pin.length < PIN_MIN) {
+    registerError(`الرقم السري ${PIN_MIN} أحرف على الأقل`, $('#registerPin'));
+    return;
+  }
+  if (pin.length > PIN_MAX) {
+    registerError(`الرقم السري ${PIN_MAX} حرفًا كحد أقصى`, $('#registerPin'));
+    return;
+  }
+  if (pin.toLowerCase() === 'admin@2026') {
+    registerError('هذا الرقم معروف للجميع — اختر رقمًا آخر', $('#registerPin'));
+    return;
+  }
+  if (await verifyAdminPin(pin)) {
+    registerError('هذا الرقم محجوز لمدير النظام — اختر رقمًا آخر', $('#registerPin'));
+    return;
+  }
+  if (confirm !== pin) {
+    registerError('التأكيد لا يطابق الرقم السري', $('#registerPin2'));
+    return;
+  }
+  const user = normalizeUser({ id: uid(), name, role: DEFAULT_ROLE });
+  user.perms = rolePerms(DEFAULT_ROLE);
+  user.pinSalt = randomSalt();
+  user.pinHash = await hashPin(pin, user.pinSalt);
+  usersState.users.push(user);
+  saveUsers();
+  closeRegisterDialog();
+  await startSession(user);
+}
+
 function wireNewUser() {
   $('#btnNewUser')?.addEventListener('click', () => {
     closeDrawer();
@@ -4976,7 +5053,7 @@ function renderLockUsers() {
   if (!host) return;
   const users = loginCandidates();
   if (!users.length) {
-    host.innerHTML = '<p class="lock-empty">لا توجد حسابات على هذا الجهاز بعد — اطلب من مدير النظام أو مدير الأسطول إنشاء حساب لك.</p>';
+    host.innerHTML = '<p class="lock-empty">لا توجد حسابات على هذا الجهاز بعد — أنشئ حساب مستخدم / فاحص، أو ادخل كمدير النظام.</p>';
     return;
   }
   host.innerHTML = users.map((user) => `
@@ -5069,8 +5146,8 @@ function renderLockScreen() {
   const back = $('#lockBack');
   if (back) back.hidden = !(isAdmin || (isLogin && Boolean(user)));
 
-  const createButton = $('#lockCreate');
-  if (createButton) createButton.hidden = true;
+  const registerButton = $('#lockRegister');
+  if (registerButton) registerButton.hidden = !(isLogin && !user);
   const adminButton = $('#lockAdmin');
   if (adminButton) adminButton.hidden = !(isLogin && !user);
 
@@ -5327,6 +5404,12 @@ function wireUsers() {
   });
 
   $('#lockAdmin')?.addEventListener('click', () => openGate('admin', { user: ensureAdminUser() }));
+  $('#lockRegister')?.addEventListener('click', openRegisterDialog);
+  $('#registerCancel')?.addEventListener('click', closeRegisterDialog);
+  $('#registerForm')?.addEventListener('submit', createPublicUser);
+  $('#registerDialog')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) closeRegisterDialog();
+  });
   $('#lockBack')?.addEventListener('click', () => openGate('login'));
 
   $('#lockSwitch')?.addEventListener('click', () => {
