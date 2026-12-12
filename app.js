@@ -3029,7 +3029,10 @@ function isZipName(name) {
 }
 
 async function isZipBuffer(file, buffer) {
-  if (isZipName(file?.name)) return true;
+  const name = file?.name || '';
+  if (isZipName(name)) return true;
+  // ملفات xlsx هي أرشيف zip داخليًا، فلا تُعامَل كأرشيف مركّب.
+  if (/\.(xlsx|xls|csv|txt|tsv)$/i.test(name)) return false;
   const head = new Uint8Array(buffer, 0, Math.min(4, buffer.byteLength));
   return head.length === 4 && head[0] === 0x50 && head[1] === 0x4b && (head[2] === 3 || head[2] === 5);
 }
