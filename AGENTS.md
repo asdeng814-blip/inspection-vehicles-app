@@ -72,6 +72,15 @@ cd /workspace/project && python3 -m http.server 12000 --bind 0.0.0.0 &
 - التصدير: `washSheet` لـExcel (مع عمود «عدد الصور» وعمود المستخدم) و`buildWashReport` لـPDF بنفس الأعمدة مع صور مصغّرة، ويُضاف `wash` إلى `VIEW_EXPORT` و`exportViewExcel` و`exportPdf` و`exportExcel`. النسخ الاحتياطي/الاستعادة يشملان `payload.wash` وصور الغسيل ضمن `payload.photos`.
 - `pdfShell` يقبل الآن `dense` (افتراضيًا حسب عدد بنود الفحص) ويمرّره تقرير الغسيل بـ`false` لأن أعمدته قليلة.
 
+## تصوير رقم الحافلة (OCR)
+- زر كاميرا `.plate-scan-btn` ملاصق لحقل اللوحة في: جولة الحافلة (`#visitPlate`)، جرد الديزل (`#plate`)، بيان الحافلات (`#inspPlate`)، متابعة الغسيل (`#washPlate`)، ونموذج المركبة (`#vehPlate`). الزر `type="button"` ولا يرسل النموذج.
+- `#plateScanDialog` نافذة `#plateScanPick` + `#plateScanFile` (`accept="image/*" capture="environment"`، تفتح كاميرا الجوال أو منتقي الصور)، معاينة `#plateScanPreview`، حالة `#plateScanStatus`، حقل `#plateScanText`، اقتراحات `#plateScanCandidates`، تلميح `#plateScanHint`، وأزرار `#plateScanUse` / `#plateScanClose`. تُغلق بـEsc أو بالنقر على الخلفية.
+- `PlateScanner` (المعرّف العام `window.OCR`) يقرأ الصورة محليًا عبر Tesseract.js العربي من `vendor/tesseract/` (لا CDN): `tesseract.min.js` + `worker.min.js` + `ara.traineddata.gz` + `core/`. لا تُرسل الصورة إلى أي خادم.
+- يجرّب OCR على الصورة الأصلية أولًا، وإن لم يجد رقمين واضحين يعيد المحاولة على نسخة رمادية عالية التباين (`prepareImage`). الحالة «تمت القراءة» عند النجاح، و«لم نتعرف…» أو «تعذر…» مع بقاء الإدخال اليدوي.
+- `cleanScanText` يوحّد الأرقام العربية/الفارسية ويحذف التشكيل والرموز؛ `scanKey` يطابق عبر `plateKey`. `scanPlateSegments` يستخرج مقاطع «حروف + رقم» والأرقام، و`scanVehicleMatches` يرتّب المركبات المسجلة بحسب تطابق اللوحة والأرقام والحروف (حد أدنى 60 لاختيار مركبة تلقائيًا).
+- `#plateScanText` يعرض أفضل تطابق مركبة إن وُجد، وإلا النص المقروء. الاقتراحات `.plate-scan-candidate` تعرض مطابقات المركبات أولًا ثم مقاطع الصورة؛ النقر يضع القيمة ويُظهر `.on`. `#plateScanUse` يملأ الحقل الهدف ويطلق `input`/`change`، وEnter في الحقل يستخدم الرقم. لا يُغيّر رقمًا موجودًا قبل الضغط على «استخدام الرقم».
+- أول استخدام يحتاج إنترنت لتنزيل أصول Tesseract (~16MB) ثم تُخزَّن في كاش عامل الخدمة وتعمل دون إنترنت. عند تغيير هذه الأصول ارفع `VERSION` في `sw.js`.
+
 ## نوع المركبة مشتق تلقائيًا
 لا يوجد اختيار للنوع في أي نموذج (جولة/ديزل/بيان حالة). `derivedType(plate)` يحدده بالترتيب:
 1. نوع المركبة في قائمة المركبات (مطابقة `plateKey`).
@@ -113,7 +122,7 @@ cd /workspace/project && python3 -m http.server 12000 --bind 0.0.0.0 &
 
 ## الشعار
 - الشعار ثابت: `<img id="brandLogo" src="icons/nogr-logo.png">` داخل `.logo.has-img` في الترويسة (ملف العلامة بخلفية شفافة مقصوصة، 210×101، ارتفاع 44px على الكمبيوتر و36px تحت 400px). لا يوجد أي تعديل للشعار من داخل التطبيق، ولا يُقرأ أي مفتاح شعار من التخزين.
-- أيقونات التثبيت (`icons/icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`) مولَّدة من نفس الشعار على خلفية بيضاء (الشعار 78% من الضلع الأطول، و55% للـ maskable)، و`sw.js` (VERSION=`v41`) يخزّن `icons/nogr-logo.png` ضمن SHELL ليعمل الشعار دون إنترنت.
+- أيقونات التثبيت (`icons/icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`) مولَّدة من نفس الشعار على خلفية بيضاء (الشعار 78% من الضلع الأطول، و55% للـ maskable)، و`sw.js` (VERSION=`v42`) يخزّن `icons/nogr-logo.png` ضمن SHELL ليعمل الشعار دون إنترنت.
 
 ## PWA والتثبيت
 - `manifest.webmanifest`: `display: standalone`، `dir: rtl`، `start_url: ./`، اختصارات تفتح تبويبًا مباشرة عبر `?view=fleet|visit|diesel|buses` (يقرأها `init` قبل `setView`).
@@ -133,7 +142,7 @@ cd /workspace/project && python3 -m http.server 12000 --bind 0.0.0.0 &
 
 ## الاختبارات
 Playwright + Python (ثبّتها بعد أي إعادة تشغيل للبيئة: `pip install playwright openpyxl pymupdf && python -m playwright install chromium`).
-ملفات الاختبار في `/tmp` (test7 للجولة، test8 للتعديل/النسخ الاحتياطي/الحذف، test_reg للوحدات القديمة، test_auth_gate لبوابة الدخول ومدير النظام، test_wash_single_checks لمتابعة الغسيل، test_fleet_import_dialog لنافذة إضافة المركبات، test_user_creation لصلاحية إنشاء الحسابات، test_login_account_list لشاشة اختيار الحسابات، test_public_signup للتسجيل العام من البوابة، test_support لقائمة الدعم الفني وروابط واتساب، test_inspection_expiry لحقلي انتهاء الاستمارة والفحص الدوري، test_inspection_multi_photos لصور البنود المتعددة، test_wash_photos لصور ما بعد الغسيل، test_admin_pin_change لتغيير رقم مدير النظام) — شغّلها من جذر المشروع.
+ملفات الاختبار في `/tmp` (test7 للجولة، test8 للتعديل/النسخ الاحتياطي/الحذف، test_reg للوحدات القديمة، test_auth_gate لبوابة الدخول ومدير النظام، test_wash_single_checks لمتابعة الغسيل، test_fleet_import_dialog لنافذة إضافة المركبات، test_user_creation لصلاحية إنشاء الحسابات، test_login_account_list لشاشة اختيار الحسابات، test_public_signup للتسجيل العام من البوابة، test_support لقائمة الدعم الفني وروابط واتساب، test_inspection_expiry لحقلي انتهاء الاستمارة والفحص الدوري، test_inspection_multi_photos لصور البنود المتعددة، test_wash_photos لصور ما بعد الغسيل، test_admin_pin_change لتغيير رقم مدير النظام، test_plate_ocr لتصوير اللوحة ومطابقة المركبات) — شغّلها من جذر المشروع.
 
 ## تنبيهات
 - الصور تُحفظ في IndexedDB؛ النسخ الاحتياطي JSON يتضمنها (بما فيها صور الأجزاء).

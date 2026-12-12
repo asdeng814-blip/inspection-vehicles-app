@@ -471,6 +471,365 @@ class PhotoPicker {
   }
 }
 
+/* ---------------- plate OCR scanner ---------------- */
+const PLATE_SCAN_LIMIT = 8;
+
+const scanDigits = (value) => String(value ?? '')
+  .replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
+  .replace(/[۰-۹]/g, (digit) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)));
+
+const cleanScanText = (value) => scanDigits(value)
+  .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+  .replace(/[|_]+/g, ' ')
+  .replace(/[^\u0621-\u064A0-9\s]+/g, ' ')
+  .replace(/\s+/g, ' ')
+  .trim();
+
+const scanKey = (value) => normalizeArabic(scanDigits(value)).replace(/\s+/g, '').toLowerCase();
+const scanDigitGroups = (value) => scanDigits(value).match(/\d{2,6}/g) || [];
+
+function scanPlateSegments(text) {
+  const cleaned = cleanScanText(text);
+  const segments = [];
+  const pattern = /([\u0621-\u064A](?:\s+[\u0621-\u064A]){0,5}\s*\d{2,6})/g;
+  let match;
+  while ((match = pattern.exec(cleaned))) segments.push(match[1].trim());
+  segments.push(...scanDigitGroups(cleaned));
+  if (cleaned) segments.push(cleaned);
+  return segments;
+}
+
+function scanVehicleMatches(text) {
+  const key = scanKey(text);
+  const digits = [...new Set(scanDigitGroups(text))];
+  const letters = key.replace(/\d/g, '');
+  if (!key) return [];
+  return state.vehicles.map((vehicle) => {
+    const vehicleKey = vehicle.plateKey || scanKey(vehicle.plate);
+    if (!vehicleKey) return { vehicle, score: 0 };
+    let score = 0;
+    if (vehicleKey === key) score += 100;
+    else if (vehicleKey.includes(key) || key.includes(vehicleKey)) score += 35;
+    const vehicleDigits = [...new Set(scanDigitGroups(vehicle.plate))];
+    digits.forEach((digit) => {
+      if (vehicleDigits.includes(digit)) score += 30;
+      else if (vehicleDigits.some((value) => value.includes(digit) || digit.includes(value))) score += 8;
+    });
+    const vehicleLetters = vehicleKey.replace(/\d/g, '');
+    if (letters && vehicleLetters) {
+      const common = [...new Set(letters)].filter((letter) => vehicleLetters.includes(letter)).length;
+      score += common * 2;
+    }
+    return { vehicle, score };
+  }).filter((entry) => entry.score > 0)
+    .sort((a, b) => b.score - a.score || String(a.vehicle.plate).localeCompare(String(b.vehicle.plate), 'ar'))
+    .slice(0, PLATE_SCAN_LIMIT);
+}
+
+function scanCandidates(text) {
+  const vehicles = scanVehicleMatches(text);
+  const list = [];
+  const seen = new Set();
+  const add = (value, label, vehicle = false, score = 0) => {
+    const clean = cleanScanText(value);
+    const key = scanKey(clean);
+    if (!clean || !key || seen.has(key)) return;
+    seen.add(key);
+    list.push({ value: clean, label, vehicle, score });
+  };
+  vehicles.forEach((entry) => add(entry.vehicle.plate, 'مطابقة مركبة', true, entry.score));
+  scanPlateSegments(text).forEach((segment) => add(segment, 'من الصورة'));
+  const bestVehicle = vehicles[0] && vehicles[0].score >= 60 ? vehicles[0].vehicle : null;
+  return {
+    list: list.slice(0, PLATE_SCAN_LIMIT),
+    vehicles,
+    bestText: bestVehicle ? bestVehicle.plate : cleanScanText(text),
+  };
+}
+
+function renderPlateScanCandidates(list, selected = '') {
+  const host = $('#plateScanCandidates');
+  if (!host) return;
+  const selectedKey = selected ? scanKey(selected) : '';
+  host.innerHTML = list.map((candidate) => {
+    const active = selectedKey && scanKey(candidate.value) === selectedKey;
+    return `
+    <button class="plate-scan-candidate${candidate.vehicle ? ' is-vehicle' : ''}${active ? ' on' : ''}" type="button" data-value="${esc(candidate.value)}" role="listitem" aria-pressed="${active ? 'true' : 'false'}">
+      <span>${esc(candidate.value)}</span>
+      <small>${esc(candidate.label)}</small>
+    </button>`;
+  }).join('');
+}
+
+function setPlateScanStatus(text, kind = '') {
+  const host = $('#plateScanStatus');
+  if (!host) return;
+  host.textContent = text;
+  host.classList.toggle('is-busy', kind === 'busy');
+  host.classList.toggle('is-ok', kind === 'ok');
+  host.classList.toggle('is-error', kind === 'error');
+}
+
+const PlateScanner = {
+  targetId: '',
+  runId: 0,
+  workerPromise: null,
+  previewUrl: '',
+  busy: false,
+
+  open(targetId) {
+    const target = document.getElementById(targetId);
+    const dialog = $('#plateScanDialog');
+    if (!target || !dialog) return;
+    this.targetId = targetId;
+    this.runId += 1;
+    this.busy = false;
+    this.releasePreview();
+    const file = $('#plateScanFile');
+    if (file) file.value = '';
+    const preview = $('#plateScanPreviewWrap');
+    if (preview) preview.hidden = true;
+    const image = $('#plateScanPreview');
+    if (image) image.removeAttribute('src');
+    const text = $('#plateScanText');
+    if (text) text.value = '';
+    renderPlateScanCandidates([]);
+    const hint = $('#plateScanHint');
+    if (hint) hint.hidden = true;
+    setPlateScanStatus('التقط صورة للوحة أو أدخل الرقم يدويًا.');
+    if (!dialog.open) dialog.showModal();
+    setTimeout(() => $('#plateScanPick')?.focus(), 60);
+  },
+
+  close() {
+    this.runId += 1;
+    this.busy = false;
+    this.targetId = '';
+    this.releasePreview();
+    const dialog = $('#plateScanDialog');
+    if (dialog?.open) dialog.close();
+  },
+
+  releasePreview() {
+    if (this.previewUrl) URL.revokeObjectURL(this.previewUrl);
+    this.previewUrl = '';
+  },
+
+  async worker(runId) {
+    if (!window.Tesseract) throw new Error('Tesseract غير متاح');
+    if (!this.workerPromise) {
+      const base = new URL('./vendor/tesseract/', location.href).href;
+      this.workerPromise = Tesseract.createWorker('ara', 1, {
+        workerPath: new URL('worker.min.js', base).href,
+        corePath: new URL('core/', base).href,
+        langPath: base,
+        logger: (message) => {
+          if (runId !== this.runId || this.busy === false) return;
+          if (message.status === 'recognizing text') {
+            const percent = Math.round(Number(message.progress || 0) * 100);
+            setPlateScanStatus(`جارٍ قراءة الرقم… ${percent}%`, 'busy');
+          }
+        },
+      }).then(async (worker) => {
+        await worker.setParameters({
+          tessedit_pageseg_mode: Number(Tesseract.PSM?.SPARSE_TEXT ?? 11),
+          preserve_interword_spaces: '1',
+        });
+        return worker;
+      }).catch((error) => {
+        this.workerPromise = null;
+        throw error;
+      });
+    }
+    return this.workerPromise;
+  },
+
+  async scan(file) {
+    if (!file || !String(file.type || '').startsWith('image/')) {
+      setPlateScanStatus('اختر صورة واضحة للوحة.', 'error');
+      return;
+    }
+    if (this.busy) return;
+    this.busy = true;
+    const runId = ++this.runId;
+    this.releasePreview();
+    this.previewUrl = URL.createObjectURL(file);
+    const preview = $('#plateScanPreview');
+    const wrap = $('#plateScanPreviewWrap');
+    if (preview) preview.src = this.previewUrl;
+    if (wrap) wrap.hidden = false;
+    const hint = $('#plateScanHint');
+    if (hint) hint.hidden = true;
+    setPlateScanStatus('جارٍ تجهيز الصورة…', 'busy');
+    try {
+      const original = await this.readFile(file);
+      if (runId !== this.runId) return;
+      setPlateScanStatus('جارٍ قراءة الرقم… 0%', 'busy');
+      const worker = await this.worker(runId);
+      if (runId !== this.runId) return;
+      const first = await worker.recognize(original);
+      if (runId !== this.runId) return;
+      let text = cleanScanText(first?.data?.text || '');
+      if (this.needsEnhance(text)) {
+        setPlateScanStatus('جارٍ تحسين الصورة وقراءتها…', 'busy');
+        const enhanced = await this.prepareImage(file);
+        if (runId !== this.runId) return;
+        const second = await worker.recognize(enhanced);
+        if (runId !== this.runId) return;
+        const enhancedText = cleanScanText(second?.data?.text || '');
+        if (this.textScore(enhancedText) > this.textScore(text)) text = enhancedText;
+      }
+      const result = scanCandidates(text);
+      const textField = $('#plateScanText');
+      if (textField) textField.value = result.bestText;
+      renderPlateScanCandidates(result.list, result.bestText);
+      if (!text) {
+        setPlateScanStatus('لم نتعرف على رقم واضح — جرّب صورة أقرب أو أدخل الرقم يدويًا.', 'error');
+        return;
+      }
+      setPlateScanStatus(`تمت القراءة${result.vehicles.length ? ` — ${result.vehicles.length} مطابقة مركبة` : ''}. راجع الرقم واختر الأنسب.`, 'ok');
+    } catch (error) {
+      console.error(error);
+      if (runId === this.runId) setPlateScanStatus('تعذر قراءة الصورة — أعد التصوير أو أدخل الرقم يدويًا.', 'error');
+    } finally {
+      if (runId === this.runId) this.busy = false;
+    }
+  },
+
+  readFile(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('تعذر قراءة الصورة'));
+      reader.readAsDataURL(file);
+    });
+  },
+
+  textScore(text) {
+    const digits = scanDigitGroups(text).join('').length;
+    const letters = cleanScanText(text).replace(/\d/g, '').length;
+    return digits * 4 + letters;
+  },
+
+  needsEnhance(text) {
+    return !text || scanDigitGroups(text).length < 2;
+  },
+
+  async prepareImage(file) {
+    const url = URL.createObjectURL(file);
+    try {
+      const image = await new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error('تعذر فتح الصورة'));
+        img.src = url;
+      });
+      const maxSide = 1800;
+      const scale = Math.min(2.4, Math.max(1, maxSide / Math.max(image.naturalWidth, image.naturalHeight)));
+      const width = Math.max(1, Math.round(image.naturalWidth * scale));
+      const height = Math.max(1, Math.round(image.naturalHeight * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      context.drawImage(image, 0, 0, width, height);
+      const pixels = context.getImageData(0, 0, width, height);
+      const data = pixels.data;
+      for (let index = 0; index < data.length; index += 4) {
+        const gray = data[index] * 0.299 + data[index + 1] * 0.587 + data[index + 2] * 0.114;
+        const boosted = Math.max(0, Math.min(255, (gray - 128) * 1.35 + 128));
+        data[index] = boosted;
+        data[index + 1] = boosted;
+        data[index + 2] = boosted;
+      }
+      context.putImageData(pixels, 0, 0);
+      return canvas.toDataURL('image/jpeg', 0.94);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  },
+
+  use() {
+    const textField = $('#plateScanText');
+    const value = textField ? textField.value.trim() : '';
+    const hint = $('#plateScanHint');
+    if (!value) {
+      if (hint) hint.hidden = false;
+      textField?.focus();
+      return;
+    }
+    const result = scanCandidates(value);
+    const finalValue = result.vehicles[0] && result.vehicles[0].score >= 60
+      ? result.vehicles[0].vehicle.plate
+      : value;
+    const target = document.getElementById(this.targetId);
+    if (target) {
+      target.value = finalValue;
+      target.dispatchEvent(new Event('input', { bubbles: true }));
+      target.dispatchEvent(new Event('change', { bubbles: true }));
+      target.focus();
+    }
+    this.close();
+    if (target) toast('تم إدخال رقم الحافلة');
+  },
+};
+
+window.OCR = PlateScanner;
+
+function wirePlateScan() {
+  document.addEventListener('click', (event) => {
+    const button = event.target.closest('.plate-scan-btn');
+    if (!button) return;
+    event.preventDefault();
+    PlateScanner.open(button.dataset.scanTarget);
+  });
+  $('#plateScanPick')?.addEventListener('click', () => $('#plateScanFile')?.click());
+  $('#plateScanFile')?.addEventListener('change', async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (file) await PlateScanner.scan(file);
+  });
+  $('#plateScanText')?.addEventListener('input', (event) => {
+    const value = event.target.value;
+    renderPlateScanCandidates(scanCandidates(value).list, value);
+    const hint = $('#plateScanHint');
+    if (hint && value.trim()) hint.hidden = true;
+  });
+  $('#plateScanText')?.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      PlateScanner.use();
+    }
+  });
+  $('#plateScanCandidates')?.addEventListener('click', (event) => {
+    const candidate = event.target.closest('.plate-scan-candidate');
+    if (!candidate) return;
+    const field = $('#plateScanText');
+    if (field) {
+      field.value = candidate.dataset.value || '';
+      field.focus();
+      const hint = $('#plateScanHint');
+      if (hint) hint.hidden = true;
+      $('#plateScanCandidates')?.querySelectorAll('.plate-scan-candidate').forEach((item) => {
+        const active = item === candidate;
+        item.classList.toggle('on', active);
+        item.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+    }
+  });
+  $('#plateScanUse')?.addEventListener('click', () => PlateScanner.use());
+  $('#plateScanClose')?.addEventListener('click', () => PlateScanner.close());
+  $('#plateScanDialog')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) PlateScanner.close();
+  });
+  $('#plateScanDialog')?.addEventListener('close', () => {
+    PlateScanner.runId += 1;
+    PlateScanner.busy = false;
+    PlateScanner.targetId = '';
+    PlateScanner.releasePreview();
+  });
+}
+
 async function persistPhotos(photos, previousPhotos) {
   const saved = [];
   for (const photo of photos) {
@@ -4109,6 +4468,7 @@ async function init() {
   wireVisitVehicles();
   wireFleet();
   wireWash();
+  wirePlateScan();
   startWashClock();
   dieselPhotos = new PhotoPicker({
     dropzone: '#dropzone', input: '#filePhotos', cameraButton: '#btnCamera', cameraInput: '#fileCamera',

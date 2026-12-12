@@ -228,7 +228,10 @@
       <div class="grid triple">
         <div class="field">
           <label for="visitPlate">رقم الحافلة / اللوحة <span class="req">*</span></label>
-          <input id="visitPlate" type="text" list="visitPlateList" placeholder="ابحث برقم الحافلة أو السائق" autocomplete="off" enterkeyhint="next">
+          <div class="plate-scan-wrap">
+            <input id="visitPlate" type="text" list="visitPlateList" placeholder="ابحث برقم الحافلة أو السائق" autocomplete="off" enterkeyhint="next">
+            <button class="plate-scan-btn" type="button" data-scan-target="visitPlate" aria-label="تصوير رقم الحافلة" title="تصوير رقم الحافلة"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></button>
+          </div>
           <datalist id="visitPlateList"></datalist>
           <div class="suggest" id="visitSuggest" hidden></div>
           <p class="type-note" id="visitTypeNote" hidden></p>
@@ -372,7 +375,10 @@
       <div class="grid">
         <div class="field">
           <label for="plate">رقم الوحدة / اللوحة <span class="req">*</span></label>
-          <input id="plate" name="plate" type="text" list="plateList" placeholder="مثال: ١٢٣٤ — أ ب ج" autocomplete="off" required>
+          <div class="plate-scan-wrap">
+            <input id="plate" name="plate" type="text" list="plateList" placeholder="مثال: ١٢٣٤ — أ ب ج" autocomplete="off" required>
+            <button class="plate-scan-btn" type="button" data-scan-target="plate" aria-label="تصوير رقم الحافلة" title="تصوير رقم الحافلة"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></button>
+          </div>
           <datalist id="plateList"></datalist>
           <p class="type-note" id="dieselTypeNote" hidden></p>
         </div>
@@ -582,7 +588,10 @@
         <div class="grid">
           <div class="field">
             <label for="inspPlate">رقم الحافلة / اللوحة <span class="req">*</span></label>
-            <input id="inspPlate" name="inspPlate" type="text" list="plateList" placeholder="مثال: ١٢٣٤ — أ ب ج" autocomplete="off" required>
+            <div class="plate-scan-wrap">
+              <input id="inspPlate" name="inspPlate" type="text" list="plateList" placeholder="مثال: ١٢٣٤ — أ ب ج" autocomplete="off" required>
+              <button class="plate-scan-btn" type="button" data-scan-target="inspPlate" aria-label="تصوير رقم الحافلة" title="تصوير رقم الحافلة"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></button>
+            </div>
             <p class="type-note" id="inspTypeNote" hidden></p>
           </div>
 
@@ -746,7 +755,10 @@
           <div class="wash-col">
           <div class="field">
             <label for="washPlate">رقم الحافلة <span class="req">*</span></label>
-            <input id="washPlate" name="plate" type="text" list="plateList" placeholder="مثال: ١٢٣٤ — أ ب ج" autocomplete="off" required>
+            <div class="plate-scan-wrap">
+              <input id="washPlate" name="plate" type="text" list="plateList" placeholder="مثال: ١٢٣٤ — أ ب ج" autocomplete="off" required>
+              <button class="plate-scan-btn" type="button" data-scan-target="washPlate" aria-label="تصوير رقم الحافلة" title="تصوير رقم الحافلة"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></button>
+            </div>
             <p class="type-note" id="washTypeNote" hidden></p>
           </div>
 
@@ -921,7 +933,10 @@
       <div class="grid">
         <div class="field">
           <label for="vehPlate">رقم الحافلة / اللوحة <span class="req">*</span></label>
-          <input id="vehPlate" type="text" maxlength="40" required autocomplete="off">
+          <div class="plate-scan-wrap">
+            <input id="vehPlate" type="text" maxlength="40" required autocomplete="off">
+            <button class="plate-scan-btn" type="button" data-scan-target="vehPlate" aria-label="تصوير رقم الحافلة" title="تصوير رقم الحافلة"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></button>
+          </div>
         </div>
         <div class="field">
           <label for="vehType">النوع</label>
@@ -1011,6 +1026,34 @@
       <button class="btn primary" value="close" type="submit">إغلاق</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="plateScanDialog" class="modal plate-scan-dialog" aria-labelledby="plateScanTitle">
+  <div class="plate-scan-modal">
+    <h2 id="plateScanTitle">تصوير رقم الحافلة</h2>
+    <p class="muted">وجّه الكاميرا إلى لوحة الحافلة، أو اختر صورة واضحة. سيتم التعرف على الرقم ومطابقته مع المركبات المسجلة.</p>
+    <input id="plateScanFile" type="file" accept="image/*" capture="environment" hidden>
+    <div class="plate-scan-actions">
+      <button class="btn primary" type="button" id="plateScanPick">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+        التقاط صورة / اختيار صورة
+      </button>
+    </div>
+    <div class="plate-scan-preview" id="plateScanPreviewWrap" hidden>
+      <img id="plateScanPreview" alt="صورة لوحة الحافلة">
+    </div>
+    <p class="plate-scan-status" id="plateScanStatus" role="status" aria-live="polite">التقط صورة للوحة أو أدخل الرقم يدويًا.</p>
+    <div class="field">
+      <label for="plateScanText">الرقم المقروء</label>
+      <input id="plateScanText" type="text" autocomplete="off" inputmode="text" placeholder="مثال: أ ص ب 9681">
+    </div>
+    <div class="plate-scan-candidates" id="plateScanCandidates" role="list" aria-label="الأرقام والمطابقات المقترحة"></div>
+    <p class="plate-scan-hint" id="plateScanHint" hidden>أدخل رقمًا أو اختر أحد الاقتراحات أولًا.</p>
+    <div class="modal-actions">
+      <button class="btn ghost" type="button" id="plateScanClose">إغلاق</button>
+      <button class="btn primary" type="button" id="plateScanUse">استخدام الرقم</button>
+    </div>
+  </div>
 </dialog>
 
 <dialog id="adminPinDialog" class="modal" aria-labelledby="adminPinTitle">
@@ -1200,6 +1243,7 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
+<script src="./vendor/tesseract/tesseract.min.js" defer></script>
 <script src="./vendor/html2canvas.min.js" defer></script>
 <script src="./vendor/jspdf.umd.min.js" defer></script>
 <script src="./vendor/xlsx.full.min.js"></script>

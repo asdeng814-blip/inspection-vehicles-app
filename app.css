@@ -1371,3 +1371,53 @@ body.drawer-open{overflow:hidden}
   border:1px dashed #cfe9e4;border-radius:10px;background:#f6fdfb;
 }
 .admin-pin-row small{font-size:10.5px;color:var(--muted)}
+
+/* تصوير رقم الحافلة */
+.plate-scan-wrap{position:relative;display:flex;align-items:center}
+.plate-scan-wrap > input{width:100%;padding-inline-end:44px}
+.plate-scan-btn{
+  position:absolute;inset-inline-end:5px;top:50%;transform:translateY(-50%);
+  display:grid;place-items:center;width:32px;height:32px;padding:0;
+  border:1px solid #b9ded8;border-radius:9px;background:#e7f6f3;color:#0f766e;
+  cursor:pointer;transition:background .15s,border-color .15s,color .15s;
+}
+.plate-scan-btn:hover{background:#d3efea;border-color:#8bc9bf}
+.plate-scan-btn:focus-visible{outline:2px solid #0f766e;outline-offset:2px}
+.plate-scan-btn svg{width:17px;height:17px}
+.plate-scan-dialog{width:min(94vw,460px);max-height:92dvh;overflow:auto}
+.plate-scan-modal{display:flex;flex-direction:column;gap:10px;min-width:0}
+.plate-scan-modal h2{margin:0}
+.plate-scan-modal .muted{margin:0;font-size:12px;line-height:1.7}
+.plate-scan-actions{display:flex;gap:8px;flex-wrap:wrap}
+.plate-scan-actions .btn{display:inline-flex;align-items:center;gap:7px}
+.plate-scan-actions svg{width:17px;height:17px}
+.plate-scan-preview{
+  border:1px solid var(--line);border-radius:12px;background:#0f172a;overflow:hidden;
+  display:grid;place-items:center;max-height:220px;min-height:110px;
+}
+.plate-scan-preview img{display:block;max-width:100%;max-height:220px;object-fit:contain}
+.plate-scan-status{
+  margin:0;padding:7px 10px;border-radius:9px;background:#f1f5f9;color:#475569;
+  font-size:11.5px;line-height:1.6;min-height:32px;
+}
+.plate-scan-status.is-busy{background:#e7f6f3;color:#0f5f57}
+.plate-scan-status.is-ok{background:#e7f7ec;color:#166534}
+.plate-scan-status.is-error{background:#fdeaea;color:#991b1b}
+.plate-scan-candidates{display:flex;flex-wrap:wrap;gap:6px;min-height:0}
+.plate-scan-candidate{
+  display:inline-flex;flex-direction:column;align-items:flex-start;gap:1px;
+  max-width:100%;padding:6px 10px;border:1px solid #cfe9e4;border-radius:10px;
+  background:#f6fdfb;color:#0f5f57;font:inherit;font-size:12px;font-weight:700;
+  text-align:start;cursor:pointer;
+}
+.plate-scan-candidate:hover{background:#e7f6f3;border-color:#9fd8cf}
+.plate-scan-candidate small{font-size:9.5px;font-weight:600;color:#64748b}
+.plate-scan-candidate.is-vehicle{border-color:#9fd8cf;background:#e7f6f3}
+.plate-scan-candidate.is-vehicle small{color:#0f766e}
+.plate-scan-hint{margin:0;color:#b45309;font-size:11.5px;font-weight:700}
+@media (max-width:520px){
+  .plate-scan-dialog{width:94vw;padding:14px}
+  .plate-scan-preview{max-height:180px}
+  .plate-scan-preview img{max-height:180px}
+}
+.plate-scan-candidate.on{border-color:#0f766e;background:#d9f3ee;box-shadow:0 0 0 2px #0f766e22}
