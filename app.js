@@ -3987,6 +3987,7 @@ async function init() {
   loadSettings();
   applySettings();
   wireDrawer();
+  wireNewUser();
   wireFleetImport();
   await setupUsers();
   buildPartsGrid();
@@ -4091,6 +4092,93 @@ function wireFleetImport() {
   $$('.fleet-import-close').forEach((button) => button.addEventListener('click', closeFleetImportDialog));
   $('#fleetImportDialog')?.addEventListener('click', (event) => {
     if (event.target === event.currentTarget) closeFleetImportDialog();
+  });
+}
+
+function creatableRoles() {
+  const user = currentUser();
+  return Object.entries(ROLES).filter(([key]) => key !== 'admin' && (isAdminRecord(user) || key !== 'fleet'));
+}
+
+function openNewUserDialog() {
+  if (!canCreateUsers()) {
+    toast('إنشاء الحسابات متاح لمدير النظام ومدير الأسطول فقط');
+    return;
+  }
+  const dialog = $('#newUserDialog');
+  const form = $('#newUserForm');
+  if (!dialog || !form) return;
+  form.reset();
+  const select = $('#newUserRole');
+  if (select) {
+    select.innerHTML = creatableRoles()
+      .map(([key, role]) => `<option value="${key}"${key === DEFAULT_ROLE ? ' selected' : ''}>${esc(role.label)}</option>`)
+      .join('');
+  }
+  if (!dialog.open) dialog.showModal();
+  setTimeout(() => $('#newUserName')?.focus(), 60);
+}
+
+function closeNewUserDialog() {
+  const dialog = $('#newUserDialog');
+  if (dialog?.open) dialog.close();
+}
+
+async function createNewUser(event) {
+  event.preventDefault();
+  if (!canCreateUsers()) {
+    toast('إنشاء الحسابات متاح لمدير النظام ومدير الأسطول فقط');
+    return;
+  }
+  const name = $('#newUserName')?.value.trim() || '';
+  const role = $('#newUserRole')?.value || '';
+  const pin = $('#newUserPin')?.value.trim() || '';
+  if (name.length < 2) {
+    toast('اكتب اسمًا من حرفين على الأقل');
+    $('#newUserName')?.focus();
+    return;
+  }
+  if (usersState.users.some((user) => normalizeArabic(user.name) === normalizeArabic(name))) {
+    toast('يوجد مستخدم بهذا الاسم');
+    $('#newUserName')?.focus();
+    return;
+  }
+  if (!creatableRoles().some(([key]) => key === role)) {
+    toast('هذا الدور غير متاح لك');
+    return;
+  }
+  if (pin && pin.length < PIN_MIN) {
+    toast(`الرقم السري ${PIN_MIN} أحرف على الأقل`);
+    $('#newUserPin')?.focus();
+    return;
+  }
+  if (pin.toLowerCase() === 'admin@2026') {
+    toast('هذا الرقم معروف للجميع — اختر رقمًا آخر');
+    $('#newUserPin')?.focus();
+    return;
+  }
+  const user = normalizeUser({ id: uid(), name, role });
+  user.perms = rolePerms(role);
+  if (pin) {
+    user.pinSalt = randomSalt();
+    user.pinHash = await hashPin(pin, user.pinSalt);
+  }
+  usersState.users.push(user);
+  saveUsers();
+  applyPermissions();
+  closeNewUserDialog();
+  toast(`تم إنشاء حساب ${user.name}`);
+}
+
+function wireNewUser() {
+  $('#btnNewUser')?.addEventListener('click', () => {
+    closeDrawer();
+    openNewUserDialog();
+  });
+  $('#newUserCancel')?.addEventListener('click', closeNewUserDialog);
+  $('#newUserForm')?.addEventListener('submit', createNewUser);
+  $('#newUserDialog')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) closeNewUserDialog();
   });
 }
 
@@ -4443,6 +4531,11 @@ function can(action) {
   return Boolean(currentRole().can[action]);
 }
 
+function canCreateUsers() {
+  const user = currentUser();
+  return Boolean(user) && (isAdminRecord(user) || user.role === 'fleet');
+}
+
 function activeUsersWithPerm(perm, exceptId = '') {
   return usersState.users.filter((user) => user.active && user.id !== exceptId && user.perms?.[perm]).length;
 }
@@ -4483,6 +4576,7 @@ function applyPermissions() {
   document.body.dataset.canDelete = can('delete') ? '1' : '0';
   document.body.dataset.canSettings = can('settings') ? '1' : '0';
   document.body.dataset.canUsers = can('users') ? '1' : '0';
+  document.body.dataset.canCreateUser = canCreateUsers() ? '1' : '0';
   document.body.dataset.canRestore = can('restore') ? '1' : '0';
   document.body.dataset.canExport = can('export') ? '1' : '0';
   document.body.dataset.canPrint = can('print') ? '1' : '0';
@@ -4511,7 +4605,7 @@ function applyPermissions() {
       : 'لا تملك صلاحية رفع ملف Excel أو إضافة مركبات.';
   }
   const drawerNote = $('#drawerNote');
-  if (drawerNote) drawerNote.hidden = can('settings') || can('users') || can('import') || can('print') || can('export') || can('restore');
+  if (drawerNote) drawerNote.hidden = can('settings') || can('users') || canCreateUsers() || can('import') || can('print') || can('export') || can('restore');
   renderUserChip();
   renderUserPick();
   renderUserList();
@@ -4825,7 +4919,7 @@ function renderLockUsers() {
   if (!host) return;
   const users = loginCandidates();
   if (!users.length) {
-    host.innerHTML = '<p class="lock-empty">لا توجد حسابات على هذا الجهاز بعد — أنشئ حسابًا جديدًا.</p>';
+    host.innerHTML = '<p class="lock-empty">لا توجد حسابات على هذا الجهاز بعد — اطلب من مدير النظام أو مدير الأسطول إنشاء حساب لك.</p>';
     return;
   }
   host.innerHTML = users.map((user) => `
@@ -4850,23 +4944,20 @@ function renderLockScreen() {
   const user = request.user;
   const isLogin = mode === 'login';
   const isAdmin = mode === 'admin';
-  const isCreate = mode === 'create';
   const isSetup = mode === 'setup';
   const needsPin = !isLogin || Boolean(user);
 
   const titles = {
     login: 'تسجيل الدخول',
     admin: 'دخول مدير النظام',
-    create: 'إنشاء حساب جديد',
     setup: 'تعيين رقم سري',
     lock: 'الشاشة مقفلة',
     switch: 'تأكيد المستخدم',
     bio: 'تفعيل الدخول بالبصمة',
   };
   const labels = {
-    login: 'اختر حسابك، أو أنشئ حسابًا جديدًا',
+    login: 'اختر حسابك للدخول',
     admin: 'الرقم السري الإداري فقط — الحساب محمي برقم مدمج في التطبيق',
-    create: 'حساب جديد بصلاحيات محدودة',
   };
 
   const title = $('#lockTitle');
@@ -4884,12 +4975,6 @@ function renderLockScreen() {
     if (isLogin && !user) renderLockUsers();
   }
 
-  const nameField = $('#lockName');
-  if (nameField) {
-    nameField.hidden = !isCreate;
-    if (isCreate) nameField.value = '';
-  }
-
   const pin = $('#lockPin');
   if (pin) {
     pin.hidden = !needsPin;
@@ -4899,12 +4984,12 @@ function renderLockScreen() {
 
   const confirm = $('#lockPin2');
   if (confirm) {
-    confirm.hidden = !(isCreate || isSetup);
+    confirm.hidden = !isSetup;
     confirm.value = '';
   }
 
   const hint = $('#lockHint');
-  if (hint) hint.hidden = !(isCreate || isSetup);
+  if (hint) hint.hidden = !isSetup;
 
   const error = $('#lockError');
   if (error) {
@@ -4915,7 +5000,7 @@ function renderLockScreen() {
   const unlock = $('#lockUnlock');
   if (unlock) {
     unlock.hidden = !needsPin;
-    unlock.textContent = isCreate ? 'إنشاء ودخول' : isSetup ? 'حفظ وفتح' : 'دخول';
+    unlock.textContent = isSetup ? 'حفظ وفتح' : 'دخول';
   }
 
   const switchButton = $('#lockSwitch');
@@ -4925,10 +5010,10 @@ function renderLockScreen() {
   if (cancel) cancel.hidden = !(mode === 'switch' || mode === 'bio' || mode === 'setup');
 
   const back = $('#lockBack');
-  if (back) back.hidden = !(isAdmin || isCreate || (isLogin && Boolean(user)));
+  if (back) back.hidden = !(isAdmin || (isLogin && Boolean(user)));
 
   const createButton = $('#lockCreate');
-  if (createButton) createButton.hidden = !(isLogin && !user);
+  if (createButton) createButton.hidden = true;
   const adminButton = $('#lockAdmin');
   if (adminButton) adminButton.hidden = !(isLogin && !user);
 
@@ -4936,8 +5021,7 @@ function renderLockScreen() {
   refreshLockBio(bioUser, Boolean(bioUser));
 
   setTimeout(() => {
-    if (isCreate) nameField?.focus();
-    else if (needsPin) pin?.focus();
+    if (needsPin) pin?.focus();
   }, 40);
 }
 
@@ -4980,47 +5064,6 @@ async function submitPin() {
       return;
     }
     await startSession(ensureAdminUser());
-    return;
-  }
-
-  if (request.mode === 'create') {
-    const nameField = $('#lockName');
-    const name = nameField ? nameField.value.trim() : '';
-    if (name.length < 2) {
-      gateError('اكتب اسمًا من حرفين على الأقل');
-      nameField?.focus();
-      return;
-    }
-    if (usersState.users.some((item) => normalizeArabic(item.name) === normalizeArabic(name))) {
-      gateError('هذا الاسم مستخدم على هذا الجهاز — اختر اسمًا آخر');
-      nameField?.focus();
-      return;
-    }
-    if (value.length < PIN_MIN) {
-      gateError(`الرقم السري يجب أن يكون ${PIN_MIN} أحرف على الأقل`);
-      return;
-    }
-    if (value.toLowerCase() === 'admin@2026') {
-      gateError('هذا الرقم معروف للجميع — اختر رقمًا آخر');
-      return;
-    }
-    const confirm = $('#lockPin2');
-    if (confirm && confirm.value.trim() !== value) {
-      confirm.value = '';
-      gateError('التأكيد لا يطابق الرقم السري');
-      confirm.focus();
-      return;
-    }
-    const salt = randomSalt();
-    const user = normalizeUser({
-      id: uid(),
-      name,
-      role: DEFAULT_ROLE,
-      pinSalt: salt,
-      pinHash: await hashPin(value, salt),
-    });
-    usersState.users.push(user);
-    await startSession(user);
     return;
   }
 
@@ -5202,7 +5245,7 @@ function wireUsers() {
   $('#lockUnlock')?.addEventListener('click', submitPin);
   $('#lockBio')?.addEventListener('click', unlockWithBio);
   $('#lockCancel')?.addEventListener('click', cancelLock);
-  ['#lockPin', '#lockPin2', '#lockName'].forEach((selector) => {
+  ['#lockPin', '#lockPin2'].forEach((selector) => {
     $(selector)?.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') {
         event.preventDefault();
@@ -5226,7 +5269,6 @@ function wireUsers() {
     renderLockScreen();
   });
 
-  $('#lockCreate')?.addEventListener('click', () => openGate('create'));
   $('#lockAdmin')?.addEventListener('click', () => openGate('admin', { user: ensureAdminUser() }));
   $('#lockBack')?.addEventListener('click', () => openGate('login'));
 
@@ -5236,6 +5278,10 @@ function wireUsers() {
   });
 
   $('#btnAddUser')?.addEventListener('click', () => {
+    if (!canCreateUsers()) {
+      toast('إنشاء الحسابات متاح لمدير النظام ومدير الأسطول فقط');
+      return;
+    }
     const user = normalizeUser({ id: uid(), name: `مستخدم ${usersState.users.length + 1}`, role: DEFAULT_ROLE });
     user.perms = rolePerms(DEFAULT_ROLE);
     usersState.users.push(user);

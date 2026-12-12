@@ -991,6 +991,8 @@ body[data-can-inspect="1"] .view-note.view-note-insp{display:none!important}
 }
 body[data-can-add="0"] .view-note{display:block}
 body[data-can-fleet="0"] #fleetAdd{display:none}
+body[data-can-create-user="0"] #btnNewUser,
+body[data-can-create-user="0"] #btnAddUser{display:none}
 body[data-can-import="0"] #btnFleetImport{display:none}
 body[data-can-import="0"] #fleetDrop,
 body[data-can-import="0"] #fleetPick,

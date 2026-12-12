@@ -68,6 +68,10 @@
       <span class="di-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 5.5a3 3 0 0 1 0 5.8"/><path d="M17.5 20a5.6 5.6 0 0 0-2-4.3"/></svg></span>
       <span class="di-text"><strong>المستخدمون والصلاحيات</strong><small>إضافة المستخدمين وتحديد صلاحياتهم</small></span>
     </button>
+    <button class="drawer-item" id="btnNewUser" type="button">
+      <span class="di-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M19 8v6M16 11h6"/></svg></span>
+      <span class="di-text"><strong>إضافة مستخدم</strong><small>إنشاء حساب جديد لموظف</small></span>
+    </button>
     <button class="drawer-item" id="btnFleetImport" type="button">
       <span class="di-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M12 18v-6"/><path d="m9 15 3-3 3 3"/></svg></span>
       <span class="di-text"><strong>إضافة المركبات</strong><small>استيراد Excel / CSV / ZIP</small></span>
@@ -966,6 +970,29 @@
   </form>
 </dialog>
 
+<dialog id="newUserDialog" class="modal" aria-labelledby="newUserTitle">
+  <form id="newUserForm">
+    <h2 id="newUserTitle">إضافة مستخدم جديد</h2>
+    <p class="muted">أنشئ حسابًا جديدًا. اترك الرقم السري فارغًا ليضبطه المستخدم عند أول دخول.</p>
+    <div class="field">
+      <label for="newUserName">الاسم</label>
+      <input id="newUserName" type="text" maxlength="30" autocomplete="off" required>
+    </div>
+    <div class="field">
+      <label for="newUserRole">الدور</label>
+      <select id="newUserRole"></select>
+    </div>
+    <div class="field">
+      <label for="newUserPin">الرقم السري (اختياري)</label>
+      <input id="newUserPin" type="password" maxlength="40" autocomplete="new-password" placeholder="6 أحرف على الأقل">
+    </div>
+    <div class="modal-actions">
+      <button class="btn ghost" type="button" id="newUserCancel">إلغاء</button>
+      <button class="btn primary" type="submit">إنشاء الحساب</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="fleetImportDialog" class="modal fleet-import-dialog" aria-labelledby="fleetImportTitle">
   <div class="fleet-import-modal">
     <div class="fleet-import-head">
@@ -1024,7 +1051,6 @@
     <h2 id="lockTitle">تسجيل الدخول</h2>
     <p class="muted" id="lockUser"></p>
     <div class="lock-users" id="lockUsers" hidden></div>
-    <input id="lockName" type="text" maxlength="30" autocomplete="name" placeholder="الاسم" aria-label="اسم المستخدم" hidden>
     <input id="lockPin" type="password" maxlength="40" autocomplete="current-password" placeholder="الرقم السري" aria-label="الرقم السري">
     <input id="lockPin2" type="password" maxlength="40" autocomplete="new-password" placeholder="تأكيد الرقم السري" aria-label="تأكيد الرقم السري" hidden>
     <p class="lock-hint" id="lockHint" hidden>6 أحرف على الأقل — لا تستخدم رقمًا يعرفه غيرك.</p>
@@ -1039,7 +1065,6 @@
       الدخول بالبصمة
     </button>
     <div class="lock-links">
-      <button class="lock-link primary" type="button" id="lockCreate">إنشاء حساب جديد</button>
       <button class="lock-link admin" type="button" id="lockAdmin">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.4-2.9 8.4-7 10-4.1-1.6-7-5.6-7-10V6l7-3z"/><path d="M9.5 12l1.8 1.8 3.4-3.6"/></svg>
         دخول مدير النظام
