@@ -21,6 +21,7 @@
     { "name": "المركبات", "short_name": "المركبات", "url": "./?view=fleet", "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }] },
     { "name": "جولة الحافلة", "short_name": "الجولة", "url": "./?view=visit", "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }] },
     { "name": "جرد الديزل", "short_name": "الديزل", "url": "./?view=diesel", "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }] },
-    { "name": "بيان الحافلات", "short_name": "البيان", "url": "./?view=buses", "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }] }
+    { "name": "بيان الحافلات", "short_name": "البيان", "url": "./?view=buses", "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "متابعة الغسيل", "short_name": "الغسيل", "url": "./?view=wash", "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }] }
   ]
 }

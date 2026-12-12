@@ -120,6 +120,10 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4h6a2 2 0 0 1 2 2v14H7V6a2 2 0 0 1 2-2z"/><path d="M7 8h10M7 12h10"/><path d="M10 20v-3h4v3"/><path d="M4 8v8M20 8v8"/></svg>
       بيان الحافلات
     </button>
+    <button class="mod" type="button" data-view="wash">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3s6 6.5 6 10a6 6 0 0 1-12 0c0-3.5 6-10 6-10z"/><path d="m9 13 2 2 4-4"/></svg>
+      متابعة الغسيل
+    </button>
     </nav>
     <button class="filter-toggle" id="filterToggle" type="button" aria-expanded="false" aria-controls="filterFields">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg>
@@ -719,6 +723,104 @@
         <h3>لا توجد بيانات حالة بعد</h3>
         <p data-when-inspect>سجّل أول بيان حالة من النموذج بالأعلى: كمية الديزل، قراءة العداد، حالة الأجزاء، الملاحظات والصور.</p>
         <p data-when-view-inspect hidden>لا توجد بيانات حالة معروضة حاليًا.</p>
+      </div>
+    </section>
+  </div>
+
+  <div id="viewWash" class="view" hidden>
+
+    <p class="view-note">وضع المشاهدة: يمكنك عرض البيانات والطباعة فقط.</p>
+
+    <div class="print-only" aria-hidden="true">
+      <strong>تقرير متابعة الغسيل</strong>
+      <span class="print-filter" data-print-filter></span>
+      <span id="printDateWash"></span>
+    </div>
+
+    <section class="card entry">
+      <div class="card-head">
+        <h2 id="washFormTitle">تسجيل متابعة غسيل</h2>
+        <span class="badge-edit" id="washEditBadge" hidden>وضع التعديل</span>
+      </div>
+
+      <form id="washForm" novalidate>
+        <div class="grid wash-grid">
+          <div class="field">
+            <label for="washPlate">رقم الحافلة <span class="req">*</span></label>
+            <input id="washPlate" name="plate" type="text" list="plateList" placeholder="مثال: ١٢٣٤ — أ ب ج" autocomplete="off" required>
+            <p class="type-note" id="washTypeNote" hidden></p>
+          </div>
+
+          <div class="field">
+            <label for="washOps">إدارة التشغيل</label>
+            <input id="washOps" name="operations" type="text" placeholder="اسم المسؤول أو ملاحظة إدارة التشغيل" autocomplete="off">
+          </div>
+
+          <div class="field">
+            <label for="washDept">إدارة الغسيل</label>
+            <input id="washDept" name="washing" type="text" placeholder="اسم المسؤول أو ملاحظة إدارة الغسيل" autocomplete="off">
+          </div>
+
+          <div class="field">
+            <label for="washTime">وقت الغسيل <span class="req">*</span></label>
+            <input id="washTime" name="washTime" type="datetime-local" required>
+          </div>
+
+          <div class="field full">
+            <label for="washNotes">الملاحظات</label>
+            <textarea id="washNotes" name="notes" rows="2" placeholder="مثال: غسيل خارجي وداخلي، تنظيف المقاعد، ملاحظة على حالة الحافلة…"></textarea>
+          </div>
+        </div>
+
+        <div class="form-actions">
+          <button class="btn primary lg" type="submit" id="washSave">حفظ سجل الغسيل</button>
+          <button class="btn ghost" type="button" id="washReset">تفريغ النموذج</button>
+          <button class="btn danger-ghost" type="button" id="washCancelEdit" hidden>إلغاء التعديل</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="card list">
+      <div class="card-head list-head">
+        <div class="tabs" role="tablist">
+          <button class="tab active" type="button">سجلات الغسيل</button>
+        </div>
+        <button class="filter-chip" type="button" data-clear-filter hidden>مفلتر — فك الفلتر</button>
+      </div>
+
+      <div class="table-wrap">
+        <table class="data-table table-compact table-fixed wash-table" id="washTable">
+          <colgroup>
+            <col style="width:60px">
+            <col style="width:170px">
+            <col style="width:170px">
+            <col style="width:170px">
+            <col>
+            <col style="width:160px">
+            <col style="width:86px">
+          </colgroup>
+          <thead>
+            <tr>
+              <th class="num">م</th>
+              <th>رقم الحافلة</th>
+              <th>إدارة التشغيل</th>
+              <th>إدارة الغسيل</th>
+              <th>الملاحظات</th>
+              <th>وقت الغسيل</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="washBody"></tbody>
+        </table>
+      </div>
+
+      <div class="empty" id="washEmptyState" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3s6 6.5 6 10a6 6 0 0 1-12 0c0-3.5 6-10 6-10z"/><path d="m9 13 2 2 4-4"/>
+        </svg>
+        <h3>لا توجد سجلات غسيل بعد</h3>
+        <p data-when-add>سجّل أول عملية غسيل من النموذج بالأعلى: رقم الحافلة، إدارة التشغيل، إدارة الغسيل، وقت الغسيل والملاحظات.</p>
+        <p data-when-view hidden>لا توجد سجلات غسيل معروضة حاليًا.</p>
       </div>
     </section>
   </div>

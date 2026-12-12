@@ -6,7 +6,7 @@
    ============================================================ */
 
 const DB_NAME = 'diesel-inventory';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 const SETTINGS_KEY = 'diesel.settings.v2';
 const LEGACY_SETTINGS_KEY = 'diesel.settings.v1';
 
@@ -28,12 +28,14 @@ const state = {
   records: [],
   inspections: [],
   vehicles: [],
+  wash: [],
   fleetPage: 120,
   editingVehicleId: null,
   settings: { categories: DEFAULT_CATEGORIES.map((category) => ({ ...category })), currency: 'ر.س', price: null },
   editingId: null,
   editingPrice: null,
   editingInspId: null,
+  editingWashId: null,
   filters: { q: '', type: '', status: '', item: '', itemStatus: '', from: '', to: '' },
   lightbox: { photos: [], index: 0, url: null, record: null },
 };
@@ -102,6 +104,7 @@ function openDB() {
       if (!db.objectStoreNames.contains('photos')) db.createObjectStore('photos', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('inspections')) db.createObjectStore('inspections', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('vehicles')) db.createObjectStore('vehicles', { keyPath: 'id' });
+      if (!db.objectStoreNames.contains('wash')) db.createObjectStore('wash', { keyPath: 'id' });
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
@@ -597,8 +600,8 @@ async function saveRecord(event) {
 
 /* ---------------- data ---------------- */
 async function refresh() {
-  const [records, inspections, vehicles] = await Promise.all([
-    idb.all('records'), idb.all('inspections'), idb.all('vehicles'),
+  const [records, inspections, vehicles, wash] = await Promise.all([
+    idb.all('records'), idb.all('inspections'), idb.all('vehicles'), idb.all('wash'),
   ]);
   state.records = records
     .map(applyCurrentPrice)
@@ -607,8 +610,12 @@ async function refresh() {
     (a, b) => new Date(b.date) - new Date(a.date) || new Date(b.createdAt) - new Date(a.createdAt),
   );
   state.vehicles = vehicles.sort(compareVehicles);
+  state.wash = wash.sort(
+    (a, b) => new Date(b.washTime) - new Date(a.washTime) || new Date(b.createdAt) - new Date(a.createdAt),
+  );
   renderAll();
   renderInspectionsAll();
+  renderWash();
   syncFilterUI();
   renderTodayVisits();
   renderFleet();
@@ -678,6 +685,9 @@ function syncFilterUI() {
     line.classList.toggle('on', active);
   });
   const busesView = document.body.dataset.view === 'buses';
+  const washView = document.body.dataset.view === 'wash';
+  const typeField = $('#gType');
+  if (typeField) typeField.hidden = washView;
   const status = $('#gStatus');
   if (status) status.hidden = !busesView;
   const item = $('#gItem');
@@ -694,6 +704,7 @@ function applyFilters() {
   state.fleetPage = FLEET_PAGE;
   renderAll();
   renderInspectionsAll();
+  renderWash();
   renderFleet();
   syncFilterUI();
 }
@@ -1057,6 +1068,101 @@ async function saveInspection(event) {
   }
 }
 
+function resetWashForm() {
+  const form = $('#washForm');
+  if (!form) return;
+  form.reset();
+  state.editingWashId = null;
+  $('#washEditBadge').hidden = true;
+  $('#washCancelEdit').hidden = true;
+  $('#washFormTitle').textContent = 'تسجيل متابعة غسيل';
+  $('#washSave').textContent = 'حفظ سجل الغسيل';
+  form.washTime.value = nowInputValue();
+  paintTypeNote('#washTypeNote', '');
+}
+
+function setWashEditing(record) {
+  const form = $('#washForm');
+  if (!form) return;
+  if (!record) {
+    resetWashForm();
+    return;
+  }
+  state.editingWashId = record.id;
+  $('#washEditBadge').hidden = false;
+  $('#washCancelEdit').hidden = false;
+  $('#washFormTitle').textContent = 'تعديل سجل غسيل';
+  $('#washSave').textContent = 'حفظ التعديلات';
+  form.plate.value = record.plate || '';
+  form.operations.value = record.operations || '';
+  form.washing.value = record.washing || '';
+  form.washTime.value = nowInputValue(new Date(record.washTime));
+  form.notes.value = record.notes || '';
+  paintTypeNote('#washTypeNote', record.plate || '');
+}
+
+function renderWashType() {
+  paintTypeNote('#washTypeNote', $('#washForm')?.plate?.value || '');
+}
+
+async function saveWash(event) {
+  event.preventDefault();
+  const form = $('#washForm');
+  const previous = state.editingWashId
+    ? state.wash.find((record) => record.id === state.editingWashId)
+    : null;
+  if (!can(previous ? 'edit' : 'add')) {
+    toast(previous ? 'لا تملك صلاحية التعديل' : 'لا تملك صلاحية الإضافة');
+    return;
+  }
+  const plate = form.plate.value.trim();
+  if (!plate) {
+    form.plate.focus();
+    toast('أدخل رقم الحافلة');
+    return;
+  }
+  if (!form.washTime.value) {
+    form.washTime.focus();
+    toast('حدد وقت الغسيل');
+    return;
+  }
+  const time = new Date(form.washTime.value);
+  if (Number.isNaN(time.getTime())) {
+    form.washTime.focus();
+    toast('وقت الغسيل غير صالح');
+    return;
+  }
+  const type = previous && plateKey(previous.plate) === plateKey(plate)
+    ? previous.type
+    : derivedType(plate);
+  const record = {
+    id: previous?.id || uid(),
+    plate,
+    plateKey: plateKey(plate),
+    type,
+    typeName: categoryOf(type)?.name || '',
+    operations: form.operations.value.trim(),
+    washing: form.washing.value.trim(),
+    notes: form.notes.value.trim(),
+    washTime: time.toISOString(),
+    user: previous?.user || currentUserName(),
+    createdAt: previous?.createdAt || new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+  if (previous) record.updatedBy = currentUserName();
+
+  try {
+    await idb.put('wash', record);
+    await upsertVehicle(plate, type, '');
+    resetWashForm();
+    await refresh();
+    toast(previous ? 'تم حفظ التعديلات' : 'تم حفظ سجل الغسيل');
+  } catch (error) {
+    console.error(error);
+    toast('تعذر الحفظ — حاول مرة أخرى');
+  }
+}
+
 function filteredInspections() {
   const { q, type, from, to, status, item, itemStatus } = state.filters;
   const term = q.trim().toLowerCase();
@@ -1080,6 +1186,19 @@ function filteredInspections() {
     }
     if (!term) return true;
     return [record.plate, record.driver, record.notes, categoryName(record)]
+      .some((value) => String(value || '').toLowerCase().includes(term));
+  });
+}
+
+function filteredWash() {
+  const { q, from, to } = state.filters;
+  const term = q.trim().toLowerCase();
+  return state.wash.filter((record) => {
+    const key = localDateKey(record.washTime);
+    if (from && key < from) return false;
+    if (to && key > to) return false;
+    if (!term) return true;
+    return [record.plate, record.operations, record.washing, record.notes, categoryName(record)]
       .some((value) => String(value || '').toLowerCase().includes(term));
   });
 }
@@ -1152,8 +1271,51 @@ function renderInspectionsAll() {
   $('#inspectionsTable').hidden = rows.length === 0;
 }
 
+function renderWash() {
+  const rows = filteredWash();
+  const body = $('#washBody');
+  if (!body) return;
+  body.innerHTML = rows.map((record, index) => {
+    const time = formatDateTime(record.washTime);
+    const notes = String(record.notes || '').trim();
+    return `
+      <tr data-id="${record.id}">
+        <td class="num" data-label="م">${index + 1}</td>
+        <td class="plate" data-label="رقم الحافلة" title="${esc(record.plate)}">${esc(record.plate)}</td>
+        <td data-label="إدارة التشغيل">${esc(record.operations || '—')}</td>
+        <td data-label="إدارة الغسيل">${esc(record.washing || '—')}</td>
+        <td class="notes" data-label="الملاحظات" title="${esc(notes)}">${notes ? esc(notes) : '—'}</td>
+        <td class="date" data-label="وقت الغسيل" title="${time}${record.user ? ` — أدخله: ${esc(record.user)}` : ''}"><span dir="ltr">${time}</span></td>
+        <td>
+          <div class="row-actions">
+            <button class="icon-btn" type="button" data-act="wedit" data-id="${record.id}" title="تعديل" aria-label="تعديل">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
+            </button>
+            <button class="icon-btn danger" type="button" data-act="wdelete" data-id="${record.id}" title="حذف" aria-label="حذف">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>
+            </button>
+          </div>
+        </td>
+      </tr>`;
+  }).join('');
+
+  $('#washEmptyState').hidden = rows.length > 0;
+  $('#washTable').hidden = rows.length === 0;
+}
+
 function setView(view) {
-  const target = ['buses', 'visit', 'fleet'].includes(view) ? view : 'diesel';
+  const target = ['buses', 'visit', 'fleet', 'wash'].includes(view) ? view : 'diesel';
+  if (target === 'wash') {
+    state.filters.type = '';
+    state.filters.status = '';
+    state.filters.item = '';
+    state.filters.itemStatus = '';
+    ['#gType', '#gStatus', '#gItem', '#gItemStatus'].forEach((selector) => {
+      const field = $(selector);
+      if (field) field.value = '';
+    });
+    renderWash();
+  }
   document.body.dataset.view = target;
   $$('.mod').forEach((button) => {
     const active = button.dataset.view === target;
@@ -1164,6 +1326,9 @@ function setView(view) {
   $('#viewFleet').hidden = target !== 'fleet';
   $('#viewDiesel').hidden = target !== 'diesel';
   $('#viewBuses').hidden = target !== 'buses';
+  $('#viewWash').hidden = target !== 'wash';
+  const searchField = $('#gSearch');
+  if (searchField) searchField.placeholder = target === 'wash' ? 'بحث: حافلة، إدارة، ملاحظات…' : 'بحث: لوحة، سائق، ملاحظات…';
   localStorage.setItem('diesel.view', target);
   syncFilterUI();
   renderViewExport();
@@ -1548,6 +1713,23 @@ function vehicleSheet(rows) {
   };
 }
 
+function washSheet(rows) {
+  return {
+    name: 'متابعة الغسيل',
+    widths: [6, 22, 24, 24, 38, 18, 16],
+    header: ['م', 'رقم الحافلة', 'إدارة التشغيل', 'إدارة الغسيل', 'الملاحظات', 'وقت الغسيل', 'المستخدم'],
+    rows: rows.map((record, index) => [
+      index + 1,
+      record.plate,
+      record.operations || '',
+      record.washing || '',
+      record.notes || '',
+      xlsxDate(record.washTime),
+      record.user || '',
+    ]),
+  };
+}
+
 function exportExcel() {
   if (!can('export')) {
     toast('لا تملك صلاحية التصدير');
@@ -1555,7 +1737,8 @@ function exportExcel() {
   }
   const dieselRows = filteredRecords();
   const inspectionRows = filteredInspections();
-  if (!dieselRows.length && !inspectionRows.length) {
+  const washRows = filteredWash();
+  if (!dieselRows.length && !inspectionRows.length && !washRows.length) {
     toast('لا توجد بيانات للتصدير');
     return;
   }
@@ -1563,6 +1746,7 @@ function exportExcel() {
   const sheets = [];
   if (dieselRows.length) sheets.push(dieselDetailSheet(dieselRows), dieselSummarySheet(dieselRows));
   if (inspectionRows.length) sheets.push(inspectionSheet(inspectionRows));
+  if (washRows.length) sheets.push(washSheet(washRows));
 
   download(buildXlsx(sheets), `تقرير-فحص-المركبات-${localDateKey(new Date())}.xlsx`);
   toast('تم تصدير ملف Excel');
@@ -1573,6 +1757,7 @@ const VIEW_EXPORT = {
   visit: { label: 'تصدير الجولات', file: 'جولات-الحافلات', empty: 'لا توجد جولات للتصدير' },
   diesel: { label: 'تصدير الديزل', file: 'جرد-الديزل', empty: 'لا توجد سجلات للتصدير' },
   buses: { label: 'تصدير البيانات', file: 'بيان-الحافلات', empty: 'لا توجد بيانات للتصدير' },
+  wash: { label: 'تصدير متابعة الغسيل', file: 'متابعة-الغسيل', empty: 'لا توجد سجلات غسيل للتصدير' },
 };
 
 function activeView() {
@@ -1622,13 +1807,20 @@ function exportViewExcel() {
       return;
     }
     sheets = [dieselDetailSheet(rows), dieselSummarySheet(rows)];
-  } else {
+  } else if (view === 'buses') {
     const rows = filteredInspections();
     if (!rows.length) {
       toast(meta.empty);
       return;
     }
     sheets = [inspectionSheet(rows)];
+  } else {
+    const rows = filteredWash();
+    if (!rows.length) {
+      toast(meta.empty);
+      return;
+    }
+    sheets = [washSheet(rows)];
   }
 
   download(buildXlsx(sheets), `${meta.file}-${stamp}.xlsx`);
@@ -1652,7 +1844,7 @@ function filterSummary(filters) {
   return parts.filter(Boolean).length ? `تصفية: ${parts.filter(Boolean).join(' — ')}` : 'جميع السجلات';
 }
 
-function pdfShell({ title, subtitle, meta, kpis, table, note }) {
+function pdfShell({ title, subtitle, meta, kpis, table, note, dense = INSPECTION_ITEMS.length > 16 }) {
   return `<div class="rpt">
     <header class="rpt-head">
       <div>
@@ -1664,7 +1856,7 @@ function pdfShell({ title, subtitle, meta, kpis, table, note }) {
     <div class="rpt-kpis">${kpis.map(([label, value, sub]) => `
       <div class="rpt-kpi"><span>${esc(label)}</span><strong>${value}</strong><small>${esc(sub)}</small></div>`).join('')}
     </div>
-    <table class="rpt-table${INSPECTION_ITEMS.length > 16 ? ' dense' : ''}">${table}</table>
+    <table class="rpt-table${dense ? ' dense' : ''}">${table}</table>
     <footer class="rpt-foot"><span>${esc(note)}</span><span dir="ltr">${formatDateTime(new Date())}</span></footer>
   </div>`;
 }
@@ -1836,6 +2028,48 @@ function buildBusesReport(rows, meta) {
   });
 }
 
+function buildWashReport(rows, meta) {
+  const today = localDateKey(new Date());
+  const todayCount = rows.filter((record) => localDateKey(record.washTime) === today).length;
+  const last = rows[0];
+  const kpis = [
+    ['سجلات الغسيل', `${nf.format(rows.length)} سجل`, `${nf.format(new Set(rows.map((r) => r.plate)).size)} حافلة`],
+    ['غسيل اليوم', `${nf.format(todayCount)}`, formatDate(new Date())],
+    ['آخر غسيل', last ? formatTime(last.washTime) : '—', last ? formatDate(last.washTime) : 'لا يوجد'],
+  ];
+
+  const body = rows.map((record, index) => `
+    <tr>
+      <td class="num">${index + 1}</td>
+      <td class="plate">${esc(record.plate)}</td>
+      <td>${esc(record.operations || '—')}</td>
+      <td>${esc(record.washing || '—')}</td>
+      <td>${esc(record.notes || '—')}</td>
+      <td class="num" dir="ltr">${formatDateTime(record.washTime)}</td>
+    </tr>`).join('');
+
+  const table = `
+    <thead><tr>
+      <th style="width:26px">م</th>
+      <th style="width:140px">رقم الحافلة</th>
+      <th style="width:170px">إدارة التشغيل</th>
+      <th style="width:170px">إدارة الغسيل</th>
+      <th>الملاحظات</th>
+      <th style="width:130px">وقت الغسيل</th>
+    </tr></thead>
+    <tbody>${body}</tbody>`;
+
+  return pdfShell({
+    title: 'متابعة الغسيل',
+    subtitle: `تقرير غسيل الحافلات — ${nf.format(rows.length)} سجل`,
+    meta,
+    kpis,
+    table,
+    note: 'سجل واحد لكل عملية غسيل — يشمل إدارة التشغيل وإدارة الغسيل والملاحظات ووقت الغسيل.',
+    dense: false,
+  });
+}
+
 function buildFleetReport(rows, meta) {
   const stats = visitStatsByPlate();
   const sorted = [...rows].sort(compareVehicles);
@@ -1950,7 +2184,9 @@ async function exportPdf(trigger = null) {
       ? filteredRecords().filter((record) => record.visitId)
       : view === 'diesel'
         ? filteredRecords()
-        : filteredInspections();
+        : view === 'wash'
+          ? filteredWash()
+          : filteredInspections();
   if (!rows.length) {
     toast('لا توجد بيانات للتصدير');
     return;
@@ -1963,7 +2199,7 @@ async function exportPdf(trigger = null) {
   const meta = `<div>تاريخ الإصدار: <span dir="ltr">${formatDateTime(new Date())}</span></div>
     <div class="meta-filter${filtersActive() ? ' on' : ''}">${esc(filterSummary(state.filters))}</div>`;
 
-  const builder = { fleet: buildFleetReport, visit: buildVisitReport, diesel: buildDieselReport, buses: buildBusesReport }[view] || buildDieselReport;
+  const builder = { fleet: buildFleetReport, visit: buildVisitReport, diesel: buildDieselReport, buses: buildBusesReport, wash: buildWashReport }[view] || buildDieselReport;
   host.innerHTML = builder(rows, meta);
   const report = host.firstElementChild;
   fitOneLine(report);
@@ -2034,7 +2270,7 @@ async function exportPdf(trigger = null) {
       pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', margin, margin, contentWidth, canvas.height / (canvas.width / contentWidth));
     }
 
-    const fileNames = { fleet: 'المركبات', visit: 'جولات-الحافلات', diesel: 'جرد-الديزل', buses: 'بيان-الحافلات' };
+    const fileNames = { fleet: 'المركبات', visit: 'جولات-الحافلات', diesel: 'جرد-الديزل', buses: 'بيان-الحافلات', wash: 'متابعة-الغسيل' };
     pdf.save(`فحص-المركبات-${fileNames[view] || 'تقرير'}-${localDateKey(new Date())}.pdf`);
     toast('تم إنشاء ملف PDF');
   } catch (error) {
@@ -2062,12 +2298,13 @@ async function exportBackup() {
     }
   }
   const payload = {
-    app: 'diesel-inventory', version: 3,
+    app: 'diesel-inventory', version: 4,
     exportedAt: new Date().toISOString(),
     settings: state.settings,
     records: state.records,
     inspections: state.inspections,
     vehicles: state.vehicles,
+    wash: state.wash,
     photos,
   };
   download(new Blob([JSON.stringify(payload)], { type: 'application/json' }),
@@ -2094,7 +2331,8 @@ async function importBackup(file) {
     if (!payload || !Array.isArray(payload.records)) throw new Error('ملف غير صالح');
     const inspectionCount = Array.isArray(payload.inspections) ? payload.inspections.length : 0;
     const vehicleCount = Array.isArray(payload.vehicles) ? payload.vehicles.length : 0;
-    const message = `سيتم استبدال البيانات الحالية بـ ${payload.records.length} سجل ديزل و${inspectionCount} بيان حالة و${vehicleCount} مركبة. متابعة؟`;
+    const washPart = Array.isArray(payload.wash) ? ` و${payload.wash.length} سجل غسيل` : '';
+    const message = `سيتم استبدال البيانات الحالية بـ ${payload.records.length} سجل ديزل و${inspectionCount} بيان حالة و${vehicleCount} مركبة${washPart}. متابعة؟`;
     if (!confirm(message)) return;
 
     await idb.clear('records');
@@ -2109,6 +2347,10 @@ async function importBackup(file) {
     if (Array.isArray(payload.vehicles)) {
       await idb.clear('vehicles');
       for (const vehicle of payload.vehicles) await idb.put('vehicles', vehicle);
+    }
+    if (Array.isArray(payload.wash)) {
+      await idb.clear('wash');
+      for (const record of payload.wash) await idb.put('wash', record);
     }
     if (payload.settings) {
       const incoming = payload.settings;
@@ -2140,6 +2382,43 @@ async function importBackup(file) {
 }
 
 /* ---------------- events ---------------- */
+function wireWash() {
+  $('#washForm')?.addEventListener('submit', saveWash);
+  $('#washPlate')?.addEventListener('input', renderWashType);
+  $('#washReset')?.addEventListener('click', resetWashForm);
+  $('#washCancelEdit')?.addEventListener('click', () => {
+    resetWashForm();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+
+  $('#washBody')?.addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-act]');
+    if (!button) return;
+    const record = state.wash.find((item) => item.id === button.dataset.id);
+    if (!record) return;
+
+    if (button.dataset.act === 'wedit') {
+      if (!can('edit')) {
+        toast('لا تملك صلاحية التعديل');
+        return;
+      }
+      setWashEditing(record);
+      $('#washForm')?.closest('.card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      $('#washPlate')?.focus({ preventScroll: true });
+    } else if (button.dataset.act === 'wdelete') {
+      if (!can('delete')) {
+        toast('لا تملك صلاحية الحذف');
+        return;
+      }
+      if (!confirm(`حذف سجل غسيل ${record.plate} — ${formatDateTime(record.washTime)}؟`)) return;
+      await idb.del('wash', record.id);
+      if (state.editingWashId === record.id) resetWashForm();
+      await refresh();
+      toast('تم الحذف');
+    }
+  });
+}
+
 function wireEvents() {
   const form = $('#entryForm');
 
@@ -3600,6 +3879,7 @@ async function init() {
   wireVisit();
   wireVisitVehicles();
   wireFleet();
+  wireWash();
   dieselPhotos = new PhotoPicker({
     dropzone: '#dropzone', input: '#filePhotos', cameraButton: '#btnCamera', cameraInput: '#fileCamera',
     list: '#photoList', count: '#photoCount',
@@ -3613,11 +3893,13 @@ async function init() {
   watchStickyTopline();
   $('#date').value = nowInputValue();
   $('#inspDate').value = nowInputValue();
+  resetWashForm();
   const printedAt = `<span dir="ltr">${formatDateTime(new Date())}</span>`;
   $('#printDate').innerHTML = `تاريخ الطباعة: ${printedAt}`;
   $('#printDateBuses').innerHTML = `تاريخ الطباعة: ${printedAt}`;
+  $('#printDateWash').innerHTML = `تاريخ الطباعة: ${printedAt}`;
   const requestedView = new URLSearchParams(location.search).get('view');
-  const knownViews = ['visit', 'fleet', 'diesel', 'buses'];
+  const knownViews = ['visit', 'fleet', 'diesel', 'buses', 'wash'];
   setView(knownViews.includes(requestedView) ? requestedView : (localStorage.getItem('diesel.view') || 'fleet'));
   setupPwa();
 

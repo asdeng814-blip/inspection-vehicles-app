@@ -176,6 +176,9 @@ svg{width:100%;height:100%;display:block}
 .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px 16px}
 .grid.triple{grid-template-columns:repeat(3,minmax(0,1fr))}
 .grid.pair{grid-template-columns:repeat(2,minmax(0,1fr))}
+.grid.wash-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+@media (max-width:1080px){.grid.wash-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:760px){.grid.wash-grid{grid-template-columns:1fr}}
 .topline{
   display:flex;flex-direction:column;align-items:stretch;gap:10px;
   position:sticky;top:var(--sticky-top,0px);z-index:25;
@@ -450,6 +453,7 @@ input[type=number]{font-variant-numeric:tabular-nums}
 .data-table .plate{font-weight:700;white-space:nowrap}
 .data-table .date{white-space:nowrap;color:var(--ink-2);font-size:12.5px;font-variant-numeric:tabular-nums}
 .data-table .notes{max-width:220px;color:var(--ink-2);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wash-table .notes{max-width:none;white-space:normal;overflow-wrap:anywhere}
 .data-table tfoot td{padding:11px 12px;background:#f8fafc;font-weight:800;border-top:1px solid var(--line)}
 .chip{display:inline-block;padding:3px 9px;border-radius:999px;font-size:11.5px;font-weight:700;white-space:nowrap}
 .chip-a{background:var(--brand-soft);color:var(--brand-2)}
@@ -693,7 +697,7 @@ input[type=number]{font-variant-numeric:tabular-nums}
 @media print{
   @page{size:A4 landscape;margin:12mm}
   body{background:#fff}
-  .modulenav,.entry,.tabs,.tools,.row-actions,.footnote,.toast,.kpi-icon,.filterbar,.pricebar,.filter-toggle,.filter-chip,.drawer,.drawer-backdrop{display:none!important}
+  .modulenav,.entry,.tabs,.tools,.row-actions,.footnote,.toast,.kpi-icon,.filterbar,.pricebar,.filter-toggle,.filter-chip,.drawer,.drawer-backdrop,.topline,#welcomeBar{display:none!important}
   .topbar{display:none!important}
   body.drawer-open{overflow:visible!important}
   .print-only{
@@ -899,11 +903,13 @@ input[type=number]{font-variant-numeric:tabular-nums}
 /* ---------- المستخدمون والصلاحيات ---------- */
 body[data-can-edit="0"] [data-act="edit"],
 body[data-can-edit="0"] [data-act="iedit"],
-body[data-can-edit="0"] [data-act="veh-edit"]{display:none!important}
+body[data-can-edit="0"] [data-act="veh-edit"],
+body[data-can-edit="0"] [data-act="wedit"]{display:none!important}
 body[data-can-inspect="1"] [data-act="iedit"]{display:inline-flex!important}
 body[data-can-delete="0"] [data-act="delete"],
 body[data-can-delete="0"] [data-act="idelete"],
-body[data-can-delete="0"] [data-act="veh-del"]{display:none!important}
+body[data-can-delete="0"] [data-act="veh-del"],
+body[data-can-delete="0"] [data-act="wdelete"]{display:none!important}
 body[data-can-settings="0"] #btnSettings{display:none}
 body[data-can-users="0"] #btnUsers{display:none!important}
 body[data-can-restore="0"] #btnRestore{display:none}
