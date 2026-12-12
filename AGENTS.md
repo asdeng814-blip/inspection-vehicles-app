@@ -25,7 +25,7 @@ cd /workspace/project && python3 -m http.server 12000 --bind 0.0.0.0 &
 - `inspections` (بيان الحافلات): `{id, visitId?, type, typeName, plate, driver, date, liters, dieselOdometer, items{key:ok|note|bad}, itemNotes{key}, itemPhotos{key:[photo]}, notes, photos[]}`.
 - `photos`: `{id, blob, name, createdAt}` — الصور تُشار إليها بالمعرّف مع `thumb` (dataURL) داخل السجل.
 - `vehicles` (المركبات): `{id, plate, plateKey, type, typeName, driver, notes, createdAt, updatedAt}`.
-- `wash` (متابعة الغسيل): `{id, plate, plateKey, type, typeName, washTypes[], operations, storage, washing, notes, washTime, user, createdAt, updatedAt}`.
+- `wash` (متابعة الغسيل): `{id, plate, plateKey, type, typeName, washTypes[], operations, storage, workers[], notes, washTime, user, createdAt, updatedAt}`. السجلات القديمة قد تحمل `washing` نصيًا بدل `workers` ويُقرأ كاحتياط (`washWorkersOf`).
 - `settings` في localStorage بمفتاح `diesel.settings.v2` (ترحيل تلقائي من `v1`).
 
 ## التبويبات
@@ -62,11 +62,11 @@ cd /workspace/project && python3 -m http.server 12000 --bind 0.0.0.0 &
 فلتر الحالة **شامل**: «بها ملاحظات» يعرض أي بيان فيه بند واحد على الأقل «ملاحظة» (ولو كان فيه «تالف» كذلك)، و«بها أعطال» أي بيان فيه «تالف»، و«سليمة بالكامل» لا ملاحظة ولا تلف. لذلك قد لا تساوي أرقام الكروت عدد الصفوف: الكروت حصرية (كل بيان في خانة واحدة، ولهذا سُمّي «بها ملاحظات فقط»)، والفلتر بحثي. الخلايا المطابقة للفلتر تُبرز بالصنف `td.hit` (خلفية عنبرية) ليتضح أي بند حقّق الشرط. في «جولة الحافلة» زر «التالي: الفحص» لا يمنع الانتقال عند نقص رقم الحافلة أو كمية الديزل؛ يعرض `confirm()` بالحقول الناقصة ثم يكمل. وعند الحفظ تُحفظ الجولة بدون سجل ديزل إذا كانت الكمية صفرًا (`hasDiesel`)، ويظهر «لم يُسجّل» في المراجعة و«—» في جولات اليوم. أثناء الفلترة يضيف `syncFilterUI()` الصنف `body.is-filtering` (رأس كل `.data-table` يصير أصفر)، ويُظهر شارة `[data-clear-filter]` («مفلتر — فك الفلتر») في رأس جدولي السجلات والحافلات، ويكتب `[data-print-filter]` في ترويسة الطباعة، ويُبرز `filterSummary` في `.rpt-meta` داخل PDF. شريط `.topline` (التبويبات + «سعر اللتر») ملتصق أسفل الهيدر: `position:sticky; top:var(--sticky-top)`. القيمتان `--sticky-top` و`--sticky-offset` يحسبهما `syncStickyTop()` من ارتفاع `.topbar` و`.topline`، و`--sticky-offset` تُستخدم في `html{scroll-padding-top}` حتى لا يختفي المحتوى تحت الشريط عند `scrollIntoView`. `.wrap` يجب أن يبقى `display:flex;flex-direction:column` (لا grid) لأن عنصر الشبكة يتمدد داخل صفّه فقط فيتعطّل sticky. وفي الطباعة يُخفى `.topline` و`#welcomeBar`. `.card` بلا حشو داخلي؛ الحشو الأفقي يأتي من الحاويات: `.visit`, `.visit-list`, `.fleet-import`, `.fleet-kpis`, `.fleet-tools`, `.table-wrap`, `.empty-state`, `.import-result`, `#fleetMore` (18px، و14px عند ≤520px). أي حاوية جديدة داخل بطاقة لازم تحترم هذا وإلا التصق المحتوى بحد البطاقة. قائمة المركبات فيها عمود «م» = مسلسل العرض (يتابع عبر «المزيد» ويبدأ من 1 عند البحث/التصفية)، ويظهر على الجوال كشارة بجوار اللوحة. `FLEET_TYPE_RANK` يطابق أسماء الأنواع بـ regex بعد `normalizeArabic`، فيعمل مع أي تصنيفات يضيفها المستخدم. لا يوجد زر لنقل مركبة إلى آخر القائمة (أُزيل)؛ حقل `order` ما زال يُقرأ في `compareVehicles`، وزر «الترتيب الافتراضي» يعيد `order` إلى 0 لكل المركبات. الاستيراد يحافظ على `order` الموجود.
 
 ## متابعة الغسيل
-وحدة خامسة `#viewWash` (تبويب «متابعة الغسيل» بجوار «بيان الحافلات»): شاشة إدخال ثم جدول النتائج أسفلها بالأعمدة: م، رقم الحافلة، نوع الغسيل، إدارة التشغيل، إدارة التخزين، إدارة الغسيل، الملاحظات، وقت الغسيل.
+وحدة خامسة `#viewWash` (تبويب «متابعة الغسيل» بجوار «بيان الحافلات»): شاشة إدخال ثم جدول النتائج أسفلها بالأعمدة: م، رقم الحافلة، نوع الغسيل، إدارة التشغيل، إدارة التخزين، القائم بالمهام، الملاحظات، وقت الغسيل.
 - التخزين في مخزن IndexedDB جديد `wash` (`DB_VERSION = 4`)؛ السجل يحمل `type`/`typeName` المشتقين من اللوحة (`derivedType`) و`washTypes` (خارجي/داخلي/المقاعد/الستائر) و`user`/`updatedBy`، ويُستدعى `upsertVehicle` بعد الحفظ فتضاف الحافلة إلى قائمة المركبات تلقائيًا.
-- النموذج `#washForm`: `#washPlate` (مع `#washTypeNote`)، `#washOps` (إدارة التشغيل + شرائح اختيار سريع `#washOpsChips`)، `#washDept` (إدارة التخزين + `#washStorageChips`)، `#washWash` (إدارة الغسيل، نص حر)، `#washTime` (datetime-local تلقائي + زر `#washNow` + شارة `#washTimeHint`)، `#washTypes` (أزرار تبديل `external`/`internal`/`seats`/`curtains`)، `#washNotes`. الحفظ `saveWash` يتحقق من `can('add')` أو `can('edit')`، والتعديل `setWashEditing`، والتفريغ `resetWashForm`.
+- النموذج `#washForm`: `#washPlate` (مع `#washTypeNote`)، `#washOps` (قائمة اختيار إدارة التشغيل)، `#washDept` (قائمة اختيار إدارة التخزين)، `#washWorker1..4` (القائم بالمهام، أربعة حقول متراصة لاحتمال أكثر من شخص)، `#washTime` (datetime-local تلقائي + زر `#washNow` + شارة `#washTimeHint`)، `#washTypes` (أزرار تبديل `external`/`internal`/`seats`/`curtains`)، `#washNotes`. الحفظ `saveWash` يتحقق من `can('add')` أو `can('edit')`، والتعديل `setWashEditing`، والتفريغ `resetWashForm`.
 - وقت الغسيل تلقائي: `state.washTimeManual` و`startWashClock()` يحدّثان الحقل كل 30 ثانية ما لم يعدّله المستخدم؛ عند الحفظ يُستخدم الوقت الحالي إن كان تلقائيًا، ووقت الحقل إن عُدّل. زر «الآن» يعيده تلقائيًا، واختيار وقت من الحقل يحوّل الشارة إلى «يدوي».
-- شرائح الإدارات تُبنى من القيم السابقة وأسماء المستخدمين النشطين (`renderWashPicks`)، والضغط على شريحة يعبّئ الحقل؛ ويمكن الكتابة اليدوية لقيمة جديدة. إدارة الغسيل تبقى نصًا حرًا بلا شرائح.
+- إدارة التشغيل وإدارة التخزين قائمتان منسدلتان (`select`) تُملآن من القيم السابقة وأسماء المستخدمين النشطين عبر `renderWashSelects`، بلا شرائح مستخدمين ظاهرة على الشاشة. القائم بالمهام أربعة حقول نصية متراصة تُحفظ في `workers[]` وتُعرض مجمّعة بفاصل «،» (`washWorkersText`)، وتُبحث أيضًا. السجلات القديمة التي تحمل `washing` تُقرأ كاحتياط.
 - الجدول `#washBody` بأزرار `wedit`/`wdelete` (محجوبة بـCSS حسب صلاحيتي `edit`/`delete`)، والبحث/التاريخ من `.filterbar` عبر `filteredWash()` (يشمل نوع الغسيل والإدارات)؛ يُخفى `#gType` في هذا التبويب وتُصفَّر `type/status/item` عند الدخول.
 - التصدير: `washSheet` لـExcel (مع عمود المستخدم) و`buildWashReport` لـPDF بنفس الأعمدة، ويُضاف `wash` إلى `VIEW_EXPORT` و`exportViewExcel` و`exportPdf` و`exportExcel`. النسخ الاحتياطي/الاستعادة يشملان `payload.wash`.
 - `pdfShell` يقبل الآن `dense` (افتراضيًا حسب عدد بنود الفحص) ويمرّره تقرير الغسيل بـ`false` لأن أعمدته قليلة.
@@ -109,7 +109,7 @@ cd /workspace/project && python3 -m http.server 12000 --bind 0.0.0.0 &
 
 ## الشعار
 - الشعار ثابت: `<img id="brandLogo" src="icons/nogr-logo.png">` داخل `.logo.has-img` في الترويسة (ملف العلامة بخلفية شفافة مقصوصة، 210×101، ارتفاع 44px على الكمبيوتر و36px تحت 400px). لا يوجد أي تعديل للشعار من داخل التطبيق، ولا يُقرأ أي مفتاح شعار من التخزين.
-- أيقونات التثبيت (`icons/icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`) مولَّدة من نفس الشعار على خلفية بيضاء (الشعار 78% من الضلع الأطول، و55% للـ maskable)، و`sw.js` (VERSION=`v27`) يخزّن `icons/nogr-logo.png` ضمن SHELL ليعمل الشعار دون إنترنت.
+- أيقونات التثبيت (`icons/icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`) مولَّدة من نفس الشعار على خلفية بيضاء (الشعار 78% من الضلع الأطول، و55% للـ maskable)، و`sw.js` (VERSION=`v28`) يخزّن `icons/nogr-logo.png` ضمن SHELL ليعمل الشعار دون إنترنت.
 
 ## PWA والتثبيت
 - `manifest.webmanifest`: `display: standalone`، `dir: rtl`، `start_url: ./`، اختصارات تفتح تبويبًا مباشرة عبر `?view=fleet|visit|diesel|buses` (يقرأها `init` قبل `setView`).
@@ -129,7 +129,7 @@ cd /workspace/project && python3 -m http.server 12000 --bind 0.0.0.0 &
 
 ## الاختبارات
 Playwright + Python (ثبّتها بعد أي إعادة تشغيل للبيئة: `pip install playwright openpyxl pymupdf && python -m playwright install chromium`).
-ملفات الاختبار في `/tmp` (test7 للجولة، test8 للتعديل/النسخ الاحتياطي/الحذف، test_reg للوحدات القديمة، test_auth_gate لبوابة الدخول ومدير النظام، test_wash لمتابعة الغسيل) — شغّلها من جذر المشروع.
+ملفات الاختبار في `/tmp` (test7 للجولة، test8 للتعديل/النسخ الاحتياطي/الحذف، test_reg للوحدات القديمة، test_auth_gate لبوابة الدخول ومدير النظام، test_wash_new لمتابعة الغسيل) — شغّلها من جذر المشروع.
 
 ## تنبيهات
 - الصور تُحفظ في IndexedDB؛ النسخ الاحتياطي JSON يتضمنها (بما فيها صور الأجزاء).

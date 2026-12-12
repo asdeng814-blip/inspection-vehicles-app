@@ -746,7 +746,8 @@
       </div>
 
       <form id="washForm" novalidate>
-        <div class="grid wash-grid">
+        <div class="wash-top">
+          <div class="wash-col">
           <div class="field">
             <label for="washPlate">رقم الحافلة <span class="req">*</span></label>
             <input id="washPlate" name="plate" type="text" list="plateList" placeholder="مثال: ١٢٣٤ — أ ب ج" autocomplete="off" required>
@@ -755,21 +756,33 @@
 
           <div class="field">
             <label for="washOps">إدارة التشغيل</label>
-            <input id="washOps" name="operations" type="text" placeholder="اسم المسؤول أو ملاحظة إدارة التشغيل" autocomplete="off">
-            <div class="pick-chips" id="washOpsChips" hidden></div>
+            <select id="washOps" name="operations">
+              <option value="">— اختر —</option>
+            </select>
           </div>
 
           <div class="field">
             <label for="washDept">إدارة التخزين</label>
-            <input id="washDept" name="storage" type="text" placeholder="اسم المسؤول أو ملاحظة إدارة التخزين" autocomplete="off">
-            <div class="pick-chips" id="washStorageChips" hidden></div>
+            <select id="washDept" name="storage">
+              <option value="">— اختر —</option>
+            </select>
           </div>
 
-          <div class="field">
-            <label for="washWash">إدارة الغسيل</label>
-            <input id="washWash" name="washing" type="text" placeholder="اسم المسؤول أو ملاحظة إدارة الغسيل" autocomplete="off">
           </div>
+          <div class="wash-col">
+            <div class="field workers-field">
+            <label for="washWorker1">القائم بالمهام</label>
+            <div class="worker-list">
+              <input id="washWorker1" name="worker1" type="text" placeholder="القائم بالمهام 1" autocomplete="off" aria-label="القائم بالمهام 1">
+              <input id="washWorker2" name="worker2" type="text" placeholder="القائم بالمهام 2" autocomplete="off" aria-label="القائم بالمهام 2">
+              <input id="washWorker3" name="worker3" type="text" placeholder="القائم بالمهام 3" autocomplete="off" aria-label="القائم بالمهام 3">
+              <input id="washWorker4" name="worker4" type="text" placeholder="القائم بالمهام 4" autocomplete="off" aria-label="القائم بالمهام 4">
+            </div>
+          </div>
+          </div>
+        </div>
 
+        <div class="grid wash-grid">
           <div class="field">
             <label for="washTime">وقت الغسيل <span class="req">*</span> <span class="hint-auto" id="washTimeHint">تلقائي</span></label>
             <div class="time-row">
@@ -845,7 +858,7 @@
               <th>نوع الغسيل</th>
               <th>إدارة التشغيل</th>
               <th>إدارة التخزين</th>
-              <th>إدارة الغسيل</th>
+              <th>القائم بالمهام</th>
               <th>الملاحظات</th>
               <th>وقت الغسيل</th>
               <th></th>
@@ -860,7 +873,7 @@
           <path d="M12 3s6 6.5 6 10a6 6 0 0 1-12 0c0-3.5 6-10 6-10z"/><path d="m9 13 2 2 4-4"/>
         </svg>
         <h3>لا توجد سجلات غسيل بعد</h3>
-        <p data-when-add>سجّل أول عملية غسيل من النموذج بالأعلى: رقم الحافلة، نوع الغسيل، إدارة التشغيل، إدارة التخزين، وقت الغسيل والملاحظات.</p>
+        <p data-when-add>سجّل أول عملية غسيل من النموذج بالأعلى: رقم الحافلة، نوع الغسيل، إدارة التشغيل، إدارة التخزين، القائم بالمهام، وقت الغسيل والملاحظات.</p>
         <p data-when-view hidden>لا توجد سجلات غسيل معروضة حاليًا.</p>
       </div>
     </section>

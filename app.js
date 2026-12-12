@@ -1096,6 +1096,16 @@ function washTypeBadges(record) {
   return `<span class="wash-type-tags">${types.map((key) => `<span class="wt-tag">${esc(washTypeLabel(key))}</span>`).join('')}</span>`;
 }
 
+function washWorkersOf(record) {
+  const list = Array.isArray(record?.workers) ? record.workers : [];
+  const legacy = !list.length && record?.washing ? [record.washing] : [];
+  return [...list, ...legacy].map((value) => String(value || '').trim()).filter(Boolean);
+}
+
+function washWorkersText(record) {
+  return washWorkersOf(record).join('، ');
+}
+
 function renderWashTypeDraft() {
   $$('#washTypes .wash-type').forEach((button) => {
     const on = state.washTypeDraft.has(button.dataset.washType);
@@ -1136,8 +1146,6 @@ function resetWashForm() {
   setWashTypeDraft([]);
   setWashTimeNow();
   paintTypeNote('#washTypeNote', '');
-  syncPickChipState($('#washOps'), $('#washOpsChips'));
-  syncPickChipState($('#washDept'), $('#washStorageChips'));
 }
 
 function setWashEditing(record) {
@@ -1152,18 +1160,21 @@ function setWashEditing(record) {
   $('#washCancelEdit').hidden = false;
   $('#washFormTitle').textContent = 'تعديل سجل غسيل';
   $('#washSave').textContent = 'حفظ التعديلات';
+  renderWashSelects(record);
   form.plate.value = record.plate || '';
   form.operations.value = record.operations || '';
   form.storage.value = record.storage || '';
-  form.washing.value = record.washing || '';
+  const workers = washWorkersOf(record);
+  ['washWorker1', 'washWorker2', 'washWorker3', 'washWorker4'].forEach((id, index) => {
+    const input = $(`#${id}`);
+    if (input) input.value = workers[index] || '';
+  });
   const time = new Date(record.washTime);
   form.washTime.value = Number.isNaN(time.getTime()) ? nowInputValue() : nowInputValue(time);
   form.notes.value = record.notes || '';
   setWashTypeDraft(washTypesOf(record));
   setWashTimeMode(true);
   paintTypeNote('#washTypeNote', record.plate || '');
-  syncPickChipState(form.operations, $('#washOpsChips'));
-  syncPickChipState(form.storage, $('#washStorageChips'));
 }
 
 function renderWashType() {
@@ -1195,6 +1206,9 @@ async function saveWash(event) {
   const type = previous && plateKey(previous.plate) === plateKey(plate)
     ? previous.type
     : derivedType(plate);
+  const workers = ['washWorker1', 'washWorker2', 'washWorker3', 'washWorker4']
+    .map((id) => $(`#${id}`)?.value.trim() || '')
+    .filter(Boolean);
   const record = {
     id: previous?.id || uid(),
     plate,
@@ -1204,7 +1218,7 @@ async function saveWash(event) {
     washTypes: WASH_TYPES.map((type) => type.key).filter((key) => state.washTypeDraft.has(key)),
     operations: form.operations.value.trim(),
     storage: form.storage.value.trim(),
-    washing: form.washing.value.trim(),
+    workers,
     notes: form.notes.value.trim(),
     washTime: time.toISOString(),
     user: previous?.user || currentUserName(),
@@ -1229,37 +1243,25 @@ function uniqueWashValues(values) {
   return [...new Set(values.map((value) => String(value || '').trim()).filter(Boolean))];
 }
 
-function paintWashPicks(selector, values) {
-  const host = $(selector);
-  if (!host) return;
-  host.hidden = values.length === 0;
-  host.innerHTML = values.map((value) => `<button type="button" class="pick-chip" data-value="${esc(value)}" title="${esc(value)}">${esc(value)}</button>`).join('');
-}
-
-function renderWashPicks() {
+function washSelectValues(field) {
+  const previous = state.wash.map((record) => record[field]);
   const people = usersState.users.filter((user) => user.active).map((user) => user.name);
-  paintWashPicks('#washOpsChips', uniqueWashValues([...state.wash.map((record) => record.operations), ...people]));
-  paintWashPicks('#washStorageChips', uniqueWashValues([...state.wash.map((record) => record.storage || record.washing), ...people]));
+  return uniqueWashValues([...previous, ...people]);
 }
 
-function syncPickChipState(input, host) {
-  if (!input || !host) return;
-  const value = input.value.trim();
-  $$('.pick-chip', host).forEach((chip) => chip.classList.toggle('is-on', chip.dataset.value === value));
+function fillWashSelect(selector, preferred) {
+  const select = $(selector);
+  if (!select) return;
+  const field = selector === '#washOps' ? 'operations' : 'storage';
+  const value = preferred ?? select.value;
+  const values = uniqueWashValues([...washSelectValues(field), value]);
+  select.innerHTML = `<option value="">— اختر —</option>${values.map((item) => `<option value="${esc(item)}">${esc(item)}</option>`).join('')}`;
+  select.value = value && values.includes(value) ? value : '';
 }
 
-function wireWashPicks(hostSelector, inputSelector) {
-  const host = $(hostSelector);
-  const input = $(inputSelector);
-  if (!host || !input) return;
-  host.addEventListener('click', (event) => {
-    const chip = event.target.closest('.pick-chip');
-    if (!chip) return;
-    input.value = chip.dataset.value;
-    input.focus();
-    syncPickChipState(input, host);
-  });
-  input.addEventListener('input', () => syncPickChipState(input, host));
+function renderWashSelects(record = null) {
+  fillWashSelect('#washOps', record ? record.operations : undefined);
+  fillWashSelect('#washDept', record ? record.storage : undefined);
 }
 
 function startWashClock() {
@@ -1305,7 +1307,7 @@ function filteredWash() {
     if (from && key < from) return false;
     if (to && key > to) return false;
     if (!term) return true;
-    return [record.plate, record.operations, record.storage, record.washing, record.notes, washTypesText(record), categoryName(record)]
+    return [record.plate, record.operations, record.storage, washWorkersText(record), record.notes, washTypesText(record), categoryName(record)]
       .some((value) => String(value || '').toLowerCase().includes(term));
   });
 }
@@ -1392,7 +1394,7 @@ function renderWash() {
         <td data-label="نوع الغسيل">${washTypeBadges(record)}</td>
         <td data-label="إدارة التشغيل">${esc(record.operations || '—')}</td>
         <td data-label="إدارة التخزين">${esc(record.storage || '—')}</td>
-        <td data-label="إدارة الغسيل">${esc(record.washing || '—')}</td>
+        <td data-label="القائم بالمهام">${esc(washWorkersText(record) || '—')}</td>
         <td class="notes" data-label="الملاحظات" title="${esc(notes)}">${notes ? esc(notes) : '—'}</td>
         <td class="date" data-label="وقت الغسيل" title="${time}${record.user ? ` — أدخله: ${esc(record.user)}` : ''}"><span dir="ltr">${time}</span></td>
         <td>
@@ -1410,7 +1412,7 @@ function renderWash() {
 
   $('#washEmptyState').hidden = rows.length > 0;
   $('#washTable').hidden = rows.length === 0;
-  renderWashPicks();
+  renderWashSelects();
 }
 
 function setView(view) {
@@ -1827,14 +1829,14 @@ function washSheet(rows) {
   return {
     name: 'متابعة الغسيل',
     widths: [6, 20, 22, 22, 22, 22, 34, 18, 16],
-    header: ['م', 'رقم الحافلة', 'نوع الغسيل', 'إدارة التشغيل', 'إدارة التخزين', 'إدارة الغسيل', 'الملاحظات', 'وقت الغسيل', 'المستخدم'],
+    header: ['م', 'رقم الحافلة', 'نوع الغسيل', 'إدارة التشغيل', 'إدارة التخزين', 'القائم بالمهام', 'الملاحظات', 'وقت الغسيل', 'المستخدم'],
     rows: rows.map((record, index) => [
       index + 1,
       record.plate,
       washTypesText(record),
       record.operations || '',
       record.storage || '',
-      record.washing || '',
+      washWorkersText(record),
       record.notes || '',
       xlsxDate(record.washTime),
       record.user || '',
@@ -2157,7 +2159,7 @@ function buildWashReport(rows, meta) {
       <td>${esc(washTypesText(record) || '—')}</td>
       <td>${esc(record.operations || '—')}</td>
       <td>${esc(record.storage || '—')}</td>
-      <td>${esc(record.washing || '—')}</td>
+      <td>${esc(washWorkersText(record) || '—')}</td>
       <td>${esc(record.notes || '—')}</td>
       <td class="num" dir="ltr">${formatDateTime(record.washTime)}</td>
     </tr>`).join('');
@@ -2169,7 +2171,7 @@ function buildWashReport(rows, meta) {
       <th style="width:140px">نوع الغسيل</th>
       <th style="width:130px">إدارة التشغيل</th>
       <th style="width:130px">إدارة التخزين</th>
-      <th style="width:130px">إدارة الغسيل</th>
+      <th style="width:130px">القائم بالمهام</th>
       <th>الملاحظات</th>
       <th style="width:110px">وقت الغسيل</th>
     </tr></thead>
@@ -2181,7 +2183,7 @@ function buildWashReport(rows, meta) {
     meta,
     kpis,
     table,
-    note: 'سجل واحد لكل عملية غسيل — يشمل نوع الغسيل وإدارة التشغيل وإدارة التخزين وإدارة الغسيل والملاحظات ووقت الغسيل.',
+    note: 'سجل واحد لكل عملية غسيل — يشمل نوع الغسيل وإدارة التشغيل وإدارة التخزين والقائم بالمهام والملاحظات ووقت الغسيل.',
     dense: false,
   });
 }
@@ -2511,8 +2513,6 @@ function wireWash() {
     else state.washTypeDraft.add(key);
     renderWashTypeDraft();
   });
-  wireWashPicks('#washOpsChips', '#washOps');
-  wireWashPicks('#washStorageChips', '#washDept');
   $('#washReset')?.addEventListener('click', resetWashForm);
   $('#washCancelEdit')?.addEventListener('click', () => {
     resetWashForm();
