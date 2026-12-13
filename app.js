@@ -4688,13 +4688,9 @@ async function createNewUser(event) {
     toast('هذا الدور غير متاح لك');
     return;
   }
-  if (pin.length < PIN_MIN) {
-    toast(`أدخل رقمًا سريًا من ${PIN_MIN} أحرف على الأقل ليتمكن المستخدم من الدخول`);
-    $('#newUserPin')?.focus();
-    return;
-  }
-  if (pin.toLowerCase() === 'admin@2026') {
-    toast('هذا الرقم معروف للجميع — اختر رقمًا آخر');
+  const pinIssue = userPinIssue(pin);
+  if (pinIssue) {
+    toast(pinIssue);
     $('#newUserPin')?.focus();
     return;
   }
@@ -4880,7 +4876,8 @@ let totpRecoveryPlain = [];
 /* ---------------- أرقام سرية مشفّرة (SHA-256) ---------------- */
 const PIN_MAX = 40;
 
-const PIN_MIN = 6;
+const USER_PIN_LENGTH = 6;
+const USER_PIN_RE = /^[\p{L}\p{N}]{6}$/u;
 
 /* لا يوجد رقم افتراضي لمدير النظام. يُنشئ المدير رقمه عند أول تشغيل
    على الجهاز، ثم يُخزَّن كبصمة sha256(salt + ':' + pin). */
@@ -4918,6 +4915,14 @@ function adminPinIssue(pin, confirm) {
     return { field: 'confirm', message: 'تأكيد الرقم السري لا يطابق الرقم' };
   }
   return null;
+}
+
+function userPinIssue(pin) {
+  const value = String(pin || '').trim();
+  if (!USER_PIN_RE.test(value)) {
+    return `الرقم السري يجب أن يكون ${USER_PIN_LENGTH} أحرف أو أرقام فقط`;
+  }
+  return '';
 }
 
 const rotr = (value, shift) => (value >>> shift) | (value << (32 - shift));
@@ -5504,7 +5509,7 @@ function renderUserList() {
           <label class="user-pin-field">
             <span>الرقم السري</span>
             <span class="pin-box">
-              <input class="user-pin" type="password" maxlength="${PIN_MAX}" autocomplete="new-password" value="" placeholder="${lockedAdmin ? (user.pinCustom ? 'رقم إداري مخصص' : 'رقم إداري مدمج') : user.pinHash ? '•••• محفوظ' : '••••'}" aria-label="الرقم السري (6 أحرف على الأقل)"${lockedAdmin ? ' disabled' : ''}>
+              <input class="user-pin" type="password" maxlength="${lockedAdmin ? PIN_MAX : USER_PIN_LENGTH}" autocomplete="new-password" value="" placeholder="${lockedAdmin ? (user.pinCustom ? 'رقم إداري مخصص' : 'رقم إداري مدمج') : user.pinHash ? '•••• محفوظ' : '6 أحرف أو أرقام'}" aria-label="${lockedAdmin ? 'الرقم السري الإداري' : 'الرقم السري (6 أحرف أو أرقام)'}"${lockedAdmin ? ' disabled' : ''}>
               <button class="pin-eye" type="button" data-act="pin-eye" aria-label="إظهار الرقم السري المكتوب" aria-pressed="false"${lockedAdmin ? ' disabled' : ''}>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/><path class="eye-slash" d="M4 20 20 4"/></svg>
               </button>
@@ -5513,7 +5518,7 @@ function renderUserList() {
               </button>` : ''}
             </span>
           </label>
-          <small class="user-pin-hint">${lockedAdmin ? (user.pinCustom ? 'الرقم السري لمدير النظام مخصص — يمكن تغييره بزر «تغيير الرقم السري»' : 'الرقم السري لمدير النظام مدمج — يمكن تغييره بزر «تغيير الرقم السري»') : 'اكتب رقمًا جديدًا ثم اضغط Enter'}</small>
+          <small class="user-pin-hint">${lockedAdmin ? (user.pinCustom ? 'الرقم السري لمدير النظام مخصص — يمكن تغييره بزر «تغيير الرقم السري»' : 'الرقم السري لمدير النظام مدمج — يمكن تغييره بزر «تغيير الرقم السري»') : 'اكتب 6 أحرف أو أرقام فقط ثم اضغط Enter'}</small>
         </div>
         ${groups}
         <div class="user-extra">
@@ -6438,8 +6443,9 @@ function wireUsers() {
       const value = event.target.value.trim();
       event.target.value = '';
       if (!value) return;
-      if (value.length < PIN_MIN) {
-        toast(`الرقم السري ${PIN_MIN} أحرف على الأقل`);
+      const pinIssue = userPinIssue(value);
+      if (pinIssue) {
+        toast(pinIssue);
         return;
       }
       user.pinSalt = randomSalt();
