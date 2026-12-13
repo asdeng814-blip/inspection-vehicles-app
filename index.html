@@ -244,6 +244,10 @@
           <label for="visitDate">وقت الجولة <span class="hint-auto" id="visitDateHint">تلقائي</span></label>
           <input id="visitDate" type="datetime-local">
         </div>
+        <div class="field">
+          <label for="visitLocation">مكان الفحص</label>
+          <select id="visitLocation"></select>
+        </div>
       </div>
 
       <div class="step-divider"><span>الديزل</span></div>
@@ -598,6 +602,11 @@
           <div class="field">
             <label for="inspDriver">اسم السائق</label>
             <input id="inspDriver" name="inspDriver" type="text" list="driverList" placeholder="اسم السائق" autocomplete="off">
+          </div>
+
+          <div class="field">
+            <label for="inspLocation">مكان الفحص</label>
+            <select id="inspLocation" name="inspLocation"></select>
           </div>
 
           <div class="field">

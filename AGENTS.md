@@ -22,7 +22,7 @@ cd /workspace/project && python3 -m http.server 12000 --bind 0.0.0.0 &
 
 ## النموذج البياني
 - `records` (الديزل): `{id, visitId?, type, typeName, plate, driver, station, date, liters, price, total, odometer, notes, photos[]}`.
-- `inspections` (بيان الحافلات): `{id, visitId?, type, typeName, plate, driver, date, liters, dieselOdometer, formExpiry?, inspectionExpiry?, items{key:ok|note|bad}, itemNotes{key}, itemPhotos{key:[photo]}, notes, photos[]}`.
+- `inspections` (بيان الحافلات): `{id, visitId?, type, typeName, plate, driver, location, date, liters, dieselOdometer, formExpiry?, inspectionExpiry?, items{key:ok|note|bad}, itemNotes{key}, itemPhotos{key:[photo]}, notes, photos[]}`. `location` من `INSPECTION_LOCATIONS` = «موقع الشميسى» / «موقع العكيشية» / «المدينة المنورة».
 - `photos`: `{id, blob, name, createdAt}` — الصور تُشار إليها بالمعرّف مع `thumb` (dataURL) داخل السجل.
 - `vehicles` (المركبات): `{id, plate, plateKey, type, typeName, driver, notes, createdAt, updatedAt}`.
 - `wash` (متابعة الغسيل): `{id, plate, plateKey, type, typeName, washTypes[], operations[], storage[], workers[], notes, photos[], washTime, user, createdAt, updatedAt}`. السجلات القديمة قد تحمل `washing` نصيًا بدل `workers`، و`operations`/`storage` نصًا بدل مصفوفة؛ تُقرأ جميعها كاحتياط (`washWorkersOf` و`washMultiOf`).
@@ -33,7 +33,7 @@ cd /workspace/project && python3 -m http.server 12000 --bind 0.0.0.0 &
 
 ## جولة الحافلة
 ثلاث خطوات: «الحافلة والديزل» (اللوحة، السائق، الوقت + اللترات، السعر، العداد، صورة العداد، الملاحظات) ← «الفحص» الخارجي (20 بندًا، صورة لكل ضرر) ← «المراجعة» والحفظ. وقت الجولة تلقائي: `#visitDate` يتحدّث كل 30 ثانية ما لم يعدّله المستخدم (`visit.dateManual`)، وعند الحفظ يُسجَّل وقت الحفظ نفسه إلا إذا عُدّل يدويًا. المعرّفات: `#visitStep1..3`، أزرار `#visitNext1/2`، `#visitBack2/3`، `#visitSave`؛ `setVisitStep` يعمل على 1..3.
-الحفظ يُنشئ سجل ديزل + بيان حالة مرتبطين بـ `visitId` نفسه.
+الحفظ يُنشئ سجل ديزل + بيان حالة مرتبطين بـ `visitId` نفسه، وينسخ «مكان الفحص» من `#visitLocation` إلى البيان. نموذج «بيان الحافلات» فيه `#inspLocation`، والجولة فيها `#visitLocation`، و`fillLocationSelects()` تبني خياراتها من `INSPECTION_LOCATIONS`، ويظهر المكان في جدول البيان وتفاصيل الجولة وتقريري PDF وورقة Excel.
 - الأجزاء: `.vpart[data-vpart="<key>"]` — لا تستخدم `.part` (محجوز لنموذج بيان الحافلات).
 - دوال أساسية: `resetVisitState`, `renderVisitParts`, `setVisitStep`, `saveVisit`, `renderTodayVisits`, `openVisitDetails`.
 - `inspectionPhotosOf(record)` تجمع صور البيان + صور الأجزاء؛ استخدمها في الجداول والتصدير والنسخ الاحتياطي والحذف.
@@ -128,7 +128,7 @@ cd /workspace/project && python3 -m http.server 12000 --bind 0.0.0.0 &
 
 ## الشعار
 - الشعار ثابت: `<img id="brandLogo" src="icons/nogr-logo.png">` داخل `.logo.has-img` في الترويسة (ملف العلامة بخلفية شفافة مقصوصة، 210×101، ارتفاع 44px على الكمبيوتر و36px تحت 400px). لا يوجد أي تعديل للشعار من داخل التطبيق، ولا يُقرأ أي مفتاح شعار من التخزين.
-- أيقونات التثبيت (`icons/icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`) مولَّدة من نفس الشعار على خلفية بيضاء (الشعار 78% من الضلع الأطول، و55% للـ maskable)، و`sw.js` (VERSION=`v46`) يخزّن `icons/nogr-logo.png` ضمن SHELL ليعمل الشعار دون إنترنت.
+- أيقونات التثبيت (`icons/icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`) مولَّدة من نفس الشعار على خلفية بيضاء (الشعار 78% من الضلع الأطول، و55% للـ maskable)، و`sw.js` (VERSION=`v47`) يخزّن `icons/nogr-logo.png` ضمن SHELL ليعمل الشعار دون إنترنت.
 
 ## PWA والتثبيت
 - `manifest.webmanifest`: `display: standalone`، `dir: rtl`، `start_url: ./`، اختصارات تفتح تبويبًا مباشرة عبر `?view=fleet|visit|diesel|buses` (يقرأها `init` قبل `setView`).
@@ -148,7 +148,7 @@ cd /workspace/project && python3 -m http.server 12000 --bind 0.0.0.0 &
 
 ## الاختبارات
 Playwright + Python (ثبّتها بعد أي إعادة تشغيل للبيئة: `pip install playwright openpyxl pymupdf && python -m playwright install chromium`).
-ملفات الاختبار في `/tmp` (test7 للجولة، test8 للتعديل/النسخ الاحتياطي/الحذف، test_reg للوحدات القديمة، test_auth_gate لبوابة الدخول ومدير النظام، test_wash_single_checks لمتابعة الغسيل، test_fleet_import_dialog لنافذة إضافة المركبات، test_user_creation لصلاحية إنشاء الحسابات، test_login_account_list لشاشة اختيار الحسابات، test_login_pin_only لاقتصار الدخول على الحسابات ذات الرقم السري، test_support لقائمة الدعم الفني وروابط واتساب، test_inspection_expiry لحقلي انتهاء الاستمارة والفحص الدوري، test_inspection_multi_photos لصور البنود المتعددة، test_wash_photos لصور ما بعد الغسيل، test_admin_pin_change لتغيير رقم مدير النظام، test_plate_ocr لتصوير اللوحة ومطابقة المركبات، test_expiry_colors لألوان مواعيد الانتهاء، test_admin_first_run لأول تشغيل ورقم المدير القوي، test_admin_migration لترحيل البصمة الافتراضية، test_totp_core لاختبار SHA-1/Base32/TOTP، test_admin_totp_flow لتفعيل المصادقة وتسجيل الدخول والاسترداد والتعطيل، test_totp_extra لتغيير الرقم مع بقاء المصادقة وقفل الشاشة والتجاوب، test_user_pin_six لاشتراط 6 أحرف/أرقام للحسابات العادية) — شغّلها من جذر المشروع.
+ملفات الاختبار في `/tmp` (test7 للجولة، test8 للتعديل/النسخ الاحتياطي/الحذف، test_reg للوحدات القديمة، test_auth_gate لبوابة الدخول ومدير النظام، test_wash_single_checks لمتابعة الغسيل، test_fleet_import_dialog لنافذة إضافة المركبات، test_user_creation لصلاحية إنشاء الحسابات، test_login_account_list لشاشة اختيار الحسابات، test_login_pin_only لاقتصار الدخول على الحسابات ذات الرقم السري، test_support لقائمة الدعم الفني وروابط واتساب، test_inspection_expiry لحقلي انتهاء الاستمارة والفحص الدوري، test_inspection_multi_photos لصور البنود المتعددة، test_wash_photos لصور ما بعد الغسيل، test_admin_pin_change لتغيير رقم مدير النظام، test_plate_ocr لتصوير اللوحة ومطابقة المركبات، test_expiry_colors لألوان مواعيد الانتهاء، test_admin_first_run لأول تشغيل ورقم المدير القوي، test_admin_migration لترحيل البصمة الافتراضية، test_totp_core لاختبار SHA-1/Base32/TOTP، test_admin_totp_flow لتفعيل المصادقة وتسجيل الدخول والاسترداد والتعطيل، test_totp_extra لتغيير الرقم مع بقاء المصادقة وقفل الشاشة والتجاوب، test_user_pin_six لاشتراط 6 أحرف/أرقام للحسابات العادية، test_location لخيارات مكان الفحص وحفظه وعرضه في الجدول والتصدير) — شغّلها من جذر المشروع.
 
 ## تنبيهات
 - الصور تُحفظ في IndexedDB؛ النسخ الاحتياطي JSON يتضمنها (بما فيها صور الأجزاء).

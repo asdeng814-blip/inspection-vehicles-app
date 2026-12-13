@@ -1316,6 +1316,12 @@ function renderDatalists() {
 }
 
 /* ---------------- bus condition reports ---------------- */
+const INSPECTION_LOCATIONS = [
+  'موقع الشميسى',
+  'موقع العكيشية',
+  'المدينة المنورة',
+];
+
 const INSPECTION_ITEMS = [
   { key: 'docs', label: 'مطابقة الوثائق' },
   { key: 'cabin', label: 'تجهيزات المقصورة' },
@@ -1357,6 +1363,24 @@ const ITEM_STATUS = {
 
 const MAX_INSPECTION_PHOTOS = 6;
 const inspectionDraft = { status: {}, notes: {}, photos: {}, openKey: null };
+
+function fillLocationSelects() {
+  const options = '<option value="">— اختر مكان الفحص —</option>'
+    + INSPECTION_LOCATIONS.map((location) => `<option value="${esc(location)}">${esc(location)}</option>`).join('');
+  ['#inspLocation', '#visitLocation'].forEach((selector) => {
+    const select = $(selector);
+    if (select) select.innerHTML = options;
+  });
+}
+
+function setLocationValue(select, value) {
+  if (!select) return;
+  const location = String(value || '');
+  if (location && ![...select.options].some((option) => option.value === location)) {
+    select.add(new Option(location, location));
+  }
+  select.value = location;
+}
 
 function resetInspectionDraft(record) {
   inspectionDraft.status = {};
@@ -1453,6 +1477,7 @@ function setInspEditing(record) {
   form.inspPlate.value = record.plate || '';
   renderInspTypeChips();
   form.inspDriver.value = record.driver || '';
+  setLocationValue(form.inspLocation, record.location);
   form.inspDate.value = nowInputValue(new Date(record.date));
   form.inspLiters.value = record.liters ?? '';
   form.inspOdometer.value = record.dieselOdometer ?? '';
@@ -1513,6 +1538,7 @@ async function saveInspection(event) {
     typeName: categoryOf(type)?.name || '',
     plate: form.inspPlate.value.trim(),
     driver: form.inspDriver.value.trim(),
+    location: form.inspLocation.value,
     date: new Date(form.inspDate.value).toISOString(),
     liters: Number.isFinite(liters) ? liters : null,
     dieselOdometer: Number.isFinite(odometer) ? odometer : null,
@@ -1762,7 +1788,7 @@ function filteredInspections() {
       if (want !== 'issue' && want !== 'all' && value !== want) return false;
     }
     if (!term) return true;
-    return [record.plate, record.driver, record.notes, categoryName(record)]
+    return [record.plate, record.driver, record.location, record.notes, categoryName(record)]
       .some((value) => String(value || '').toLowerCase().includes(term));
   });
 }
@@ -1786,10 +1812,10 @@ function buildInspectionsHead() {
   const cols = table.querySelector('colgroup');
   const head = table.querySelector('thead tr');
   if (!cols || !head) return;
-  cols.innerHTML = `<col style="width:88px"><col style="width:102px"><col style="width:82px"><col style="width:70px"><col style="width:70px"><col style="width:92px"><col style="width:100px">`
+  cols.innerHTML = `<col style="width:88px"><col style="width:102px"><col style="width:82px"><col style="width:110px"><col style="width:70px"><col style="width:70px"><col style="width:92px"><col style="width:100px">`
     + INSPECTION_ITEMS.map(() => '<col style="width:72px">').join('')
     + `<col style="width:104px"><col style="width:78px"><col style="width:78px">`;
-  head.innerHTML = `<th>التاريخ</th><th>النوع</th><th>الحافلة</th><th class="num">كمية الديزل</th><th class="num">قراءة العداد</th><th class="num th-expiry">انتهاء الاستمارة</th><th class="num th-expiry">انتهاء الفحص الدوري</th>`
+  head.innerHTML = `<th>التاريخ</th><th>النوع</th><th>الحافلة</th><th>مكان الفحص</th><th class="num">كمية الديزل</th><th class="num">قراءة العداد</th><th class="num th-expiry">انتهاء الاستمارة</th><th class="num th-expiry">انتهاء الفحص الدوري</th>`
     + INSPECTION_ITEMS.map((item) => `<th class="num th-item">${esc(item.label)}</th>`).join('')
     + `<th class="hide-sm">ملاحظات</th><th>مرفقات</th><th></th>`;
 }
@@ -1826,6 +1852,7 @@ function renderInspectionsAll() {
         <td class="date" data-label="التاريخ" title="${formatDateTime(record.date)}${record.user ? ` — أدخله: ${esc(record.user)}` : ''}"><span dir="ltr">${formatDate(record.date)}</span></td>
         <td data-label="النوع">${categoryChip(record)}</td>
         <td class="plate" data-label="الحافلة" title="${esc(record.plate)}">${esc(record.plate)}</td>
+        <td data-label="مكان الفحص">${record.location ? esc(record.location) : '—'}</td>
         <td class="num" data-label="كمية الديزل">${record.liters === null || record.liters === undefined ? '—' : nf.format(record.liters)}</td>
         <td class="num" data-label="قراءة العداد">${record.dieselOdometer === null || record.dieselOdometer === undefined ? '—' : nf.format(record.dieselOdometer)}</td>
         <td class="num expiry-cell" data-label="انتهاء الاستمارة">${expiryCell(record.formExpiry)}</td>
@@ -2261,8 +2288,8 @@ function inspectionSheet(rows) {
   const statusLabel = (value) => (ITEM_STATUS[value] || ITEM_STATUS.ok).label;
   return {
     name: 'بيان الحافلات',
-    widths: [6, 18, 16, 14, 14, 12, 12, 14, 14, ...INSPECTION_ITEMS.map(() => 11), 12, 12, 10, 34, 14],
-    header: ['م', 'التاريخ', 'نوع الحافلة', 'رقم الحافلة', 'السائق', 'كمية الديزل (لتر)', 'قراءة العداد (كم)',
+    widths: [6, 18, 16, 14, 14, 16, 12, 12, 14, 14, ...INSPECTION_ITEMS.map(() => 11), 12, 12, 10, 34, 14],
+    header: ['م', 'التاريخ', 'نوع الحافلة', 'رقم الحافلة', 'مكان الفحص', 'السائق', 'كمية الديزل (لتر)', 'قراءة العداد (كم)',
       'انتهاء الاستمارة', 'انتهاء الفحص الدوري',
       ...INSPECTION_ITEMS.map((item) => item.label),
       'عدد الملاحظات', 'عدد الأعطال', 'عدد المرفقات', 'ملاحظات', 'المستخدم'],
@@ -2273,6 +2300,7 @@ function inspectionSheet(rows) {
         xlsxDate(record.date),
         categoryName(record),
         record.plate,
+        record.location || '',
         record.driver || '',
         record.liters ?? '',
         record.dieselOdometer ?? '',
@@ -2591,7 +2619,8 @@ function buildBusesReport(rows, meta) {
       record.formExpiry ? `استمارة: ${formatDate(record.formExpiry)}` : '',
       record.inspectionExpiry ? `فحص دوري: ${formatDate(record.inspectionExpiry)}` : '',
     ].filter(Boolean).join(' · ');
-    const notes = [expiry, inspectionNoteText(record)].filter(Boolean).join(' — ');
+    const location = record.location ? `مكان الفحص: ${record.location}` : '';
+    const notes = [location, expiry, inspectionNoteText(record)].filter(Boolean).join(' — ');
     return `
     <tr>
       <td class="num">${index + 1}</td>
@@ -2729,6 +2758,7 @@ function buildFleetReport(rows, meta) {
 
 function buildVisitReport(rows, meta) {
   const visits = new Set(rows.map((record) => record.visitId)).size;
+  const inspectionsByVisit = new Map(state.inspections.map((record) => [record.visitId, record]));
   const sorted = [...rows].sort((a, b) => new Date(a.date) - new Date(b.date));
   const kpis = [
     ['الجولات', `${nf.format(visits)} جولة`, `${nf.format(sorted.length)} عملية`],
@@ -2736,7 +2766,11 @@ function buildVisitReport(rows, meta) {
     ['إجمالي التكلفة', `${money.format(sum(sorted, (record) => record.total))} ${state.settings.currency}`, 'حسب الأسعار المدخلة'],
   ];
 
-  const body = sorted.map((record, index) => `
+  const body = sorted.map((record, index) => {
+    const inspection = inspectionsByVisit.get(record.visitId);
+    const location = inspection?.location ? `مكان الفحص: ${inspection.location}` : '';
+    const notes = [location, record.notes].filter(Boolean).join(' — ');
+    return `
     <tr>
       <td class="num">${index + 1}</td>
       <td class="num" dir="ltr">${formatDate(record.date)}</td>
@@ -2746,8 +2780,9 @@ function buildVisitReport(rows, meta) {
       <td class="num">${record.liters === null || record.liters === undefined ? '—' : nf.format(record.liters)}</td>
       <td class="num">${record.odometer === null || record.odometer === undefined ? '—' : nf.format(record.odometer)}</td>
       <td class="num">${record.total === null || record.total === undefined ? '—' : money.format(record.total)}</td>
-      <td>${esc(record.notes || '—')}</td>
-    </tr>`).join('');
+      <td>${esc(notes || '—')}</td>
+    </tr>`;
+  }).join('');
 
   const table = `
     <thead><tr>
@@ -3383,6 +3418,7 @@ function resetVisitState(keepType) {
   );
   $('#visitPlate').value = '';
   $('#visitDriver').value = '';
+  $('#visitLocation').value = '';
   $('#visitLiters').value = '';
   $('#visitOdometer').value = '';
   $('#visitNotes').value = '';
@@ -3535,6 +3571,7 @@ function renderVisitSummary() {
       <div><span>الديزل</span><strong>${liters > 0 ? `${nf.format(liters)} لتر` : 'لم يُسجّل'}</strong></div>
       <div><span>الإجمالي</span><strong>${total === null ? '—' : `${money.format(total)} ${state.settings.currency}`}</strong></div>
       <div><span>العداد</span><strong>${odometerValue === '' ? '—' : nf.format(parseFloat(odometerValue))}</strong></div>
+      <div><span>مكان الفحص</span><strong>${esc($('#visitLocation').value || '—')}</strong></div>
       <div><span>صورة العداد</span><strong>${visit.odometerPhoto ? 'مرفقة ✓' : 'غير مرفقة'}</strong></div>
     </div>
     <div class="summary-parts">
@@ -3608,6 +3645,7 @@ async function saveVisit() {
       typeName: record.typeName,
       plate,
       driver: record.driver,
+      location: $('#visitLocation').value,
       date: dateISO,
       liters: record.liters,
       dieselOdometer: record.odometer,
@@ -3700,6 +3738,7 @@ function openVisitDetails(id) {
     <div class="summary-grid">
       <div><span>الحافلة</span><strong>${esc(inspection.plate)}</strong></div>
       <div><span>الوقت</span><strong dir="ltr">${formatDateTime(inspection.date)}</strong></div>
+      <div><span>مكان الفحص</span><strong>${esc(inspection.location || '—')}</strong></div>
       <div><span>الديزل</span><strong>${diesel ? `${nf.format(diesel.liters)} لتر` : '—'}</strong></div>
       <div><span>التكلفة</span><strong>${diesel?.total ? `${money.format(diesel.total)} ${state.settings.currency}` : '—'}</strong></div>
       <div><span>العداد</span><strong>${inspection.dieselOdometer === null || inspection.dieselOdometer === undefined ? '—' : nf.format(inspection.dieselOdometer)}</strong></div>
@@ -4527,6 +4566,7 @@ async function init() {
   await setupUsers();
   buildPartsGrid();
   buildInspectionsHead();
+  fillLocationSelects();
   resetVisitState();
   wireVisit();
   wireVisitVehicles();
