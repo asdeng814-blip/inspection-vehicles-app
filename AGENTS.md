@@ -81,6 +81,11 @@ cd /workspace/project && python3 -m http.server 12000 --bind 0.0.0.0 &
 - `#plateScanText` يعرض أفضل تطابق مركبة إن وُجد، وإلا النص المقروء. الاقتراحات `.plate-scan-candidate` تعرض مطابقات المركبات أولًا ثم مقاطع الصورة؛ النقر يضع القيمة ويُظهر `.on`. `#plateScanUse` يملأ الحقل الهدف ويطلق `input`/`change`، وEnter في الحقل يستخدم الرقم. لا يُغيّر رقمًا موجودًا قبل الضغط على «استخدام الرقم».
 - أول استخدام يحتاج إنترنت لتنزيل أصول Tesseract (~16MB) ثم تُخزَّن في كاش عامل الخدمة وتعمل دون إنترنت. عند تغيير هذه الأصول ارفع `VERSION` في `sw.js`.
 
+## ألوان مواعيد الانتهاء
+- موعدا «انتهاء الاستمارة» و«انتهاء الفحص الدوري» في نموذج بيان الحافلات وجدولها يُلوَّن إطارهما حسب المتبقي حتى التاريخ: أخضر إذا بقي أكثر من شهرين، أصفر إذا بقي شهر إلى شهرين (≤60 يومًا)، وأحمر في آخر شهر أو بعد الانتهاء (≤30 يومًا). التاريخ الفارغ يبقى بلا إطار.
+- الدوال: `expiryTone(value)` و`expiryCell(value)` للجدول، و`paintExpiryInput(input)` / `paintExpiryInputs()` لحقلي النموذج، و`wireExpiryTones()` تُربط في `init`. الحساب من بداية اليوم المحلي عبر `expiryDaysLeft`.
+- الأصناف: `expiry-input` على `#inspFormExpiry`/`#inspInspectionExpiry` مع `expiry-green|yellow|red`، و`span.expiry-date.green|yellow|red` داخل خلايا الجدول. `title` يوضح المتبقي («متبقي 45 يومًا» / «منتهي منذ…»). الألوان تُطبع في `@media print` عبر `print-color-adjust:exact`.
+
 ## نوع المركبة مشتق تلقائيًا
 لا يوجد اختيار للنوع في أي نموذج (جولة/ديزل/بيان حالة). `derivedType(plate)` يحدده بالترتيب:
 1. نوع المركبة في قائمة المركبات (مطابقة `plateKey`).
@@ -122,7 +127,7 @@ cd /workspace/project && python3 -m http.server 12000 --bind 0.0.0.0 &
 
 ## الشعار
 - الشعار ثابت: `<img id="brandLogo" src="icons/nogr-logo.png">` داخل `.logo.has-img` في الترويسة (ملف العلامة بخلفية شفافة مقصوصة، 210×101، ارتفاع 44px على الكمبيوتر و36px تحت 400px). لا يوجد أي تعديل للشعار من داخل التطبيق، ولا يُقرأ أي مفتاح شعار من التخزين.
-- أيقونات التثبيت (`icons/icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`) مولَّدة من نفس الشعار على خلفية بيضاء (الشعار 78% من الضلع الأطول، و55% للـ maskable)، و`sw.js` (VERSION=`v42`) يخزّن `icons/nogr-logo.png` ضمن SHELL ليعمل الشعار دون إنترنت.
+- أيقونات التثبيت (`icons/icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`) مولَّدة من نفس الشعار على خلفية بيضاء (الشعار 78% من الضلع الأطول، و55% للـ maskable)، و`sw.js` (VERSION=`v43`) يخزّن `icons/nogr-logo.png` ضمن SHELL ليعمل الشعار دون إنترنت.
 
 ## PWA والتثبيت
 - `manifest.webmanifest`: `display: standalone`، `dir: rtl`، `start_url: ./`، اختصارات تفتح تبويبًا مباشرة عبر `?view=fleet|visit|diesel|buses` (يقرأها `init` قبل `setView`).
@@ -142,7 +147,7 @@ cd /workspace/project && python3 -m http.server 12000 --bind 0.0.0.0 &
 
 ## الاختبارات
 Playwright + Python (ثبّتها بعد أي إعادة تشغيل للبيئة: `pip install playwright openpyxl pymupdf && python -m playwright install chromium`).
-ملفات الاختبار في `/tmp` (test7 للجولة، test8 للتعديل/النسخ الاحتياطي/الحذف، test_reg للوحدات القديمة، test_auth_gate لبوابة الدخول ومدير النظام، test_wash_single_checks لمتابعة الغسيل، test_fleet_import_dialog لنافذة إضافة المركبات، test_user_creation لصلاحية إنشاء الحسابات، test_login_account_list لشاشة اختيار الحسابات، test_public_signup للتسجيل العام من البوابة، test_support لقائمة الدعم الفني وروابط واتساب، test_inspection_expiry لحقلي انتهاء الاستمارة والفحص الدوري، test_inspection_multi_photos لصور البنود المتعددة، test_wash_photos لصور ما بعد الغسيل، test_admin_pin_change لتغيير رقم مدير النظام، test_plate_ocr لتصوير اللوحة ومطابقة المركبات) — شغّلها من جذر المشروع.
+ملفات الاختبار في `/tmp` (test7 للجولة، test8 للتعديل/النسخ الاحتياطي/الحذف، test_reg للوحدات القديمة، test_auth_gate لبوابة الدخول ومدير النظام، test_wash_single_checks لمتابعة الغسيل، test_fleet_import_dialog لنافذة إضافة المركبات، test_user_creation لصلاحية إنشاء الحسابات، test_login_account_list لشاشة اختيار الحسابات، test_public_signup للتسجيل العام من البوابة، test_support لقائمة الدعم الفني وروابط واتساب، test_inspection_expiry لحقلي انتهاء الاستمارة والفحص الدوري، test_inspection_multi_photos لصور البنود المتعددة، test_wash_photos لصور ما بعد الغسيل، test_admin_pin_change لتغيير رقم مدير النظام، test_plate_ocr لتصوير اللوحة ومطابقة المركبات، test_expiry_colors لألوان مواعيد الانتهاء) — شغّلها من جذر المشروع.
 
 ## تنبيهات
 - الصور تُحفظ في IndexedDB؛ النسخ الاحتياطي JSON يتضمنها (بما فيها صور الأجزاء).

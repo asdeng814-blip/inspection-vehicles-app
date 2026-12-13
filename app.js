@@ -109,6 +109,68 @@ function dateOnlyIso(value) {
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
+function expiryDate(value) {
+  if (!value) return null;
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(value))
+    ? new Date(`${value}T12:00:00`)
+    : new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function expiryDaysLeft(value) {
+  const date = expiryDate(value);
+  if (!date) return null;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  date.setHours(0, 0, 0, 0);
+  return Math.round((date - today) / 86400000);
+}
+
+function expiryTone(value) {
+  const days = expiryDaysLeft(value);
+  if (days === null) return '';
+  if (days <= 30) return 'red';
+  if (days <= 60) return 'yellow';
+  return 'green';
+}
+
+function expiryStatusText(value) {
+  const days = expiryDaysLeft(value);
+  if (days === null) return '';
+  if (days < 0) return `منتهي منذ ${Math.abs(days)} يومًا`;
+  if (days === 0) return 'ينتهي اليوم';
+  if (days === 1) return 'ينتهي غدًا';
+  return `متبقي ${days} يومًا`;
+}
+
+function expiryCell(value) {
+  if (!value) return '<span dir="ltr">—</span>';
+  const tone = expiryTone(value);
+  return `<span class="expiry-date ${tone}" dir="ltr" title="${esc(expiryStatusText(value))}">${formatDate(value)}</span>`;
+}
+
+function paintExpiryInput(input) {
+  if (!input) return;
+  input.classList.remove('expiry-green', 'expiry-yellow', 'expiry-red');
+  const tone = expiryTone(input.value);
+  if (tone) input.classList.add(`expiry-${tone}`);
+  input.title = input.value ? expiryStatusText(input.value) : '';
+}
+
+function paintExpiryInputs() {
+  ['#inspFormExpiry', '#inspInspectionExpiry'].forEach((selector) => paintExpiryInput($(selector)));
+}
+
+function wireExpiryTones() {
+  ['#inspFormExpiry', '#inspInspectionExpiry'].forEach((selector) => {
+    const input = $(selector);
+    if (!input) return;
+    input.addEventListener('input', () => paintExpiryInput(input));
+    input.addEventListener('change', () => paintExpiryInput(input));
+  });
+  paintExpiryInputs();
+}
+
 /* ---------------- IndexedDB ---------------- */
 function openDB() {
   return new Promise((resolve, reject) => {
@@ -1396,6 +1458,7 @@ function setInspEditing(record) {
   form.inspOdometer.value = record.dieselOdometer ?? '';
   form.inspFormExpiry.value = dateInputValue(record.formExpiry);
   form.inspInspectionExpiry.value = dateInputValue(record.inspectionExpiry);
+  paintExpiryInputs();
   form.inspNotes.value = record.notes || '';
   resetInspectionDraft(record);
   buildPartsGrid();
@@ -1407,6 +1470,7 @@ function resetInspectionForm() {
   form.reset();
   form.inspDate.value = nowInputValue();
   setInspEditing(null);
+  paintExpiryInputs();
 }
 
 async function saveInspection(event) {
@@ -1764,8 +1828,8 @@ function renderInspectionsAll() {
         <td class="plate" data-label="الحافلة" title="${esc(record.plate)}">${esc(record.plate)}</td>
         <td class="num" data-label="كمية الديزل">${record.liters === null || record.liters === undefined ? '—' : nf.format(record.liters)}</td>
         <td class="num" data-label="قراءة العداد">${record.dieselOdometer === null || record.dieselOdometer === undefined ? '—' : nf.format(record.dieselOdometer)}</td>
-        <td class="num" data-label="انتهاء الاستمارة"><span dir="ltr">${record.formExpiry ? formatDate(record.formExpiry) : '—'}</span></td>
-        <td class="num" data-label="انتهاء الفحص الدوري"><span dir="ltr">${record.inspectionExpiry ? formatDate(record.inspectionExpiry) : '—'}</span></td>
+        <td class="num expiry-cell" data-label="انتهاء الاستمارة">${expiryCell(record.formExpiry)}</td>
+        <td class="num expiry-cell" data-label="انتهاء الفحص الدوري">${expiryCell(record.inspectionExpiry)}</td>
         ${cells}
         <td class="notes" data-label="ملاحظات" title="${esc(inspectionNoteText(record))}">${inspectionNoteText(record) ? esc(inspectionNoteText(record)) : '—'}</td>
         <td data-label="مرفقات"><div class="cell-photos">${thumbs}${more}${photos.length ? '' : '<span class="no-photos">لا يوجد</span>'}</div></td>
@@ -4469,6 +4533,7 @@ async function init() {
   wireFleet();
   wireWash();
   wirePlateScan();
+  wireExpiryTones();
   startWashClock();
   dieselPhotos = new PhotoPicker({
     dropzone: '#dropzone', input: '#filePhotos', cameraButton: '#btnCamera', cameraInput: '#fileCamera',
