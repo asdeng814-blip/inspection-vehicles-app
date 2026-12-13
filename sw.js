@@ -1,6 +1,6 @@
 /* عامل الخدمة — يعمل التطبيق دون إنترنت بعد أول زيارة.
    ارفع رقم VERSION عند تغيير قائمة SHELL. */
-const VERSION = 'v45';
+const VERSION = 'v46';
 const CACHE = `fm-shell-${VERSION}`;
 const SHELL = [
   './',
@@ -16,6 +16,7 @@ const SHELL = [
   './vendor/html2canvas.min.js',
   './vendor/jspdf.umd.min.js',
   './vendor/xlsx.full.min.js',
+  './vendor/qrcode.js',
 ];
 const FONT_CSS = 'https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap';
 const NETWORK_FIRST = /\.(?:html|css|js|webmanifest)$|\/$/;

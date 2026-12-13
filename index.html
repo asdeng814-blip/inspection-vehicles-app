@@ -1079,6 +1079,45 @@
     </div>
   </form>
 </dialog>
+<dialog id="totpDialog" class="modal totp-dialog" aria-labelledby="totpTitle">
+  <form id="totpForm" novalidate>
+    <h2 id="totpTitle">المصادقة الثنائية لمدير النظام</h2>
+    <p class="muted" id="totpIntro">أضف طبقة حماية ثانية برمز من تطبيق المصادقة. يعمل الرمز دون إنترنت.</p>
+    <div id="totpSetup" hidden>
+      <div class="totp-qr-wrap"><img id="totpQr" alt="رمز QR لتفعيل المصادقة الثنائية" width="190" height="190"></div>
+      <p class="totp-help">امسح الرمز بتطبيق Google Authenticator أو Microsoft Authenticator، أو أدخل المفتاح يدويًا:</p>
+      <code class="totp-secret" id="totpSecret" dir="ltr"></code>
+      <div class="field">
+        <label for="totpCode">رمز التحقق (6 أرقام)</label>
+        <input id="totpCode" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="000000" dir="ltr">
+      </div>
+      <div class="modal-actions">
+        <button class="btn primary" type="button" id="totpEnable">تفعيل المصادقة</button>
+      </div>
+    </div>
+    <div id="totpEnabled" hidden>
+      <p class="totp-status">المصادقة الثنائية مفعّلة لهذا الحساب.</p>
+      <p class="totp-help" id="totpRecoveryCount"></p>
+      <div class="field">
+        <label for="totpManageCode">أدخل الرمز الحالي لتأكيد الإجراء</label>
+        <input id="totpManageCode" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="000000" dir="ltr">
+      </div>
+      <div class="modal-actions">
+        <button class="btn ghost" type="button" id="totpRegenerate">رموز استرداد جديدة</button>
+        <button class="btn ghost danger-text" type="button" id="totpDisable">تعطيل المصادقة</button>
+      </div>
+      <div id="totpRecoveryBox" hidden>
+        <p class="totp-help">احفظ رموز الاسترداد في مكان آمن. كل رمز يعمل مرة واحدة.</p>
+        <div class="totp-recovery" id="totpRecoveryCodes" dir="ltr"></div>
+        <button class="btn ghost sm" type="button" id="totpCopyRecovery">نسخ الرموز</button>
+      </div>
+    </div>
+    <p class="lock-error" id="totpError" role="alert" hidden></p>
+    <div class="modal-actions">
+      <button class="btn ghost" type="button" id="totpClose">إغلاق</button>
+    </div>
+  </form>
+</dialog>
 
 <dialog id="supportDialog" class="modal support-dialog" aria-labelledby="supportTitle">
   <div class="support-modal">
@@ -1205,6 +1244,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.4-2.9 8.4-7 10-4.1-1.6-7-5.6-7-10V6l7-3z"/><path d="M9.5 12l1.8 1.8 3.4-3.6"/></svg>
         دخول مدير النظام
       </button>
+      <button class="lock-link" type="button" id="lockTotpRecovery" hidden>استخدام رمز استرداد</button>
       <button class="lock-link" type="button" id="lockBack" hidden>رجوع</button>
     </div>
   </div>
@@ -1219,6 +1259,7 @@
 <script src="./vendor/html2canvas.min.js" defer></script>
 <script src="./vendor/jspdf.umd.min.js" defer></script>
 <script src="./vendor/xlsx.full.min.js"></script>
+<script src="./vendor/qrcode.js" defer></script>
 <script src="./app.js" defer></script>
 </body>
 </html>

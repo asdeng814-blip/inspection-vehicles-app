@@ -4874,6 +4874,8 @@ const usersState = { currentId: '', users: [] };
 let lockRequest = null;
 let lockNotice = '';
 let lockErrorText = '';
+let totpDraft = null;
+let totpRecoveryPlain = [];
 
 /* ---------------- أرقام سرية مشفّرة (SHA-256) ---------------- */
 const PIN_MAX = 40;
@@ -4971,6 +4973,179 @@ function sha256Bytes(bytes) {
 
 const hexOf = (bytes) => [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 
+/* ---------------- TOTP (RFC 6238) — يعمل دون إنترنت ---------------- */
+const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+const TOTP_PERIOD = 30;
+const TOTP_DIGITS = 6;
+
+function rotl(value, shift) {
+  return ((value << shift) | (value >>> (32 - shift))) >>> 0;
+}
+
+function sha1Bytes(bytes) {
+  const H = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0];
+  const size = bytes.length;
+  const padded = new Uint8Array((((size + 8) >> 6) + 1) << 6);
+  padded.set(bytes);
+  padded[size] = 0x80;
+  const bits = size * 8;
+  const view = new DataView(padded.buffer);
+  view.setUint32(padded.length - 4, bits >>> 0);
+  view.setUint32(padded.length - 8, Math.floor(bits / 0x100000000));
+  const w = new Uint32Array(80);
+  for (let offset = 0; offset < padded.length; offset += 64) {
+    for (let i = 0; i < 16; i += 1) w[i] = view.getUint32(offset + i * 4);
+    for (let i = 16; i < 80; i += 1) w[i] = rotl(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+    let a = H[0], b = H[1], c = H[2], d = H[3], e = H[4];
+    for (let i = 0; i < 80; i += 1) {
+      let f, k;
+      if (i < 20) { f = (b & c) | (~b & d); k = 0x5a827999; }
+      else if (i < 40) { f = b ^ c ^ d; k = 0x6ed9eba1; }
+      else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8f1bbcdc; }
+      else { f = b ^ c ^ d; k = 0xca62c1d6; }
+      const temp = (rotl(a, 5) + f + e + k + w[i]) >>> 0;
+      e = d; d = c; c = rotl(b, 30); b = a; a = temp;
+    }
+    H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c) >>> 0;
+    H[3] = (H[3] + d) >>> 0; H[4] = (H[4] + e) >>> 0;
+  }
+  const out = new Uint8Array(20);
+  const outView = new DataView(out.buffer);
+  H.forEach((value, index) => outView.setUint32(index * 4, value));
+  return out;
+}
+
+function hmacSha1Bytes(keyBytes, messageBytes) {
+  const key = keyBytes.length > 64 ? sha1Bytes(keyBytes) : keyBytes;
+  const block = new Uint8Array(64);
+  block.set(key);
+  const inner = new Uint8Array(64 + messageBytes.length);
+  for (let i = 0; i < 64; i += 1) inner[i] = block[i] ^ 0x36;
+  inner.set(messageBytes, 64);
+  const innerHash = sha1Bytes(inner);
+  const outer = new Uint8Array(64 + innerHash.length);
+  for (let i = 0; i < 64; i += 1) outer[i] = block[i] ^ 0x5c;
+  outer.set(innerHash, 64);
+  return sha1Bytes(outer);
+}
+
+async function hmacSha1(keyBytes, messageBytes) {
+  if (globalThis.crypto?.subtle) {
+    try {
+      const key = await crypto.subtle.importKey('raw', keyBytes, { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']);
+      return new Uint8Array(await crypto.subtle.sign('HMAC', key, messageBytes));
+    } catch {
+      /* بيئة غير آمنة (file://) — نستخدم البديل المحلي */
+    }
+  }
+  return hmacSha1Bytes(keyBytes, messageBytes);
+}
+
+function base32Encode(bytes) {
+  let bits = 0, value = 0, out = '';
+  for (const byte of bytes) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      out += BASE32_ALPHABET[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) out += BASE32_ALPHABET[(value << (5 - bits)) & 31];
+  return out;
+}
+
+function base32Decode(text) {
+  const clean = String(text || '').toUpperCase().replace(/[^A-Z2-7]/g, '');
+  let bits = 0, value = 0;
+  const out = [];
+  for (const char of clean) {
+    value = (value << 5) | BASE32_ALPHABET.indexOf(char);
+    bits += 5;
+    if (bits >= 8) {
+      out.push((value >>> (bits - 8)) & 0xff);
+      bits -= 8;
+    }
+  }
+  return new Uint8Array(out);
+}
+
+function randomTotpSecret() {
+  const bytes = new Uint8Array(20);
+  if (globalThis.crypto?.getRandomValues) crypto.getRandomValues(bytes);
+  else for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  return base32Encode(bytes);
+}
+
+function totpUri(secret, account = 'مدير النظام') {
+  const issuer = 'فحص المركبات';
+  const label = encodeURIComponent(`${issuer}:${account}`);
+  return `otpauth://totp/${label}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=${TOTP_DIGITS}&period=${TOTP_PERIOD}`;
+}
+
+async function totpCode(secret, step) {
+  const key = base32Decode(secret);
+  const counter = new Uint8Array(8);
+  let value = step;
+  for (let i = 7; i >= 0; i -= 1) {
+    counter[i] = value & 0xff;
+    value = Math.floor(value / 256);
+  }
+  const mac = await hmacSha1(key, counter);
+  const offset = mac[mac.length - 1] & 0x0f;
+  const binary = ((mac[offset] & 0x7f) << 24) | ((mac[offset + 1] & 0xff) << 16)
+    | ((mac[offset + 2] & 0xff) << 8) | (mac[offset + 3] & 0xff);
+  return String(binary % 10 ** TOTP_DIGITS).padStart(TOTP_DIGITS, '0');
+}
+
+async function verifyTotp(secret, code) {
+  const value = String(code || '').replace(/\D/g, '');
+  if (!secret || value.length !== TOTP_DIGITS) return false;
+  const step = Math.floor(Date.now() / 1000 / TOTP_PERIOD);
+  for (let offset = -1; offset <= 1; offset += 1) {
+    if (await totpCode(secret, step + offset) === value) return true;
+  }
+  return false;
+}
+
+function randomRecoveryCode() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = new Uint8Array(10);
+  if (globalThis.crypto?.getRandomValues) crypto.getRandomValues(bytes);
+  else for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  const raw = [...bytes].map((byte) => alphabet[byte % alphabet.length]).join('');
+  return `${raw.slice(0, 5)}-${raw.slice(5)}`;
+}
+
+async function buildRecoveryCodes(count = 8) {
+  const codes = [];
+  const stored = [];
+  for (let i = 0; i < count; i += 1) {
+    const code = randomRecoveryCode();
+    const salt = randomSalt();
+    stored.push({ salt, hash: await hashPin(code.replace(/-/g, ''), salt) });
+    codes.push(code);
+  }
+  return { codes, stored };
+}
+
+const normalizeRecoveryCode = (code) => String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+async function verifyRecoveryCode(admin, code) {
+  const value = normalizeRecoveryCode(code);
+  if (!value || !Array.isArray(admin?.totp?.recovery)) return false;
+  for (let i = 0; i < admin.totp.recovery.length; i += 1) {
+    const entry = admin.totp.recovery[i];
+    if (!entry?.salt || !entry?.hash) continue;
+    if (await hashPin(value, entry.salt) === entry.hash) {
+      admin.totp.recovery.splice(i, 1);
+      saveUsers();
+      return true;
+    }
+  }
+  return false;
+}
+
 async function sha256Hex(text) {
   const bytes = new TextEncoder().encode(text);
   if (globalThis.crypto?.subtle) {
@@ -5034,6 +5209,15 @@ function adminUserRecord(raw = {}) {
     perms: rolePerms('admin'),
   };
   if (customPin && raw.pinUpdatedAt) user.pinUpdatedAt = String(raw.pinUpdatedAt);
+  if (customPin && raw.totp && typeof raw.totp.secret === 'string' && /^[A-Z2-7]{16,}$/.test(raw.totp.secret)) {
+    user.totp = {
+      secret: raw.totp.secret,
+      enabledAt: String(raw.totp.enabledAt || ''),
+      recovery: Array.isArray(raw.totp.recovery)
+        ? raw.totp.recovery.filter((entry) => entry && typeof entry.salt === 'string' && /^[0-9a-f]{16,}$/i.test(entry.hash || ''))
+        : [],
+    };
+  }
   if (customPin && raw.bio && typeof raw.bio.id === 'string' && raw.bio.id) {
     user.bio = { id: raw.bio.id, rp: String(raw.bio.rp || ''), at: String(raw.bio.at || '') };
   }
@@ -5290,6 +5474,12 @@ function renderUserList() {
       <div class="admin-pin-row">
         <button class="btn ghost sm" type="button" data-act="admin-pin">تغيير الرقم السري</button>
         <small>يتطلب إدخال الرقم السري الحالي — تبقى البصمة مفعّلة.</small>
+      </div>
+      <div class="admin-totp-row">
+        <button class="btn ghost sm" type="button" data-act="admin-totp">${user.totp?.secret ? 'إدارة المصادقة الثنائية' : 'تفعيل المصادقة الثنائية'}</button>
+        <small>${user.totp?.secret
+          ? `مفعّلة · ${user.totp.recovery?.length || 0} رموز استرداد متبقية`
+          : 'طبقة حماية ثانية برمز من تطبيق المصادقة — تعمل دون إنترنت.'}</small>
       </div>` : ''}
       <div class="user-card-mid">
         <select class="user-role" aria-label="دور ${esc(user.name)}"${lockedAdmin ? ' disabled' : ''}>
@@ -5379,6 +5569,160 @@ function openAdminPinDialog() {
 function closeAdminPinDialog() {
   const dialog = $('#adminPinDialog');
   if (dialog?.open) dialog.close();
+}
+
+function totpError(message, field) {
+  const error = $('#totpError');
+  if (error) {
+    error.textContent = message;
+    error.hidden = false;
+  }
+  field?.focus();
+}
+
+function groupTotpSecret(secret) {
+  return String(secret || '').replace(/(.{4})/g, '$1 ').trim();
+}
+
+function renderTotpQr(secret) {
+  const image = $('#totpQr');
+  if (!image) return;
+  if (typeof qrcode !== 'function') {
+    image.hidden = true;
+    return;
+  }
+  const qr = qrcode(0, 'M');
+  qr.addData(totpUri(secret));
+  qr.make();
+  image.src = qr.createDataURL(6, 2);
+  image.hidden = false;
+}
+
+function showRecoveryCodes(codes) {
+  totpRecoveryPlain = [...codes];
+  const host = $('#totpRecoveryCodes');
+  if (host) host.innerHTML = codes.map((code) => `<code>${esc(code)}</code>`).join('');
+  const box = $('#totpRecoveryBox');
+  if (box) box.hidden = false;
+}
+
+function renderTotpDialog() {
+  const admin = ensureAdminUser();
+  const enabled = Boolean(admin.totp?.secret);
+  const setup = $('#totpSetup');
+  const active = $('#totpEnabled');
+  if (setup) setup.hidden = enabled;
+  if (active) active.hidden = !enabled;
+  const error = $('#totpError');
+  if (error) {
+    error.hidden = true;
+    error.textContent = '';
+  }
+  if (!enabled) {
+    if (!totpDraft) totpDraft = randomTotpSecret();
+    const secret = $('#totpSecret');
+    if (secret) secret.textContent = groupTotpSecret(totpDraft);
+    renderTotpQr(totpDraft);
+    const code = $('#totpCode');
+    if (code) code.value = '';
+    const box = $('#totpRecoveryBox');
+    if (box) box.hidden = true;
+    return;
+  }
+  const count = admin.totp.recovery?.length || 0;
+  const countLabel = $('#totpRecoveryCount');
+  if (countLabel) {
+    countLabel.textContent = count
+      ? `${count} رموز استرداد متبقية. استخدم أحدها إذا فقدت تطبيق المصادقة.`
+      : 'لا توجد رموز استرداد متبقية — أنشئ رموزًا جديدة الآن.';
+  }
+  const manage = $('#totpManageCode');
+  if (manage) manage.value = '';
+  const box = $('#totpRecoveryBox');
+  if (box) box.hidden = true;
+}
+
+function openTotpDialog() {
+  if (!isAdminUser()) {
+    toast('المصادقة الثنائية متاحة لمدير النظام فقط');
+    return;
+  }
+  const dialog = $('#totpDialog');
+  const form = $('#totpForm');
+  if (!dialog || !form) return;
+  form.reset();
+  totpDraft = null;
+  totpRecoveryPlain = [];
+  renderTotpDialog();
+  if (!dialog.open) dialog.showModal();
+  setTimeout(() => (ensureAdminUser().totp?.secret ? $('#totpManageCode') : $('#totpCode'))?.focus(), 80);
+}
+
+function closeTotpDialog() {
+  const dialog = $('#totpDialog');
+  if (dialog?.open) dialog.close();
+  totpDraft = null;
+  totpRecoveryPlain = [];
+}
+
+async function enableTotp() {
+  const admin = ensureAdminUser();
+  const code = $('#totpCode')?.value.trim() || '';
+  if (!totpDraft) return;
+  if (!(await verifyTotp(totpDraft, code))) {
+    totpError('رمز التحقق غير صحيح — تأكد من وقت الجهاز وحاول مجددًا', $('#totpCode'));
+    return;
+  }
+  const { codes, stored } = await buildRecoveryCodes();
+  admin.totp = { secret: totpDraft, enabledAt: new Date().toISOString(), recovery: stored };
+  saveUsers();
+  totpDraft = null;
+  renderTotpDialog();
+  showRecoveryCodes(codes);
+  renderUserList();
+  toast('تم تفعيل المصادقة الثنائية — احفظ رموز الاسترداد');
+}
+
+async function disableTotp() {
+  const admin = ensureAdminUser();
+  const code = $('#totpManageCode')?.value.trim() || '';
+  if (!admin.totp?.secret) return;
+  if (!(await verifyTotp(admin.totp.secret, code))) {
+    totpError('أدخل الرمز الحالي من تطبيق المصادقة أولًا', $('#totpManageCode'));
+    return;
+  }
+  delete admin.totp;
+  saveUsers();
+  closeTotpDialog();
+  renderUserList();
+  toast('تم تعطيل المصادقة الثنائية');
+}
+
+async function regenerateRecoveryCodes() {
+  const admin = ensureAdminUser();
+  const code = $('#totpManageCode')?.value.trim() || '';
+  if (!admin.totp?.secret) return;
+  if (!(await verifyTotp(admin.totp.secret, code))) {
+    totpError('أدخل الرمز الحالي من تطبيق المصادقة أولًا', $('#totpManageCode'));
+    return;
+  }
+  const { codes, stored } = await buildRecoveryCodes();
+  admin.totp.recovery = stored;
+  saveUsers();
+  renderTotpDialog();
+  showRecoveryCodes(codes);
+  renderUserList();
+  toast('تم إنشاء رموز استرداد جديدة');
+}
+
+async function copyRecoveryCodes() {
+  if (!totpRecoveryPlain.length) return;
+  try {
+    await navigator.clipboard.writeText(totpRecoveryPlain.join('\n'));
+    toast('تم نسخ رموز الاسترداد');
+  } catch {
+    toast('تعذر النسخ — حدّد الرموز يدويًا');
+  }
 }
 
 async function saveAdminPin(event) {
@@ -5561,7 +5905,9 @@ async function unlockWithBio() {
   try {
     if (await bioVerify(request.user)) {
       if (request.mode === 'bio') completeUnlock(request);
-      else await startSession(request.user);
+      else if (isAdminRecord(request.user) && request.user.totp?.secret) {
+        openGate('totp', { user: request.user, message: 'أدخل رمز المصادقة لإكمال الدخول' });
+      } else await startSession(request.user);
     }
   } catch (error) {
     toast(error && error.name === 'NotAllowedError'
@@ -5588,6 +5934,7 @@ function openGate(mode, options = {}) {
   lockRequest = {
     mode,
     user: options.user || null,
+    recovery: Boolean(options.recovery),
     onSuccess: options.onSuccess || null,
     onCancel: options.onCancel || null,
   };
@@ -5631,12 +5978,15 @@ function renderLockScreen() {
   const isLogin = mode === 'login';
   const isAdmin = mode === 'admin';
   const isSetup = mode === 'setup';
+  const isTotp = mode === 'totp';
+  const recovery = isTotp && Boolean(request.recovery);
   const needsPin = !isLogin || Boolean(user);
 
   const titles = {
     login: 'تسجيل الدخول',
     admin: 'دخول مدير النظام',
     setup: 'إنشاء رقم مدير النظام',
+    totp: 'رمز المصادقة الثنائية',
     lock: 'الشاشة مقفلة',
     switch: 'تأكيد المستخدم',
     bio: 'تفعيل الدخول بالبصمة',
@@ -5645,6 +5995,9 @@ function renderLockScreen() {
     login: 'اختر حسابك للدخول',
     admin: 'الرقم السري الإداري فقط — الحساب محمي برقم سري خاص',
     setup: 'أول تشغيل — أنشئ رقمًا سريًا قويًا لمدير النظام',
+    totp: recovery
+      ? 'أدخل أحد رموز الاسترداد المحفوظة'
+      : 'أدخل الرمز المكوّن من 6 أرقام من تطبيق المصادقة',
   };
 
   const title = $('#lockTitle');
@@ -5666,8 +6019,14 @@ function renderLockScreen() {
   if (pin) {
     pin.hidden = !needsPin;
     pin.value = '';
-    pin.autocomplete = isSetup ? 'new-password' : 'current-password';
-    pin.placeholder = isSetup ? 'الرقم السري الجديد' : isAdmin ? 'الرقم السري الإداري' : 'الرقم السري';
+    pin.type = isTotp ? 'text' : 'password';
+    pin.maxLength = isTotp ? 12 : 40;
+    pin.inputMode = isTotp && !recovery ? 'numeric' : 'text';
+    pin.autocomplete = isTotp ? 'one-time-code' : isSetup ? 'new-password' : 'current-password';
+    pin.placeholder = isTotp
+      ? (recovery ? 'رمز الاسترداد' : '000000')
+      : isSetup ? 'الرقم السري الجديد' : isAdmin ? 'الرقم السري الإداري' : 'الرقم السري';
+    pin.setAttribute('aria-label', isTotp ? (recovery ? 'رمز الاسترداد' : 'رمز المصادقة') : 'الرقم السري');
   }
 
   const confirm = $('#lockPin2');
@@ -5677,7 +6036,17 @@ function renderLockScreen() {
   }
 
   const hint = $('#lockHint');
-  if (hint) hint.hidden = !isSetup;
+  if (hint) {
+    hint.hidden = !(isSetup || isTotp);
+    hint.textContent = isSetup
+      ? '12 حرفًا على الأقل مع حروف وأرقام، أو 16 رقمًا. لا تستخدم رقمًا معروفًا.'
+      : recovery
+        ? 'كل رمز استرداد يعمل مرة واحدة فقط.'
+        : 'الرمز يتغير كل 30 ثانية. تأكد من ضبط وقت الجهاز.';
+  }
+
+  const recoveryButton = $('#lockTotpRecovery');
+  if (recoveryButton) recoveryButton.hidden = !(isTotp && !recovery);
 
   const error = $('#lockError');
   if (error) {
@@ -5688,7 +6057,7 @@ function renderLockScreen() {
   const unlock = $('#lockUnlock');
   if (unlock) {
     unlock.hidden = !needsPin;
-    unlock.textContent = isSetup ? 'حفظ وفتح' : 'دخول';
+    unlock.textContent = isSetup ? 'حفظ وفتح' : isTotp ? 'تحقق' : 'دخول';
   }
 
   const switchButton = $('#lockSwitch');
@@ -5698,7 +6067,7 @@ function renderLockScreen() {
   if (cancel) cancel.hidden = !(mode === 'switch' || mode === 'bio');
 
   const back = $('#lockBack');
-  if (back) back.hidden = !(isAdmin || (isLogin && Boolean(user)));
+  if (back) back.hidden = !(isAdmin || isTotp || (isLogin && Boolean(user)));
 
   const adminButton = $('#lockAdmin');
   if (adminButton) adminButton.hidden = !(isLogin && !user);
@@ -5730,6 +6099,29 @@ async function submitPin() {
   if (!request) return;
   const field = $('#lockPin');
   const value = field ? field.value.trim() : '';
+
+  if (request.mode === 'totp') {
+    const admin = request.user;
+    if (!admin?.totp?.secret) {
+      openGate('login', { message: 'المصادقة الثنائية غير مفعّلة لهذا الحساب' });
+      return;
+    }
+    if (request.recovery) {
+      if (!(await verifyRecoveryCode(admin, value))) {
+        gateError('رمز الاسترداد غير صحيح');
+        return;
+      }
+      await startSession(admin);
+      toast('تم الدخول برمز الاسترداد — أنشئ رموز استرداد جديدة');
+      return;
+    }
+    if (!(await verifyTotp(admin.totp.secret, value))) {
+      gateError('رمز المصادقة غير صحيح — تحقق من الوقت وحاول مجددًا');
+      return;
+    }
+    await startSession(admin);
+    return;
+  }
 
   if (request.mode === 'setup') {
     if (!request.user) return;
@@ -5771,7 +6163,12 @@ async function submitPin() {
       gateError('الرقم السري الإداري غير صحيح');
       return;
     }
-    await startSession(ensureAdminUser());
+    const admin = ensureAdminUser();
+    if (admin.totp?.secret) {
+      openGate('totp', { user: admin, message: 'أدخل رمز المصادقة لإكمال الدخول' });
+      return;
+    }
+    await startSession(admin);
     return;
   }
 
@@ -5782,6 +6179,10 @@ async function submitPin() {
   }
   if (request.mode === 'bio') {
     completeUnlock(request);
+    return;
+  }
+  if (isAdminRecord(request.user) && request.user.totp?.secret) {
+    openGate('totp', { user: request.user, message: 'أدخل رمز المصادقة لإكمال الدخول' });
     return;
   }
   await startSession(request.user);
@@ -5961,6 +6362,29 @@ function wireUsers() {
   $('#adminPinDialog')?.addEventListener('click', (event) => {
     if (event.target === event.currentTarget) closeAdminPinDialog();
   });
+
+  $('#totpForm')?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (ensureAdminUser().totp?.secret) return;
+    enableTotp();
+  });
+  $('#totpEnable')?.addEventListener('click', enableTotp);
+  $('#totpDisable')?.addEventListener('click', disableTotp);
+  $('#totpRegenerate')?.addEventListener('click', regenerateRecoveryCodes);
+  $('#totpCopyRecovery')?.addEventListener('click', copyRecoveryCodes);
+  $('#totpClose')?.addEventListener('click', closeTotpDialog);
+  $('#totpDialog')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) closeTotpDialog();
+  });
+  $('#lockTotpRecovery')?.addEventListener('click', () => {
+    const request = lockRequest;
+    if (request?.mode !== 'totp' || !request.user) return;
+    openGate('totp', {
+      user: request.user,
+      recovery: true,
+      message: 'أدخل أحد رموز الاسترداد المحفوظة',
+    });
+  });
   $('#lockBack')?.addEventListener('click', () => openGate('login'));
 
   $('#lockSwitch')?.addEventListener('click', () => {
@@ -6097,6 +6521,12 @@ function wireUsers() {
     const adminPin = event.target.closest('[data-act="admin-pin"]');
     if (adminPin) {
       openAdminPinDialog();
+      return;
+    }
+
+    const adminTotp = event.target.closest('[data-act="admin-totp"]');
+    if (adminTotp) {
+      openTotpDialog();
       return;
     }
 
@@ -6294,7 +6724,7 @@ function setupPwa() {
     if (event.matches) setInstallVisible(false);
   });
 
-  if (!('serviceWorker' in navigator) || !/^https?:$/.test(location.protocol)) return;
+  if (!navigator.serviceWorker || !/^https?:$/.test(location.protocol)) return;
   window.addEventListener('load', async () => {
     try {
       const registration = await navigator.serviceWorker.register('./sw.js', { scope: './' });
