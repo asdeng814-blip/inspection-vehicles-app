@@ -4688,8 +4688,8 @@ async function createNewUser(event) {
     toast('هذا الدور غير متاح لك');
     return;
   }
-  if (pin && pin.length < PIN_MIN) {
-    toast(`الرقم السري ${PIN_MIN} أحرف على الأقل`);
+  if (pin.length < PIN_MIN) {
+    toast(`أدخل رقمًا سريًا من ${PIN_MIN} أحرف على الأقل ليتمكن المستخدم من الدخول`);
     $('#newUserPin')?.focus();
     return;
   }
@@ -4700,92 +4700,13 @@ async function createNewUser(event) {
   }
   const user = normalizeUser({ id: uid(), name, role });
   user.perms = rolePerms(role);
-  if (pin) {
-    user.pinSalt = randomSalt();
-    user.pinHash = await hashPin(pin, user.pinSalt);
-  }
+  user.pinSalt = randomSalt();
+  user.pinHash = await hashPin(pin, user.pinSalt);
   usersState.users.push(user);
   saveUsers();
   applyPermissions();
   closeNewUserDialog();
   toast(`تم إنشاء حساب ${user.name}`);
-}
-
-function openRegisterDialog() {
-  if (lockRequest?.mode !== 'login') return;
-  const dialog = $('#registerDialog');
-  const form = $('#registerForm');
-  if (!dialog || !form) return;
-  form.reset();
-  const error = $('#registerError');
-  if (error) {
-    error.hidden = true;
-    error.textContent = '';
-  }
-  if (!dialog.open) dialog.showModal();
-  setTimeout(() => $('#registerName')?.focus(), 60);
-}
-
-function closeRegisterDialog() {
-  const dialog = $('#registerDialog');
-  if (dialog?.open) dialog.close();
-}
-
-function registerError(message, field) {
-  const error = $('#registerError');
-  if (error) {
-    error.textContent = message;
-    error.hidden = false;
-  }
-  field?.focus();
-}
-
-async function createPublicUser(event) {
-  event.preventDefault();
-  if (lockRequest?.mode !== 'login') return;
-  const name = $('#registerName')?.value.trim() || '';
-  const pin = $('#registerPin')?.value.trim() || '';
-  const confirm = $('#registerPin2')?.value.trim() || '';
-  if (name.length < 2) {
-    registerError('اكتب اسمًا من حرفين على الأقل', $('#registerName'));
-    return;
-  }
-  if (name.length > 30) {
-    registerError('الاسم أطول من 30 حرفًا', $('#registerName'));
-    return;
-  }
-  if (usersState.users.some((user) => normalizeArabic(user.name) === normalizeArabic(name))) {
-    registerError('يوجد حساب بهذا الاسم — اختر اسمًا آخر', $('#registerName'));
-    return;
-  }
-  if (pin.length < PIN_MIN) {
-    registerError(`الرقم السري ${PIN_MIN} أحرف على الأقل`, $('#registerPin'));
-    return;
-  }
-  if (pin.length > PIN_MAX) {
-    registerError(`الرقم السري ${PIN_MAX} حرفًا كحد أقصى`, $('#registerPin'));
-    return;
-  }
-  if (pin.toLowerCase() === 'admin@2026') {
-    registerError('هذا الرقم معروف للجميع — اختر رقمًا آخر', $('#registerPin'));
-    return;
-  }
-  if (await verifyAdminPin(pin)) {
-    registerError('هذا الرقم محجوز لمدير النظام — اختر رقمًا آخر', $('#registerPin'));
-    return;
-  }
-  if (confirm !== pin) {
-    registerError('التأكيد لا يطابق الرقم السري', $('#registerPin2'));
-    return;
-  }
-  const user = normalizeUser({ id: uid(), name, role: DEFAULT_ROLE });
-  user.perms = rolePerms(DEFAULT_ROLE);
-  user.pinSalt = randomSalt();
-  user.pinHash = await hashPin(pin, user.pinSalt);
-  usersState.users.push(user);
-  saveUsers();
-  closeRegisterDialog();
-  await startSession(user);
 }
 
 function wireNewUser() {
@@ -5640,7 +5561,7 @@ function setAppInert(on) {
 }
 
 function loginCandidates() {
-  return usersState.users.filter((user) => user.active && !isAdminRecord(user));
+  return usersState.users.filter((user) => user.active && !isAdminRecord(user) && Boolean(user.pinHash));
 }
 
 function openGate(mode, options = {}) {
@@ -5664,7 +5585,7 @@ function renderLockUsers() {
   if (!host) return;
   const users = loginCandidates();
   if (!users.length) {
-    host.innerHTML = '<p class="lock-empty">لا توجد حسابات على هذا الجهاز بعد — أنشئ حساب مستخدم / فاحص، أو ادخل كمدير النظام.</p>';
+    host.innerHTML = '<p class="lock-empty">لا توجد حسابات مسجّلة بكلمة مرور على هذا الجهاز — ادخل كمدير النظام لإضافة مستخدم وتعيين كلمة مروره.</p>';
     return;
   }
   host.innerHTML = users.map((user) => `
@@ -5672,7 +5593,7 @@ function renderLockUsers() {
       <span class="lock-user-avatar" aria-hidden="true">${esc(userInitials(user.name))}</span>
       <span class="lock-user-main">
         <strong>${esc(user.name)}</strong>
-        <small>${roleOf(user.role).label}${user.pinHash ? '' : ' · بلا رقم سري'}</small>
+        <small>${roleOf(user.role).label}</small>
       </span>
       ${bioOn(user) ? '<span class="lock-user-badge">بصمة</span>' : ''}
     </button>`).join('');
@@ -5689,13 +5610,11 @@ function renderLockScreen() {
   const user = request.user;
   const isLogin = mode === 'login';
   const isAdmin = mode === 'admin';
-  const isSetup = mode === 'setup';
   const needsPin = !isLogin || Boolean(user);
 
   const titles = {
     login: 'تسجيل الدخول',
     admin: 'دخول مدير النظام',
-    setup: 'تعيين رقم سري',
     lock: 'الشاشة مقفلة',
     switch: 'تأكيد المستخدم',
     bio: 'تفعيل الدخول بالبصمة',
@@ -5727,15 +5646,6 @@ function renderLockScreen() {
     pin.placeholder = isAdmin ? 'الرقم السري الإداري' : 'الرقم السري';
   }
 
-  const confirm = $('#lockPin2');
-  if (confirm) {
-    confirm.hidden = !isSetup;
-    confirm.value = '';
-  }
-
-  const hint = $('#lockHint');
-  if (hint) hint.hidden = !isSetup;
-
   const error = $('#lockError');
   if (error) {
     error.hidden = !lockErrorText;
@@ -5745,20 +5655,18 @@ function renderLockScreen() {
   const unlock = $('#lockUnlock');
   if (unlock) {
     unlock.hidden = !needsPin;
-    unlock.textContent = isSetup ? 'حفظ وفتح' : 'دخول';
+    unlock.textContent = 'دخول';
   }
 
   const switchButton = $('#lockSwitch');
   if (switchButton) switchButton.hidden = mode !== 'lock';
 
   const cancel = $('#lockCancel');
-  if (cancel) cancel.hidden = !(mode === 'switch' || mode === 'bio' || mode === 'setup');
+  if (cancel) cancel.hidden = !(mode === 'switch' || mode === 'bio');
 
   const back = $('#lockBack');
   if (back) back.hidden = !(isAdmin || (isLogin && Boolean(user)));
 
-  const registerButton = $('#lockRegister');
-  if (registerButton) registerButton.hidden = !(isLogin && !user);
   const adminButton = $('#lockAdmin');
   if (adminButton) adminButton.hidden = !(isLogin && !user);
 
@@ -5809,37 +5717,6 @@ async function submitPin() {
       return;
     }
     await startSession(ensureAdminUser());
-    return;
-  }
-
-  if (request.mode === 'setup') {
-    if (!request.user) return;
-    if (value.length < PIN_MIN) {
-      gateError(`الرقم السري يجب أن يكون ${PIN_MIN} أحرف على الأقل`);
-      return;
-    }
-    if (value.toLowerCase() === 'admin@2026') {
-      gateError('هذا الرقم معروف للجميع — اختر رقمًا آخر');
-      return;
-    }
-    const confirm = $('#lockPin2');
-    if (confirm && confirm.value.trim() !== value) {
-      confirm.value = '';
-      gateError('التأكيد لا يطابق الرقم السري');
-      confirm.focus();
-      return;
-    }
-    request.user.pinSalt = randomSalt();
-    request.user.pinHash = await hashPin(value, request.user.pinSalt);
-    delete request.user.bio;
-    saveUsers();
-    if (request.onSuccess) {
-      completeUnlock(request);
-      toast('تم تعيين الرقم السري');
-    } else {
-      await startSession(request.user);
-      toast('تم تعيين الرقم السري');
-    }
     return;
   }
 
@@ -5990,24 +5867,18 @@ function wireUsers() {
   $('#lockUnlock')?.addEventListener('click', submitPin);
   $('#lockBio')?.addEventListener('click', unlockWithBio);
   $('#lockCancel')?.addEventListener('click', cancelLock);
-  ['#lockPin', '#lockPin2'].forEach((selector) => {
-    $(selector)?.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter') {
-        event.preventDefault();
-        submitPin();
-      }
-    });
+  $('#lockPin')?.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      submitPin();
+    }
   });
 
   $('#lockUsers')?.addEventListener('click', (event) => {
     const option = event.target.closest('[data-lock-user]');
     if (!option) return;
     const user = usersState.users.find((item) => item.id === option.dataset.lockUser);
-    if (!user) return;
-    if (!user.pinHash) {
-      openGate('setup', { user, message: 'أنشئ رقمًا سريًا لحسابك أولًا', onCancel: () => openGate('login') });
-      return;
-    }
+    if (!user || !user.pinHash) return;
     lockRequest = { ...lockRequest, mode: 'login', user };
     lockNotice = '';
     lockErrorText = '';
@@ -6019,12 +5890,6 @@ function wireUsers() {
   $('#adminPinForm')?.addEventListener('submit', saveAdminPin);
   $('#adminPinDialog')?.addEventListener('click', (event) => {
     if (event.target === event.currentTarget) closeAdminPinDialog();
-  });
-  $('#lockRegister')?.addEventListener('click', openRegisterDialog);
-  $('#registerCancel')?.addEventListener('click', closeRegisterDialog);
-  $('#registerForm')?.addEventListener('submit', createPublicUser);
-  $('#registerDialog')?.addEventListener('click', (event) => {
-    if (event.target === event.currentTarget) closeRegisterDialog();
   });
   $('#lockBack')?.addEventListener('click', () => openGate('login'));
 

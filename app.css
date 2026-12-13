@@ -1164,14 +1164,11 @@ body[data-can-import="0"] .import-steps{display:none}
   padding:8px 6px;border-radius:9px;cursor:pointer;
 }
 .lock-link:hover{background:#f1f5f9}
-.lock-link.primary{background:#0f766e;color:#fff}
-.lock-link.primary:hover{background:#0d655e}
 .lock-link.admin{display:flex;align-items:center;justify-content:center;gap:7px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a}
 .lock-link.admin:hover{background:#eef2f6}
 .lock-link.admin svg{width:16px;height:16px;color:#0f766e}
 .lock-actions{display:flex;gap:8px;width:100%}
 .lock-actions .btn{flex:1}
-.lock-hint{margin:0;font-size:11.5px;color:#b45309;text-align:center}
 .lock-bio,.btn.bio{width:100%;margin-top:10px;display:flex;align-items:center;justify-content:center;gap:8px;background:#eef7f5;border:1px solid #b9e0d8;color:#0c6b62;font-weight:700}
 .btn.bio[hidden]{display:none}
 .btn.bio svg{width:19px;height:19px}
@@ -1343,12 +1340,6 @@ body.drawer-open{overflow:hidden}
 }
 
 .data-table th.th-expiry{white-space:normal;font-size:10.5px;line-height:1.2;padding:8px 6px}
-
-/* إنشاء حساب مستخدم / فاحص من شاشة الدخول */
-.lock-link.primary{display:flex;align-items:center;justify-content:center;gap:7px}
-.lock-link.primary svg{width:16px;height:16px}
-.register-hint{margin:-4px 0 0;font-size:11px;line-height:1.6}
-#registerDialog .modal-actions{margin-top:4px}
 
 /* صور بنود بيان الحافلات (ملاحظة / تالف) */
 .part-photos{width:100%;flex:0 0 auto;min-width:0;display:flex;flex-wrap:wrap;gap:8px;margin-top:2px}
