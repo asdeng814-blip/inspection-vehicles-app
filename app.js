@@ -4880,13 +4880,43 @@ const PIN_MAX = 40;
 
 const PIN_MIN = 6;
 
-/* حساب «مدير النظام»: هذا الرقم الافتراضي المدمج، ويُخزَّن كبصمة
-   sha256(salt + ':' + pin). يمكن تغييره من نافذة المستخدمين بعد إدخال
-   الرقم الحالي، فتُحفظ البصمة المخصصة في سجل المدير. */
+/* لا يوجد رقم افتراضي لمدير النظام. يُنشئ المدير رقمه عند أول تشغيل
+   على الجهاز، ثم يُخزَّن كبصمة sha256(salt + ':' + pin). */
 const ADMIN_USER_ID = 'u-owner';
-const ADMIN_PIN_SALT = '3e09f4aeb3208d3f13bca118';
-const ADMIN_PIN_HASH = 'f007fa5114fea59ccb52bab11b66823c47b3bed54502663ee07668e8ddd4fed3';
+const ADMIN_PIN_MIN = 12;
+const ADMIN_WEAK_PINS = new Set([
+  'admin@2026', '202720', 'password', 'passw0rd', 'qwerty123',
+  'password1234', 'qwerty123456', '123456789012', '1234567890', '0123456789',
+]);
 const DEFAULT_ROLE = 'user';
+
+function adminPinIssue(pin, confirm) {
+  const value = String(pin || '').trim();
+  if (value.length < ADMIN_PIN_MIN) {
+    return { field: 'pin', message: `رقم مدير النظام يجب أن يكون ${ADMIN_PIN_MIN} حرفًا على الأقل` };
+  }
+  if (value.length > PIN_MAX) {
+    return { field: 'pin', message: `رقم مدير النظام ${PIN_MAX} حرفًا كحد أقصى` };
+  }
+  const hasLetter = /\p{L}/u.test(value);
+  const hasDigit = /\p{N}/u.test(value);
+  if (!hasDigit) {
+    return { field: 'pin', message: 'أضف أرقامًا إلى رقم مدير النظام' };
+  }
+  if (!hasLetter && value.length < 16) {
+    return { field: 'pin', message: 'استخدم 16 رقمًا على الأقل، أو 12 حرفًا مع أرقام' };
+  }
+  if (ADMIN_WEAK_PINS.has(value.toLowerCase())) {
+    return { field: 'pin', message: 'هذا الرقم معروف أو ضعيف — اختر رقمًا آخر' };
+  }
+  if (/^(.)\1+$/u.test(value)) {
+    return { field: 'pin', message: 'لا تستخدم حرفًا واحدًا مكررًا' };
+  }
+  if (confirm !== undefined && confirm !== value) {
+    return { field: 'confirm', message: 'تأكيد الرقم السري لا يطابق الرقم' };
+  }
+  return null;
+}
 
 const rotr = (value, shift) => (value >>> shift) | (value << (32 - shift));
 
@@ -4997,14 +5027,14 @@ function adminUserRecord(raw = {}) {
     id: ADMIN_USER_ID,
     name: String(raw.name || 'مدير النظام').slice(0, 30),
     role: 'admin',
-    pinHash: customPin ? raw.pinHash : ADMIN_PIN_HASH,
-    pinSalt: customPin ? raw.pinSalt : ADMIN_PIN_SALT,
+    pinHash: customPin ? raw.pinHash : '',
+    pinSalt: customPin ? raw.pinSalt : '',
     pinCustom: customPin,
     active: true,
     perms: rolePerms('admin'),
   };
   if (customPin && raw.pinUpdatedAt) user.pinUpdatedAt = String(raw.pinUpdatedAt);
-  if (raw.bio && typeof raw.bio.id === 'string' && raw.bio.id) {
+  if (customPin && raw.bio && typeof raw.bio.id === 'string' && raw.bio.id) {
     user.bio = { id: raw.bio.id, rp: String(raw.bio.rp || ''), at: String(raw.bio.at || '') };
   }
   return user;
@@ -5368,24 +5398,13 @@ async function saveAdminPin(event) {
     adminPinError('الرقم السري الحالي غير صحيح', $('#adminCurrentPin'));
     return;
   }
-  if (next.length < PIN_MIN) {
-    adminPinError(`الرقم السري الجديد ${PIN_MIN} أحرف على الأقل`, $('#adminNewPin'));
-    return;
-  }
-  if (next.length > PIN_MAX) {
-    adminPinError(`الرقم السري ${PIN_MAX} حرفًا كحد أقصى`, $('#adminNewPin'));
-    return;
-  }
-  if (next.toLowerCase() === 'admin@2026') {
-    adminPinError('هذا الرقم معروف للجميع — اختر رقمًا آخر', $('#adminNewPin'));
+  const issue = adminPinIssue(next, confirm);
+  if (issue) {
+    adminPinError(issue.message, issue.field === 'confirm' ? $('#adminNewPin2') : $('#adminNewPin'));
     return;
   }
   if (next === current) {
     adminPinError('اختر رقمًا جديدًا مختلفًا عن الحالي', $('#adminNewPin'));
-    return;
-  }
-  if (confirm !== next) {
-    adminPinError('التأكيد لا يطابق الرقم الجديد', $('#adminNewPin2'));
     return;
   }
   const button = $('#adminPinSave');
@@ -5413,7 +5432,8 @@ async function verifyAdminPin(pin) {
   const value = String(pin || '').trim();
   if (!value) return false;
   const admin = usersState.users.find(isAdminRecord) || ensureAdminUser();
-  return (await hashPin(value, admin.pinSalt || ADMIN_PIN_SALT)) === (admin.pinHash || ADMIN_PIN_HASH);
+  if (!admin.pinHash || !admin.pinSalt) return false;
+  return (await hashPin(value, admin.pinSalt)) === admin.pinHash;
 }
 
 async function verifyUserPin(user, pin) {
@@ -5610,11 +5630,13 @@ function renderLockScreen() {
   const user = request.user;
   const isLogin = mode === 'login';
   const isAdmin = mode === 'admin';
+  const isSetup = mode === 'setup';
   const needsPin = !isLogin || Boolean(user);
 
   const titles = {
     login: 'تسجيل الدخول',
     admin: 'دخول مدير النظام',
+    setup: 'إنشاء رقم مدير النظام',
     lock: 'الشاشة مقفلة',
     switch: 'تأكيد المستخدم',
     bio: 'تفعيل الدخول بالبصمة',
@@ -5622,6 +5644,7 @@ function renderLockScreen() {
   const labels = {
     login: 'اختر حسابك للدخول',
     admin: 'الرقم السري الإداري فقط — الحساب محمي برقم سري خاص',
+    setup: 'أول تشغيل — أنشئ رقمًا سريًا قويًا لمدير النظام',
   };
 
   const title = $('#lockTitle');
@@ -5643,8 +5666,18 @@ function renderLockScreen() {
   if (pin) {
     pin.hidden = !needsPin;
     pin.value = '';
-    pin.placeholder = isAdmin ? 'الرقم السري الإداري' : 'الرقم السري';
+    pin.autocomplete = isSetup ? 'new-password' : 'current-password';
+    pin.placeholder = isSetup ? 'الرقم السري الجديد' : isAdmin ? 'الرقم السري الإداري' : 'الرقم السري';
   }
+
+  const confirm = $('#lockPin2');
+  if (confirm) {
+    confirm.hidden = !isSetup;
+    confirm.value = '';
+  }
+
+  const hint = $('#lockHint');
+  if (hint) hint.hidden = !isSetup;
 
   const error = $('#lockError');
   if (error) {
@@ -5655,7 +5688,7 @@ function renderLockScreen() {
   const unlock = $('#lockUnlock');
   if (unlock) {
     unlock.hidden = !needsPin;
-    unlock.textContent = 'دخول';
+    unlock.textContent = isSetup ? 'حفظ وفتح' : 'دخول';
   }
 
   const switchButton = $('#lockSwitch');
@@ -5697,6 +5730,28 @@ async function submitPin() {
   if (!request) return;
   const field = $('#lockPin');
   const value = field ? field.value.trim() : '';
+
+  if (request.mode === 'setup') {
+    if (!request.user) return;
+    const confirmField = $('#lockPin2');
+    const issue = adminPinIssue(value, confirmField ? confirmField.value.trim() : '');
+    if (issue) {
+      gateError(issue.message);
+      const target = issue.field === 'confirm' ? confirmField : field;
+      if (issue.field === 'confirm' && confirmField) confirmField.value = '';
+      target?.focus();
+      return;
+    }
+    request.user.pinSalt = randomSalt();
+    request.user.pinHash = await hashPin(value, request.user.pinSalt);
+    request.user.pinCustom = true;
+    request.user.pinUpdatedAt = new Date().toISOString();
+    delete request.user.bio;
+    saveUsers();
+    await startSession(request.user);
+    toast('تم إنشاء رقم مدير النظام');
+    return;
+  }
 
   if (request.mode === 'login') {
     if (!request.user) {
@@ -5788,6 +5843,19 @@ function lockApp() {
 }
 
 function restoreLock() {
+  const admin = ensureAdminUser();
+  if (!admin.pinHash) {
+    removeSessionValue(SESSION_KEY);
+    removeSessionValue(ADMIN_SESSION_KEY);
+    usersState.currentId = '';
+    saveUsers();
+    applyPermissions();
+    openGate('setup', {
+      user: admin,
+      message: 'أول تشغيل على هذا الجهاز — أنشئ رقمًا سريًا قويًا لمدير النظام',
+    });
+    return;
+  }
   const sessionUser = usersState.users.find((item) => item.id === sessionValue(SESSION_KEY) && item.active);
   if (sessionUser && isAdminRecord(sessionUser)) {
     removeSessionValue(ADMIN_SESSION_KEY);
@@ -5867,11 +5935,13 @@ function wireUsers() {
   $('#lockUnlock')?.addEventListener('click', submitPin);
   $('#lockBio')?.addEventListener('click', unlockWithBio);
   $('#lockCancel')?.addEventListener('click', cancelLock);
-  $('#lockPin')?.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      submitPin();
-    }
+  ['#lockPin', '#lockPin2'].forEach((selector) => {
+    $(selector)?.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        submitPin();
+      }
+    });
   });
 
   $('#lockUsers')?.addEventListener('click', (event) => {

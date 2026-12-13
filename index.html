@@ -1066,7 +1066,7 @@
     </div>
     <div class="field">
       <label for="adminNewPin">الرقم السري الجديد <span class="req">*</span></label>
-      <input id="adminNewPin" type="password" maxlength="40" autocomplete="new-password" placeholder="6 أحرف على الأقل" required>
+      <input id="adminNewPin" type="password" maxlength="40" autocomplete="new-password" placeholder="12 حرفًا مع أرقام، أو 16 رقمًا" required>
     </div>
     <div class="field">
       <label for="adminNewPin2">تأكيد الرقم الجديد <span class="req">*</span></label>
@@ -1188,6 +1188,8 @@
     <p class="muted" id="lockUser"></p>
     <div class="lock-users" id="lockUsers" hidden></div>
     <input id="lockPin" type="password" maxlength="40" autocomplete="current-password" placeholder="الرقم السري" aria-label="الرقم السري">
+    <input id="lockPin2" type="password" maxlength="40" autocomplete="new-password" placeholder="تأكيد الرقم السري" aria-label="تأكيد الرقم السري" hidden>
+    <p class="lock-hint" id="lockHint" hidden>12 حرفًا على الأقل مع حروف وأرقام، أو 16 رقمًا. لا تستخدم رقمًا معروفًا.</p>
     <p class="lock-error" id="lockError" role="alert" hidden></p>
     <div class="lock-actions">
       <button class="btn primary" type="button" id="lockUnlock">دخول</button>

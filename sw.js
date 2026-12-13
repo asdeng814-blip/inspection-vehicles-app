@@ -1,6 +1,6 @@
 /* عامل الخدمة — يعمل التطبيق دون إنترنت بعد أول زيارة.
    ارفع رقم VERSION عند تغيير قائمة SHELL. */
-const VERSION = 'v44';
+const VERSION = 'v45';
 const CACHE = `fm-shell-${VERSION}`;
 const SHELL = [
   './',
