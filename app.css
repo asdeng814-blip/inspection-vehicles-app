@@ -1452,3 +1452,43 @@ body.drawer-open{overflow:hidden}
 @media print{
   .expiry-date,.expiry-input{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }
+
+/* المزامنة السحابية */
+body[data-can-users="0"] #btnSync {
+  display: none !important;
+}
+
+.sync-dialog {
+  width: min(94vw, 520px);
+}
+
+.sync-note {
+  margin: 10px 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.8;
+}
+
+.sync-status {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #e7f7ec;
+  color: #166534;
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.sync-status.error {
+  background: #fdeaea;
+  color: #b91c1c;
+}
+
+.sync-dialog input[dir="ltr"] {
+  direction: ltr;
+  text-align: left;
+}
+
+.sync-dialog .modal-actions {
+  flex-wrap: wrap;
+}

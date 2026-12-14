@@ -10,6 +10,14 @@ const DB_VERSION = 4;
 const SETTINGS_KEY = 'diesel.settings.v2';
 const LEGACY_SETTINGS_KEY = 'diesel.settings.v1';
 
+/* مزامنة Supabase — المفتاح publishable آمن للنشر، والحماية عبر تسجيل دخول Auth + RLS. */
+const SUPABASE_URL = 'https://kgtrsgvngfwczoyhkxdu.supabase.co';
+const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_6thByMA0ByVdK6DqPsYFwg_W_2OAc9M';
+const SUPABASE_USERS_TABLE = 'app_user_accounts';
+const SUPABASE_INSPECTIONS_TABLE = 'app_inspections';
+const SYNC_STORAGE_KEY = 'diesel.sync.v1';
+const SYNC_DELETES_KEY = 'diesel.sync.deletes.v1';
+
 const DEFAULT_CATEGORIES = [
   { id: 'A', name: 'كوتش', bus: true },
   { id: 'B', name: 'سيتي', bus: true },
@@ -1568,6 +1576,7 @@ async function saveInspection(event) {
     await idb.put('inspections', record);
     resetInspectionForm();
     await refresh();
+    scheduleSync();
     toast(previous ? 'تم حفظ التعديلات' : 'تم حفظ بيان الحالة');
   } catch (error) {
     console.error(error);
@@ -3346,6 +3355,7 @@ function wireEvents() {
       if (!confirm(`حذف بيان ${record.plate} — ${formatDateTime(record.date)}؟\nسيتم حذف صوره أيضًا.`)) return;
       await deletePhotos(inspectionPhotosOf(record));
       await idb.del('inspections', record.id);
+      queueSyncDelete(SUPABASE_INSPECTIONS_TABLE, record.id);
       if (state.editingInspId === record.id) resetInspectionForm();
       await refresh();
       toast('تم الحذف');
@@ -3649,11 +3659,13 @@ async function saveVisit() {
       photos: [],
       user: currentUserName(),
       createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
     });
 
     await upsertVehicle(plate, visit.type, record.driver);
     const keptType = visit.type;
     await refresh();
+    scheduleSync();
     resetVisitState(keptType);
     const banner = $('#visitSaved');
     banner.innerHTML = `<strong>تم حفظ جولة الحافلة ${esc(plate)}</strong><span>${hasDiesel ? 'يمكنك بدء جولة جديدة الآن' : 'حُفظت بدون كمية ديزل — يمكنك بدء جولة جديدة'}</span>`;
@@ -4548,6 +4560,465 @@ function wireVisitVehicles() {
   });
 }
 
+
+/* ---------------- مزامنة Supabase ---------------- */
+function loadSyncSession() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(SYNC_STORAGE_KEY) || 'null');
+    if (parsed && parsed.access_token && parsed.refresh_token) sync.session = parsed;
+  } catch {
+    sync.session = null;
+  }
+  if (sync.session?.lastSync) sync.lastSync = sync.session.lastSync;
+}
+
+function saveSyncSession() {
+  try {
+    if (!sync.session) localStorage.removeItem(SYNC_STORAGE_KEY);
+    else localStorage.setItem(SYNC_STORAGE_KEY, JSON.stringify({ ...sync.session, lastSync: sync.lastSync }));
+  } catch {
+    /* التخزين ممتلئ أو محظور */
+  }
+}
+
+function syncErrorMessage(error) {
+  return String(error?.message || error || 'تعذر الاتصال بالسحابة');
+}
+
+function syncTime(value) {
+  const time = Date.parse(String(value || ''));
+  return Number.isFinite(time) ? time : 0;
+}
+
+function syncApiHeaders(token) {
+  return {
+    apikey: SUPABASE_PUBLISHABLE_KEY,
+    Authorization: `Bearer ${token}`,
+    'Content-Type': 'application/json',
+  };
+}
+
+async function syncLogin(email, password) {
+  const response = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`, {
+    method: 'POST',
+    headers: {
+      apikey: SUPABASE_PUBLISHABLE_KEY,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ email: email.trim(), password }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.access_token) {
+    throw new Error(data.error_description || data.msg || 'بيانات حساب المزامنة غير صحيحة');
+  }
+  sync.session = {
+    access_token: data.access_token,
+    refresh_token: data.refresh_token,
+    expires_at: data.expires_at || Math.floor(Date.now() / 1000) + Number(data.expires_in || 3600),
+    email: data.user?.email || email.trim(),
+  };
+  saveSyncSession();
+}
+
+async function syncAccessToken() {
+  if (!sync.session) throw new Error('لم يتم تفعيل المزامنة');
+  if (sync.session.access_token && sync.session.expires_at * 1000 > Date.now() + 60000) {
+    return sync.session.access_token;
+  }
+  if (!sync.session.refresh_token) throw new Error('انتهت جلسة المزامنة — أعد الاتصال');
+  const response = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {
+    method: 'POST',
+    headers: {
+      apikey: SUPABASE_PUBLISHABLE_KEY,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ refresh_token: sync.session.refresh_token }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.access_token) {
+    sync.session = null;
+    saveSyncSession();
+    throw new Error('انتهت جلسة المزامنة — أعد الاتصال');
+  }
+  sync.session = {
+    ...sync.session,
+    access_token: data.access_token,
+    refresh_token: data.refresh_token || sync.session.refresh_token,
+    expires_at: data.expires_at || Math.floor(Date.now() / 1000) + Number(data.expires_in || 3600),
+  };
+  saveSyncSession();
+  return sync.session.access_token;
+}
+
+async function syncSelect(table) {
+  const token = await syncAccessToken();
+  const page = 1000;
+  const rows = [];
+  for (let from = 0; ; from += page) {
+    const response = await fetch(`${SUPABASE_URL}/rest/v1/${table}?select=*`, {
+      headers: {
+        ...syncApiHeaders(token),
+        Range: `${from}-${from + page - 1}`,
+        'Range-Unit': 'items',
+      },
+    });
+    if (!response.ok) {
+      const detail = await response.text().catch(() => '');
+      throw new Error(`قراءة ${table} فشلت (${response.status})${detail ? ` — ${detail.slice(0, 120)}` : ''}`);
+    }
+    const batch = await response.json();
+    if (!Array.isArray(batch) || !batch.length) break;
+    rows.push(...batch);
+    if (batch.length < page) break;
+  }
+  return rows;
+}
+
+async function syncUpsert(table, rows) {
+  if (!rows.length) return;
+  const token = await syncAccessToken();
+  const response = await fetch(`${SUPABASE_URL}/rest/v1/${table}?on_conflict=id`, {
+    method: 'POST',
+    headers: {
+      ...syncApiHeaders(token),
+      Prefer: 'resolution=merge-duplicates,return=minimal',
+    },
+    body: JSON.stringify(rows),
+  });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '');
+    throw new Error(`كتابة ${table} فشلت (${response.status})${detail ? ` — ${detail.slice(0, 120)}` : ''}`);
+  }
+}
+
+async function syncDeleteRemote(table, id) {
+  const token = await syncAccessToken();
+  const response = await fetch(`${SUPABASE_URL}/rest/v1/${table}?id=eq.${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: { ...syncApiHeaders(token), Prefer: 'return=minimal' },
+  });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '');
+    throw new Error(`حذف ${table} فشل (${response.status})${detail ? ` — ${detail.slice(0, 120)}` : ''}`);
+  }
+}
+
+function syncUserRow(user) {
+  return {
+    id: user.id,
+    name: user.name,
+    role: user.role,
+    active: user.active !== false,
+    perms: user.perms || {},
+    pin_hash: user.pinHash || null,
+    pin_salt: user.pinSalt || null,
+    updated_at: user.updatedAt || new Date().toISOString(),
+  };
+}
+
+function syncUserFromRow(row) {
+  return normalizeUser({
+    id: row.id,
+    name: row.name,
+    role: row.role,
+    active: row.active,
+    perms: row.perms,
+    pinHash: row.pin_hash,
+    pinSalt: row.pin_salt,
+    updatedAt: row.updated_at || '',
+  });
+}
+
+function syncInspectionRow(record) {
+  return {
+    id: record.id,
+    visit_id: record.visitId || null,
+    type: record.type || null,
+    type_name: record.typeName || categoryName(record),
+    plate: record.plate,
+    driver: record.driver || null,
+    location: record.location || null,
+    date: record.date,
+    liters: record.liters ?? null,
+    diesel_odometer: record.dieselOdometer ?? null,
+    form_expiry: record.formExpiry || null,
+    inspection_expiry: record.inspectionExpiry || null,
+    items: record.items || {},
+    item_notes: record.itemNotes || {},
+    item_photos: record.itemPhotos || {},
+    notes: record.notes || null,
+    photos: record.photos || [],
+    user_name: record.user || null,
+    created_at: record.createdAt || record.updatedAt || new Date().toISOString(),
+    updated_at: record.updatedAt || new Date().toISOString(),
+    updated_by: record.updatedBy || null,
+  };
+}
+
+function syncInspectionFromRow(row) {
+  return {
+    id: row.id,
+    visitId: row.visit_id || undefined,
+    type: row.type || '',
+    typeName: row.type_name || '',
+    plate: row.plate,
+    driver: row.driver || '',
+    location: row.location || '',
+    date: row.date,
+    liters: row.liters,
+    dieselOdometer: row.diesel_odometer,
+    formExpiry: row.form_expiry || '',
+    inspectionExpiry: row.inspection_expiry || '',
+    items: row.items || {},
+    itemNotes: row.item_notes || {},
+    itemPhotos: row.item_photos || {},
+    notes: row.notes || '',
+    photos: Array.isArray(row.photos) ? row.photos : [],
+    user: row.user_name || '',
+    createdAt: row.created_at || '',
+    updatedAt: row.updated_at || '',
+    updatedBy: row.updated_by || undefined,
+  };
+}
+
+function loadSyncDeletes() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(SYNC_DELETES_KEY) || '[]');
+    return Array.isArray(parsed) ? parsed.filter((item) => item && item.table && item.id) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveSyncDeletes(list) {
+  try {
+    localStorage.setItem(SYNC_DELETES_KEY, JSON.stringify(list));
+  } catch {
+    /* تجاهل */
+  }
+}
+
+function queueSyncDelete(table, id) {
+  if (!sync.session || !id) return;
+  const list = loadSyncDeletes();
+  if (!list.some((item) => item.table === table && item.id === id)) {
+    list.push({ table, id });
+    saveSyncDeletes(list);
+  }
+  scheduleSync(0);
+}
+
+async function flushSyncDeletes() {
+  const list = loadSyncDeletes();
+  if (!list.length) return;
+  const remaining = [];
+  for (const item of list) {
+    try {
+      await syncDeleteRemote(item.table, item.id);
+    } catch {
+      remaining.push(item);
+    }
+  }
+  saveSyncDeletes(remaining);
+}
+
+async function syncPullUsers() {
+  const rows = await syncSelect(SUPABASE_USERS_TABLE);
+  sync.pulling = true;
+  try {
+    let changed = false;
+    for (const row of rows) {
+      if (row.id === ADMIN_USER_ID || row.role === 'admin') continue;
+      const remote = syncUserFromRow(row);
+      const local = usersState.users.find((user) => user.id === remote.id);
+      if (!local) {
+        usersState.users.push(remote);
+        changed = true;
+      } else if (!local.updatedAt || syncTime(remote.updatedAt) > syncTime(local.updatedAt)) {
+        Object.assign(local, remote);
+        changed = true;
+      }
+    }
+    if (changed) {
+      if (usersState.currentId && !usersState.users.some((user) => user.id === usersState.currentId && user.active)) {
+        usersState.currentId = '';
+      }
+      saveUsers();
+      renderUserList();
+      applyPermissions();
+    }
+  } finally {
+    sync.pulling = false;
+  }
+}
+
+async function syncPullInspections() {
+  const rows = await syncSelect(SUPABASE_INSPECTIONS_TABLE);
+  let changed = false;
+  for (const row of rows) {
+    if (!row.id || !row.plate) continue;
+    const remote = syncInspectionFromRow(row);
+    const local = state.inspections.find((record) => record.id === remote.id);
+    if (!local || !local.updatedAt || syncTime(remote.updatedAt) > syncTime(local.updatedAt)) {
+      await idb.put('inspections', remote);
+      changed = true;
+    }
+  }
+  if (changed) await refresh();
+}
+
+async function syncPushUsers() {
+  const rows = usersState.users.filter((user) => !isAdminRecord(user)).map(syncUserRow);
+  for (let index = 0; index < rows.length; index += 200) {
+    await syncUpsert(SUPABASE_USERS_TABLE, rows.slice(index, index + 200));
+  }
+}
+
+async function syncPushInspections() {
+  const rows = state.inspections.map(syncInspectionRow);
+  for (let index = 0; index < rows.length; index += 100) {
+    await syncUpsert(SUPABASE_INSPECTIONS_TABLE, rows.slice(index, index + 100));
+  }
+}
+
+function scheduleSync(delay = 1200) {
+  if (!sync.session || sync.pulling || sync.busy) return;
+  clearTimeout(sync.timer);
+  sync.timer = setTimeout(() => {
+    syncNow({ silent: true }).catch(() => {});
+  }, delay);
+}
+
+async function syncNow(options = {}) {
+  if (!sync.session) throw new Error('المزامنة غير مفعّلة');
+  if (sync.busy) return;
+  sync.busy = true;
+  sync.lastError = '';
+  syncRenderDialog();
+  try {
+    await syncAccessToken();
+    await flushSyncDeletes();
+    await syncPullUsers();
+    await syncPullInspections();
+    await syncPushUsers();
+    await syncPushInspections();
+    sync.lastSync = new Date().toISOString();
+    saveSyncSession();
+    if (!options.silent) toast('تمت المزامنة');
+  } catch (error) {
+    sync.lastError = syncErrorMessage(error);
+    throw error;
+  } finally {
+    sync.busy = false;
+    syncRenderDialog();
+  }
+}
+
+function syncRenderDialog() {
+  const connected = Boolean(sync.session);
+  const disconnected = $('#syncDisconnected');
+  const active = $('#syncConnected');
+  if (disconnected) disconnected.hidden = connected;
+  if (active) active.hidden = !connected;
+  const error = $('#syncError');
+  if (error && !connected) {
+    error.hidden = true;
+    error.textContent = '';
+  }
+  if (!connected) return;
+  const status = $('#syncStatus');
+  if (status) {
+    status.textContent = sync.busy
+      ? 'جارٍ المزامنة…'
+      : sync.lastError
+        ? `تعذرت المزامنة: ${sync.lastError}`
+        : `متصل بحساب ${sync.session.email || 'المزامنة'}`;
+    status.classList.toggle('error', Boolean(sync.lastError));
+  }
+  const last = $('#syncLast');
+  if (last) {
+    last.textContent = sync.lastSync
+      ? `آخر مزامنة: ${formatDateTime(sync.lastSync)}`
+      : 'لم تتم مزامنة بعد';
+  }
+  const now = $('#syncNow');
+  if (now) now.disabled = sync.busy;
+  const disconnect = $('#syncDisconnect');
+  if (disconnect) disconnect.disabled = sync.busy;
+}
+
+function syncOpenDialog() {
+  if (!isAdminUser()) {
+    toast('المزامنة السحابية متاحة لمدير النظام فقط');
+    return;
+  }
+  syncRenderDialog();
+  const dialog = $('#syncDialog');
+  if (dialog && !dialog.open) dialog.showModal();
+}
+
+function syncCloseDialog() {
+  const dialog = $('#syncDialog');
+  if (dialog?.open) dialog.close();
+}
+
+function syncShowError(message) {
+  const error = $('#syncError');
+  if (!error) return;
+  error.hidden = !message;
+  error.textContent = message || '';
+}
+
+function wireSync() {
+  $('#btnSync')?.addEventListener('click', () => {
+    closeDrawer();
+    syncOpenDialog();
+  });
+  $('#syncForm')?.addEventListener('submit', (event) => event.preventDefault());
+  $('#syncClose')?.addEventListener('click', syncCloseDialog);
+  $('#syncDialog')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) syncCloseDialog();
+  });
+  $('#syncConnect')?.addEventListener('click', async () => {
+    const email = $('#syncEmail')?.value.trim() || '';
+    const password = $('#syncPassword')?.value || '';
+    if (!email || !password) {
+      syncShowError('أدخل بريد وكلمة مرور حساب المزامنة');
+      return;
+    }
+    const button = $('#syncConnect');
+    if (button) button.disabled = true;
+    syncShowError('');
+    try {
+      await syncLogin(email, password);
+      $('#syncPassword').value = '';
+      await syncNow({ silent: true });
+      toast('تم تفعيل المزامنة');
+    } catch (error) {
+      syncShowError(syncErrorMessage(error));
+    } finally {
+      if (button) button.disabled = false;
+      syncRenderDialog();
+    }
+  });
+  $('#syncNow')?.addEventListener('click', async () => {
+    try {
+      await syncNow();
+    } catch (error) {
+      toast(syncErrorMessage(error));
+    }
+  });
+  $('#syncDisconnect')?.addEventListener('click', () => {
+    if (!confirm('قطع اتصال المزامنة على هذا الجهاز؟\nلن تُحذف البيانات المحلية أو السحابية.')) return;
+    sync.session = null;
+    sync.lastSync = '';
+    sync.lastError = '';
+    saveSyncSession();
+    syncRenderDialog();
+    toast('تم قطع اتصال المزامنة');
+  });
+}
+
 /* ---------------- init ---------------- */
 async function init() {
   loadSettings();
@@ -4557,6 +5028,8 @@ async function init() {
   wireSupport();
   wireFleetImport();
   await setupUsers();
+  loadSyncSession();
+  wireSync();
   buildPartsGrid();
   buildInspectionsHead();
   fillLocationOptions();
@@ -4599,6 +5072,7 @@ async function init() {
     state.db = await openDB();
     await refresh();
     inferPriceFromRecords();
+    if (sync.session) setTimeout(() => syncNow({ silent: true }).catch(() => {}), 800);
   } catch (error) {
     console.error(error);
     toast('تعذر فتح التخزين المحلي — قد يكون المتصفح في وضع خاص');
@@ -4900,6 +5374,14 @@ function userInitials(name) {
 }
 
 const usersState = { currentId: '', users: [] };
+const sync = {
+  session: null,
+  busy: false,
+  timer: null,
+  pulling: false,
+  lastError: '',
+  lastSync: '',
+};
 let lockRequest = null;
 let lockNotice = '';
 let lockErrorText = '';
@@ -5279,6 +5761,7 @@ function normalizeUser(raw) {
     pinSalt: pinHash ? String(raw.pinSalt || '') : '',
     active: raw.active !== false,
     perms: normalizePerms(role, raw.perms),
+    updatedAt: String(raw.updatedAt || ''),
   };
   if (raw.bio && typeof raw.bio.id === 'string' && raw.bio.id) {
     user.bio = { id: raw.bio.id, rp: String(raw.bio.rp || ''), at: String(raw.bio.at || '') };
@@ -5331,11 +5814,33 @@ function loadUsers() {
 }
 
 function saveUsers() {
+  const now = new Date().toISOString();
+  let previous = null;
+  try {
+    previous = JSON.parse(localStorage.getItem(USERS_KEY) || 'null');
+  } catch {
+    previous = null;
+  }
+  if (previous && Array.isArray(previous.users) && !sync.pulling) {
+    for (const user of usersState.users) {
+      const old = previous.users.find((item) => item.id === user.id);
+      if (!old) {
+        if (!user.updatedAt) user.updatedAt = now;
+        continue;
+      }
+      const a = { ...user };
+      const b = { ...old };
+      delete a.updatedAt;
+      delete b.updatedAt;
+      if (JSON.stringify(a) !== JSON.stringify(b)) user.updatedAt = now;
+    }
+  }
   try {
     localStorage.setItem(USERS_KEY, JSON.stringify(usersState));
   } catch {
     /* التخزين ممتلئ أو محظور — نتابع دون حفظ */
   }
+  if (!sync.pulling) scheduleSync();
 }
 
 function currentUser() {
@@ -6690,6 +7195,7 @@ function wireUsers() {
     }
     if (!confirm(`حذف المستخدم «${user.name}»؟\nتبقى السجلات كما هي مع اسمه.`)) return;
     usersState.users = usersState.users.filter((item) => item.id !== user.id);
+    queueSyncDelete(SUPABASE_USERS_TABLE, user.id);
     if (usersState.currentId === user.id) {
       usersState.currentId = (usersState.users.find((item) => item.active) || usersState.users[0]).id;
       saveUsers();
