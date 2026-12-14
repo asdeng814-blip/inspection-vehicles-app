@@ -1364,22 +1364,15 @@ const ITEM_STATUS = {
 const MAX_INSPECTION_PHOTOS = 6;
 const inspectionDraft = { status: {}, notes: {}, photos: {}, openKey: null };
 
-function fillLocationSelects() {
-  const options = '<option value="">— اختر مكان الفحص —</option>'
-    + INSPECTION_LOCATIONS.map((location) => `<option value="${esc(location)}">${esc(location)}</option>`).join('');
-  ['#inspLocation', '#visitLocation'].forEach((selector) => {
-    const select = $(selector);
-    if (select) select.innerHTML = options;
-  });
+function fillLocationOptions() {
+  const list = $('#inspectionLocationList');
+  if (list) {
+    list.innerHTML = INSPECTION_LOCATIONS.map((location) => `<option value="${esc(location)}"></option>`).join('');
+  }
 }
 
-function setLocationValue(select, value) {
-  if (!select) return;
-  const location = String(value || '');
-  if (location && ![...select.options].some((option) => option.value === location)) {
-    select.add(new Option(location, location));
-  }
-  select.value = location;
+function setLocationValue(field, value) {
+  if (field) field.value = String(value || '');
 }
 
 function resetInspectionDraft(record) {
@@ -1538,7 +1531,7 @@ async function saveInspection(event) {
     typeName: categoryOf(type)?.name || '',
     plate: form.inspPlate.value.trim(),
     driver: form.inspDriver.value.trim(),
-    location: form.inspLocation.value,
+    location: form.inspLocation.value.trim(),
     date: new Date(form.inspDate.value).toISOString(),
     liters: Number.isFinite(liters) ? liters : null,
     dieselOdometer: Number.isFinite(odometer) ? odometer : null,
@@ -3645,7 +3638,7 @@ async function saveVisit() {
       typeName: record.typeName,
       plate,
       driver: record.driver,
-      location: $('#visitLocation').value,
+      location: $('#visitLocation').value.trim(),
       date: dateISO,
       liters: record.liters,
       dieselOdometer: record.odometer,
@@ -4566,7 +4559,7 @@ async function init() {
   await setupUsers();
   buildPartsGrid();
   buildInspectionsHead();
-  fillLocationSelects();
+  fillLocationOptions();
   resetVisitState();
   wireVisit();
   wireVisitVehicles();

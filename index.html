@@ -246,7 +246,7 @@
         </div>
         <div class="field">
           <label for="visitLocation">مكان الفحص</label>
-          <select id="visitLocation"></select>
+          <input id="visitLocation" type="text" list="inspectionLocationList" maxlength="80" placeholder="اختر أو اكتب مكان الفحص" autocomplete="off">
         </div>
       </div>
 
@@ -606,7 +606,7 @@
 
           <div class="field">
             <label for="inspLocation">مكان الفحص</label>
-            <select id="inspLocation" name="inspLocation"></select>
+            <input id="inspLocation" name="inspLocation" type="text" list="inspectionLocationList" maxlength="80" placeholder="اختر أو اكتب مكان الفحص" autocomplete="off">
           </div>
 
           <div class="field">
@@ -1269,6 +1269,7 @@
 <script src="./vendor/jspdf.umd.min.js" defer></script>
 <script src="./vendor/xlsx.full.min.js"></script>
 <script src="./vendor/qrcode.js" defer></script>
+<datalist id="inspectionLocationList"></datalist>
 <script src="./app.js" defer></script>
 </body>
 </html>
