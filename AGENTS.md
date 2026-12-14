@@ -108,7 +108,7 @@ cd /workspace/project && python3 -m http.server 12000 --bind 0.0.0.0 &
 - الملف `supabase/schema.sql` ينشئ `app_user_accounts` و`app_inspections`، ويفعّل RLS بسياسات `authenticated` فقط (لا `anon`)، ويمنع تخزين المدير عبر `id <> 'u-owner'` وقيد الدور (لا `admin`).
 - قبل المزامنة يُنشئ المدير **حساب مزامنة واحدًا** في Supabase Auth (Authentication > Users > Add user مع تأكيد البريد)، ثم يدخله مرة على كل جهاز من درج «المزامنة السحابية» (`#btnSync` / `#syncDialog`). الحساب الإداري المحلي (PIN + TOTP) منفصل تمامًا ولا يُرفع.
 - `sync.session` في `localStorage['diesel.sync.v1']` (access/refresh tokens فقط، لا كلمة المرور)، والجلسة تُجدَّد تلقائيًا. المزامنة تُشغَّل عند البدء وبعد حفظ المستخدمين/البيانات عبر `scheduleSync()`، ويدويًا عبر «مزامنة الآن».
-- الدمج: `updatedAt` لكل مستخدم (يُضبط في `saveUsers` بمقارنة الحالة السابقة) و`updatedAt` لكل بيان؛ الأحدث يفوز. `sync.pulling` يمنع اعتبار السحب تعديلًا محليًا. الحذف يُسجَّل في `diesel.sync.deletes.v1` ويُنفَّذ عند أول اتصال.
+- الدمج: `updatedAt` لكل مستخدم (يُضبط في `saveUsers` بمقارنة الحالة السابقة) و`updatedAt` لكل بيان؛ الأحدث يفوز. `sync.pulling` يمنع اعتبار السحب تعديلًا محليًا. الحذف يُسجَّل في `diesel.sync.deletes.v1` ويُنفَّذ عند أول اتصال كـ`deleted_at` (tombstone) حتى ينتشر الحذف إلى بقية الأجهزة، ولا يُحذف الصف نهائيًا.
 - الجداول: `app_user_accounts` (بلا المدير) و`app_inspections`. **الصور المصغرة فقط داخل JSON**؛ ملفات الصور الكاملة تبقى في IndexedDB المحلي ولا تُزامن حاليًا.
 - `syncNow` يقرأ ثم يكتب؛ `syncSelect` يستخدم `Range` لصفحات 1000 صف. فشل أي طلب يظهر في `#syncStatus` ولا يمسح البيانات المحلية.
 - المزامنة للمدير فقط (`syncOpenDialog` يتحقق من `isAdminUser()`)، وعنصر الدرج مخفي لغير المدير عبر `body[data-can-users="0"] #btnSync`.
@@ -138,7 +138,7 @@ cd /workspace/project && python3 -m http.server 12000 --bind 0.0.0.0 &
 
 ## الشعار
 - الشعار ثابت: `<img id="brandLogo" src="icons/nogr-logo.png">` داخل `.logo.has-img` في الترويسة (ملف العلامة بخلفية شفافة مقصوصة، 210×101، ارتفاع 44px على الكمبيوتر و36px تحت 400px). لا يوجد أي تعديل للشعار من داخل التطبيق، ولا يُقرأ أي مفتاح شعار من التخزين.
-- أيقونات التثبيت (`icons/icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`) مولَّدة من نفس الشعار على خلفية بيضاء (الشعار 78% من الضلع الأطول، و55% للـ maskable)، و`sw.js` (VERSION=`v50`) يخزّن `icons/nogr-logo.png` ضمن SHELL ليعمل الشعار دون إنترنت.
+- أيقونات التثبيت (`icons/icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`) مولَّدة من نفس الشعار على خلفية بيضاء (الشعار 78% من الضلع الأطول، و55% للـ maskable)، و`sw.js` (VERSION=`v51`) يخزّن `icons/nogr-logo.png` ضمن SHELL ليعمل الشعار دون إنترنت.
 
 ## PWA والتثبيت
 - `manifest.webmanifest`: `display: standalone`، `dir: rtl`، `start_url: ./`، اختصارات تفتح تبويبًا مباشرة عبر `?view=fleet|visit|diesel|buses` (يقرأها `init` قبل `setView`).

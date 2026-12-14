@@ -4694,8 +4694,9 @@ async function syncUpsert(table, rows) {
 async function syncDeleteRemote(table, id) {
   const token = await syncAccessToken();
   const response = await fetch(`${SUPABASE_URL}/rest/v1/${table}?id=eq.${encodeURIComponent(id)}`, {
-    method: 'DELETE',
+    method: 'PATCH',
     headers: { ...syncApiHeaders(token), Prefer: 'return=minimal' },
+    body: JSON.stringify({ deleted_at: new Date().toISOString() }),
   });
   if (!response.ok) {
     const detail = await response.text().catch(() => '');
@@ -4829,6 +4830,14 @@ async function syncPullUsers() {
     let changed = false;
     for (const row of rows) {
       if (row.id === ADMIN_USER_ID || row.role === 'admin') continue;
+      if (row.deleted_at) {
+        const index = usersState.users.findIndex((user) => user.id === row.id);
+        if (index >= 0) {
+          usersState.users.splice(index, 1);
+          changed = true;
+        }
+        continue;
+      }
       const remote = syncUserFromRow(row);
       const local = usersState.users.find((user) => user.id === remote.id);
       if (!local) {
@@ -4856,7 +4865,15 @@ async function syncPullInspections() {
   const rows = await syncSelect(SUPABASE_INSPECTIONS_TABLE);
   let changed = false;
   for (const row of rows) {
-    if (!row.id || !row.plate) continue;
+    if (!row.id) continue;
+    if (row.deleted_at) {
+      if (state.inspections.some((record) => record.id === row.id)) {
+        await idb.del('inspections', row.id);
+        changed = true;
+      }
+      continue;
+    }
+    if (!row.plate) continue;
     const remote = syncInspectionFromRow(row);
     const local = state.inspections.find((record) => record.id === remote.id);
     if (!local || !local.updatedAt || syncTime(remote.updatedAt) > syncTime(local.updatedAt)) {

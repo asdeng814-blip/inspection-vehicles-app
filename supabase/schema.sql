@@ -16,6 +16,7 @@ create table if not exists public.app_user_accounts (
   pin_salt text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
   constraint app_user_accounts_not_admin check (id <> 'u-owner')
 );
 
@@ -40,14 +41,21 @@ create table if not exists public.app_inspections (
   user_name text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  updated_by text
+  updated_by text,
+  deleted_at timestamptz
 );
 
 create index if not exists app_user_accounts_updated_idx
   on public.app_user_accounts (updated_at desc);
 
+create index if not exists app_user_accounts_deleted_idx
+  on public.app_user_accounts (deleted_at);
+
 create index if not exists app_inspections_updated_idx
   on public.app_inspections (updated_at desc);
+
+create index if not exists app_inspections_deleted_idx
+  on public.app_inspections (deleted_at);
 
 create index if not exists app_inspections_plate_idx
   on public.app_inspections (plate);
