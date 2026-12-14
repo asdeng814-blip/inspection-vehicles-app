@@ -4921,10 +4921,7 @@ function syncRenderDialog() {
   if (disconnected) disconnected.hidden = connected;
   if (active) active.hidden = !connected;
   const error = $('#syncError');
-  if (error && !connected) {
-    error.hidden = true;
-    error.textContent = '';
-  }
+  if (error && !connected) error.hidden = !error.textContent;
   if (!connected) return;
   const status = $('#syncStatus');
   if (status) {
@@ -4952,6 +4949,7 @@ function syncOpenDialog() {
     toast('المزامنة السحابية متاحة لمدير النظام فقط');
     return;
   }
+  syncShowError('');
   syncRenderDialog();
   const dialog = $('#syncDialog');
   if (dialog && !dialog.open) dialog.showModal();
@@ -5014,6 +5012,7 @@ function wireSync() {
     sync.lastSync = '';
     sync.lastError = '';
     saveSyncSession();
+    syncShowError('');
     syncRenderDialog();
     toast('تم قطع اتصال المزامنة');
   });
