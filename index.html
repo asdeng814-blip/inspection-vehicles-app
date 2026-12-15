@@ -792,13 +792,18 @@
           </div>
           <div class="wash-col">
             <div class="field workers-field">
-            <label for="washWorker1">القائم بالمهام</label>
-            <div class="worker-list">
-              <input id="washWorker1" name="worker1" type="text" placeholder="القائم بالمهام 1" autocomplete="off" aria-label="القائم بالمهام 1">
-              <input id="washWorker2" name="worker2" type="text" placeholder="القائم بالمهام 2" autocomplete="off" aria-label="القائم بالمهام 2">
-              <input id="washWorker3" name="worker3" type="text" placeholder="القائم بالمهام 3" autocomplete="off" aria-label="القائم بالمهام 3">
-              <input id="washWorker4" name="worker4" type="text" placeholder="القائم بالمهام 4" autocomplete="off" aria-label="القائم بالمهام 4">
+            <div class="workers-head">
+              <span class="workers-label">القائم بالمهام</span>
+              <div class="worker-tools">
+                <label class="worker-all" for="washWorkersAll">
+                  <input type="checkbox" id="washWorkersAll">
+                  <span>تحديد الكل</span>
+                </label>
+                <button class="btn ghost sm" type="button" id="washWorkerAdd">+ إضافة</button>
+              </div>
             </div>
+            <div class="worker-list" id="washWorkerList" role="group" aria-label="القائم بالمهام"></div>
+            <p class="worker-empty" id="washWorkerEmpty">لا توجد أسماء — أضف القائمين بالمهام.</p>
           </div>
           </div>
         </div>

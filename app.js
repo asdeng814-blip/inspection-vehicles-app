@@ -39,12 +39,13 @@ const state = {
   wash: [],
   fleetPage: 120,
   editingVehicleId: null,
-  settings: { categories: DEFAULT_CATEGORIES.map((category) => ({ ...category })), currency: 'ر.س', price: null },
+  settings: { categories: DEFAULT_CATEGORIES.map((category) => ({ ...category })), currency: 'ر.س', price: null, workers: [] },
   editingId: null,
   editingPrice: null,
   editingInspId: null,
   editingWashId: null,
   washTypeDraft: new Set(),
+  washWorkerDraft: new Set(),
   washTimeManual: false,
   filters: { q: '', type: '', status: '', item: '', itemStatus: '', from: '', to: '' },
   lightbox: { photos: [], index: 0, url: null, record: null },
@@ -321,6 +322,9 @@ function kpiCard({ cls, icon, label, value, unit, subHtml, id, unitId, valueId }
 function loadSettings() {
   try {
     const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
+    const savedWorkers = Array.isArray(saved?.workers)
+      ? [...new Set(saved.workers.map((name) => cleanWashWorkerName(name)).filter(Boolean))]
+      : [];
     if (saved && Array.isArray(saved.categories) && saved.categories.length) {
       state.settings = {
         categories: saved.categories.map((category, index) => ({
@@ -330,9 +334,11 @@ function loadSettings() {
         })),
         currency: saved.currency || 'ر.س',
         price: Number.isFinite(saved.price) && saved.price > 0 ? saved.price : null,
+        workers: savedWorkers,
       };
       return;
     }
+    state.settings.workers = savedWorkers;
     const legacy = JSON.parse(localStorage.getItem(LEGACY_SETTINGS_KEY) || 'null');
     if (legacy) {
       state.settings.categories = state.settings.categories.map((category) => {
@@ -1613,6 +1619,108 @@ function washWorkersText(record) {
   return washWorkersOf(record).join('، ');
 }
 
+function cleanWashWorkerName(value) {
+  return String(value || '').trim().replace(/\s+/g, ' ');
+}
+
+function washWorkerDirectory() {
+  return Array.isArray(state.settings.workers) ? state.settings.workers : [];
+}
+
+function saveWashWorkerDirectory(list) {
+  state.settings.workers = [...new Set(list.map((name) => cleanWashWorkerName(name)).filter(Boolean))];
+  saveSettings();
+}
+
+function orderedWashWorkers() {
+  const directory = washWorkerDirectory();
+  return [
+    ...directory.filter((name) => state.washWorkerDraft.has(name)),
+    ...[...state.washWorkerDraft].filter((name) => !directory.includes(name)),
+  ];
+}
+
+function syncWashWorkersAll() {
+  const all = $('#washWorkersAll');
+  if (!all) return;
+  const boxes = $$('#washWorkerList input[type="checkbox"]');
+  const checked = boxes.filter((box) => box.checked).length;
+  all.disabled = boxes.length === 0;
+  all.checked = boxes.length > 0 && checked === boxes.length;
+  all.indeterminate = checked > 0 && checked < boxes.length;
+}
+
+function renderWashWorkers() {
+  const list = $('#washWorkerList');
+  if (!list) return;
+  const directory = washWorkerDirectory();
+  const selected = state.washWorkerDraft;
+  const names = [...directory, ...[...selected].filter((name) => !directory.includes(name))];
+  list.innerHTML = names.map((name) => `<div class="worker-row">
+    <label class="worker-option">
+      <input type="checkbox" value="${esc(name)}"${selected.has(name) ? ' checked' : ''}>
+      <span class="worker-name">${esc(name)}</span>
+    </label>
+    <button class="worker-act" type="button" data-worker-edit="${esc(name)}" aria-label="تعديل ${esc(name)}" title="تعديل">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
+    </button>
+    <button class="worker-act danger" type="button" data-worker-del="${esc(name)}" aria-label="حذف ${esc(name)}" title="حذف">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>
+    </button>
+  </div>`).join('');
+  const empty = $('#washWorkerEmpty');
+  if (empty) empty.hidden = names.length > 0;
+  syncWashWorkersAll();
+}
+
+function addWashWorker() {
+  const value = window.prompt('اسم القائم بالمهام الجديد');
+  if (value === null) return;
+  const name = cleanWashWorkerName(value);
+  if (!name) {
+    toast('أدخل اسمًا للقائم بالمهام');
+    return;
+  }
+  const directory = washWorkerDirectory();
+  if (directory.includes(name)) {
+    state.washWorkerDraft.add(name);
+    renderWashWorkers();
+    toast('الاسم موجود وتم تحديده');
+    return;
+  }
+  saveWashWorkerDirectory([...directory, name]);
+  state.washWorkerDraft.add(name);
+  renderWashWorkers();
+}
+
+function editWashWorker(oldName) {
+  const value = window.prompt('تعديل اسم القائم بالمهام', oldName);
+  if (value === null) return;
+  const name = cleanWashWorkerName(value);
+  if (!name) {
+    toast('أدخل اسمًا للقائم بالمهام');
+    return;
+  }
+  const directory = washWorkerDirectory();
+  if (directory.some((item) => item === name && item !== oldName)) {
+    toast('هذا الاسم موجود بالفعل');
+    return;
+  }
+  const index = directory.indexOf(oldName);
+  if (index >= 0) directory[index] = name;
+  else directory.push(name);
+  saveWashWorkerDirectory(directory);
+  if (state.washWorkerDraft.delete(oldName)) state.washWorkerDraft.add(name);
+  renderWashWorkers();
+}
+
+function deleteWashWorker(name) {
+  if (!confirm(`حذف «${name}» من قائمة القائمين بالمهام؟`)) return;
+  saveWashWorkerDirectory(washWorkerDirectory().filter((item) => item !== name));
+  state.washWorkerDraft.delete(name);
+  renderWashWorkers();
+}
+
 function washMultiOf(record, field) {
   const value = record?.[field];
   if (Array.isArray(value)) return value.map((item) => String(item || '').trim()).filter(Boolean);
@@ -1663,6 +1771,8 @@ function resetWashForm() {
   $('#washFormTitle').textContent = 'تسجيل متابعة غسيل';
   $('#washSave').textContent = 'حفظ سجل الغسيل';
   setWashTypeDraft([]);
+  state.washWorkerDraft = new Set();
+  renderWashWorkers();
   setWashTimeNow();
   washPhotos?.set([]);
   paintTypeNote('#washTypeNote', '');
@@ -1683,11 +1793,8 @@ function setWashEditing(record) {
   if ($('#washOpsCheck')) $('#washOpsCheck').checked = washMultiOf(record, 'operations').length > 0;
   if ($('#washDeptCheck')) $('#washDeptCheck').checked = washMultiOf(record, 'storage').length > 0;
   form.plate.value = record.plate || '';
-  const workers = washWorkersOf(record);
-  ['washWorker1', 'washWorker2', 'washWorker3', 'washWorker4'].forEach((id, index) => {
-    const input = $(`#${id}`);
-    if (input) input.value = workers[index] || '';
-  });
+  state.washWorkerDraft = new Set(washWorkersOf(record));
+  renderWashWorkers();
   const time = new Date(record.washTime);
   form.washTime.value = Number.isNaN(time.getTime()) ? nowInputValue() : nowInputValue(time);
   form.notes.value = record.notes || '';
@@ -1726,9 +1833,7 @@ async function saveWash(event) {
   const type = previous && plateKey(previous.plate) === plateKey(plate)
     ? previous.type
     : derivedType(plate);
-  const workers = ['washWorker1', 'washWorker2', 'washWorker3', 'washWorker4']
-    .map((id) => $(`#${id}`)?.value.trim() || '')
-    .filter(Boolean);
+  const workers = orderedWashWorkers();
   const record = {
     id: previous?.id || uid(),
     plate,
@@ -3009,6 +3114,9 @@ async function importBackup(file) {
           categories: incoming.categories,
           currency: incoming.currency || state.settings.currency,
           price: Number.isFinite(incoming.price) && incoming.price > 0 ? incoming.price : state.settings.price,
+          workers: Array.isArray(incoming.workers)
+            ? [...new Set(incoming.workers.map((name) => cleanWashWorkerName(name)).filter(Boolean))]
+            : state.settings.workers,
         };
       } else {
         state.settings.categories = state.settings.categories.map((category) => {
@@ -3017,9 +3125,13 @@ async function importBackup(file) {
           return category;
         });
         state.settings.currency = incoming.currency || state.settings.currency;
+        if (Array.isArray(incoming.workers)) {
+          state.settings.workers = [...new Set(incoming.workers.map((name) => cleanWashWorkerName(name)).filter(Boolean))];
+        }
       }
       saveSettings();
       applySettings();
+      renderWashWorkers();
     }
     resetForm();
     resetInspectionForm();
@@ -3046,6 +3158,31 @@ function wireWash() {
     renderWashTypeDraft();
   });
   $('#washReset')?.addEventListener('click', resetWashForm);
+  $('#washWorkerAdd')?.addEventListener('click', addWashWorker);
+  $('#washWorkersAll')?.addEventListener('change', (event) => {
+    const boxes = $$('#washWorkerList input[type="checkbox"]');
+    boxes.forEach((box) => {
+      if (event.target.checked) state.washWorkerDraft.add(box.value);
+      else state.washWorkerDraft.delete(box.value);
+    });
+    renderWashWorkers();
+  });
+  $('#washWorkerList')?.addEventListener('change', (event) => {
+    const box = event.target.closest('input[type="checkbox"]');
+    if (!box) return;
+    if (box.checked) state.washWorkerDraft.add(box.value);
+    else state.washWorkerDraft.delete(box.value);
+    syncWashWorkersAll();
+  });
+  $('#washWorkerList')?.addEventListener('click', (event) => {
+    const edit = event.target.closest('[data-worker-edit]');
+    if (edit) {
+      editWashWorker(edit.dataset.workerEdit);
+      return;
+    }
+    const remove = event.target.closest('[data-worker-del]');
+    if (remove) deleteWashWorker(remove.dataset.workerDel);
+  });
   $('#washCancelEdit')?.addEventListener('click', () => {
     resetWashForm();
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -3260,6 +3397,7 @@ function wireEvents() {
       categories,
       currency: $('#currency').value.trim() || 'ر.س',
       price: state.settings.price,
+      workers: state.settings.workers,
     };
     saveSettings();
     applySettings();

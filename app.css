@@ -487,8 +487,35 @@ input[type=number]{font-variant-numeric:tabular-nums}
 .wash-type.is-on{border-color:var(--brand);background:var(--brand-soft);color:var(--brand-2)}
 .wash-type.is-on .wt-box{background:var(--brand);border-color:var(--brand)}
 .wash-type.is-on .wt-box svg{opacity:1}
+.workers-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.workers-label{font-weight:700;color:var(--ink-2);font-size:12.5px}
+.worker-tools{display:flex;align-items:center;gap:7px}
+.worker-all{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--muted);cursor:pointer;user-select:none}
+.worker-all input{width:16px;height:16px;accent-color:var(--brand);margin:0;cursor:pointer}
 .worker-list{display:flex;flex-direction:column;gap:6px}
-.worker-list input{min-height:36px;padding:7px 10px;font-size:13px}
+.worker-row{display:flex;align-items:center;gap:5px;min-width:0}
+.worker-option{
+  display:flex;align-items:center;gap:8px;flex:1 1 auto;min-width:0;
+  min-height:36px;padding:7px 10px;border:1px solid var(--line-2);border-radius:9px;
+  background:#fff;font-size:13px;cursor:pointer;transition:background .15s,border-color .15s;
+}
+.worker-option:hover{border-color:var(--brand);background:var(--brand-soft)}
+.worker-option:has(input:checked){border-color:var(--brand);background:var(--brand-soft);color:var(--brand-2);font-weight:700}
+.worker-option input{width:17px;height:17px;accent-color:var(--brand);margin:0;flex:0 0 auto;cursor:pointer}
+.worker-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.worker-act{
+  width:30px;height:30px;flex:0 0 auto;display:grid;place-items:center;border:1px solid transparent;
+  border-radius:8px;background:none;color:#64748b;cursor:pointer;
+}
+.worker-act:hover{background:#eef7f5;border-color:#b9e0d8;color:var(--brand-2)}
+.worker-act.danger:hover{background:#fdeaea;border-color:#f4c7c7;color:#b91c1c}
+.worker-act svg{width:14px;height:14px}
+.worker-empty{margin:0;padding:8px 2px;font-size:11.5px;color:var(--muted)}
+.worker-empty[hidden]{display:none}
+@media (max-width:430px){
+  .workers-head{align-items:flex-start}
+  .worker-tools{width:100%;justify-content:space-between}
+}
 .wash-check-field{
   display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:46px;padding:10px 14px;
   border:1px solid var(--line-2);border-radius:10px;background:#fff;color:var(--ink-2);
