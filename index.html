@@ -1302,7 +1302,9 @@
 </dialog>
 
 <div class="lock-screen" id="lockScreen" hidden>
-  <div class="lock-card">
+  <div class="lock-shell">
+    <img class="lock-logo" src="./icons/nogr-logo.png" alt="فحص المركبات" width="210" height="101" decoding="async">
+    <div class="lock-card">
     <div class="lock-langbar" id="lockLangBar">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.4 2.5 3.6 5.5 3.6 9S14.4 18.5 12 21M12 3C9.6 5.5 8.4 8.5 8.4 12S9.6 18.5 12 21"/></svg>
       <select id="lockLang" aria-label="اللغة">
@@ -1342,7 +1344,7 @@
       <button class="lock-link" type="button" id="lockBack" hidden>رجوع</button>
     </div>
   </div>
-
+  </div>
 </div>
 
 <div id="pdfReport" class="pdf-report" aria-hidden="true"></div>
