@@ -39,12 +39,13 @@ const state = {
   wash: [],
   fleetPage: 120,
   editingVehicleId: null,
-  settings: { categories: DEFAULT_CATEGORIES.map((category) => ({ ...category })), currency: 'ر.س', price: null },
+  settings: { categories: DEFAULT_CATEGORIES.map((category) => ({ ...category })), currency: 'ر.س', price: null, workers: [] },
   editingId: null,
   editingPrice: null,
   editingInspId: null,
   editingWashId: null,
   washTypeDraft: new Set(),
+  washWorkerDraft: new Set(),
   washTimeManual: false,
   filters: { q: '', type: '', status: '', item: '', itemStatus: '', from: '', to: '' },
   lightbox: { photos: [], index: 0, url: null, record: null },
@@ -321,6 +322,9 @@ function kpiCard({ cls, icon, label, value, unit, subHtml, id, unitId, valueId }
 function loadSettings() {
   try {
     const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
+    const savedWorkers = Array.isArray(saved?.workers)
+      ? [...new Set(saved.workers.map((name) => cleanWashWorkerName(name)).filter(Boolean))]
+      : [];
     if (saved && Array.isArray(saved.categories) && saved.categories.length) {
       state.settings = {
         categories: saved.categories.map((category, index) => ({
@@ -330,9 +334,11 @@ function loadSettings() {
         })),
         currency: saved.currency || 'ر.س',
         price: Number.isFinite(saved.price) && saved.price > 0 ? saved.price : null,
+        workers: savedWorkers,
       };
       return;
     }
+    state.settings.workers = savedWorkers;
     const legacy = JSON.parse(localStorage.getItem(LEGACY_SETTINGS_KEY) || 'null');
     if (legacy) {
       state.settings.categories = state.settings.categories.map((category) => {
@@ -1613,6 +1619,108 @@ function washWorkersText(record) {
   return washWorkersOf(record).join('، ');
 }
 
+function cleanWashWorkerName(value) {
+  return String(value || '').trim().replace(/\s+/g, ' ');
+}
+
+function washWorkerDirectory() {
+  return Array.isArray(state.settings.workers) ? state.settings.workers : [];
+}
+
+function saveWashWorkerDirectory(list) {
+  state.settings.workers = [...new Set(list.map((name) => cleanWashWorkerName(name)).filter(Boolean))];
+  saveSettings();
+}
+
+function orderedWashWorkers() {
+  const directory = washWorkerDirectory();
+  return [
+    ...directory.filter((name) => state.washWorkerDraft.has(name)),
+    ...[...state.washWorkerDraft].filter((name) => !directory.includes(name)),
+  ];
+}
+
+function syncWashWorkersAll() {
+  const all = $('#washWorkersAll');
+  if (!all) return;
+  const boxes = $$('#washWorkerList input[type="checkbox"]');
+  const checked = boxes.filter((box) => box.checked).length;
+  all.disabled = boxes.length === 0;
+  all.checked = boxes.length > 0 && checked === boxes.length;
+  all.indeterminate = checked > 0 && checked < boxes.length;
+}
+
+function renderWashWorkers() {
+  const list = $('#washWorkerList');
+  if (!list) return;
+  const directory = washWorkerDirectory();
+  const selected = state.washWorkerDraft;
+  const names = [...directory, ...[...selected].filter((name) => !directory.includes(name))];
+  list.innerHTML = names.map((name) => `<div class="worker-row">
+    <label class="worker-option">
+      <input type="checkbox" value="${esc(name)}"${selected.has(name) ? ' checked' : ''}>
+      <span class="worker-name">${esc(name)}</span>
+    </label>
+    <button class="worker-act" type="button" data-worker-edit="${esc(name)}" aria-label="تعديل ${esc(name)}" title="تعديل">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
+    </button>
+    <button class="worker-act danger" type="button" data-worker-del="${esc(name)}" aria-label="حذف ${esc(name)}" title="حذف">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>
+    </button>
+  </div>`).join('');
+  const empty = $('#washWorkerEmpty');
+  if (empty) empty.hidden = names.length > 0;
+  syncWashWorkersAll();
+}
+
+function addWashWorker() {
+  const value = window.prompt('اسم القائم بالمهام الجديد');
+  if (value === null) return;
+  const name = cleanWashWorkerName(value);
+  if (!name) {
+    toast('أدخل اسمًا للقائم بالمهام');
+    return;
+  }
+  const directory = washWorkerDirectory();
+  if (directory.includes(name)) {
+    state.washWorkerDraft.add(name);
+    renderWashWorkers();
+    toast('الاسم موجود وتم تحديده');
+    return;
+  }
+  saveWashWorkerDirectory([...directory, name]);
+  state.washWorkerDraft.add(name);
+  renderWashWorkers();
+}
+
+function editWashWorker(oldName) {
+  const value = window.prompt('تعديل اسم القائم بالمهام', oldName);
+  if (value === null) return;
+  const name = cleanWashWorkerName(value);
+  if (!name) {
+    toast('أدخل اسمًا للقائم بالمهام');
+    return;
+  }
+  const directory = washWorkerDirectory();
+  if (directory.some((item) => item === name && item !== oldName)) {
+    toast('هذا الاسم موجود بالفعل');
+    return;
+  }
+  const index = directory.indexOf(oldName);
+  if (index >= 0) directory[index] = name;
+  else directory.push(name);
+  saveWashWorkerDirectory(directory);
+  if (state.washWorkerDraft.delete(oldName)) state.washWorkerDraft.add(name);
+  renderWashWorkers();
+}
+
+function deleteWashWorker(name) {
+  if (!confirm(`حذف «${name}» من قائمة القائمين بالمهام؟`)) return;
+  saveWashWorkerDirectory(washWorkerDirectory().filter((item) => item !== name));
+  state.washWorkerDraft.delete(name);
+  renderWashWorkers();
+}
+
 function washMultiOf(record, field) {
   const value = record?.[field];
   if (Array.isArray(value)) return value.map((item) => String(item || '').trim()).filter(Boolean);
@@ -1663,6 +1771,8 @@ function resetWashForm() {
   $('#washFormTitle').textContent = 'تسجيل متابعة غسيل';
   $('#washSave').textContent = 'حفظ سجل الغسيل';
   setWashTypeDraft([]);
+  state.washWorkerDraft = new Set();
+  renderWashWorkers();
   setWashTimeNow();
   washPhotos?.set([]);
   paintTypeNote('#washTypeNote', '');
@@ -1683,11 +1793,8 @@ function setWashEditing(record) {
   if ($('#washOpsCheck')) $('#washOpsCheck').checked = washMultiOf(record, 'operations').length > 0;
   if ($('#washDeptCheck')) $('#washDeptCheck').checked = washMultiOf(record, 'storage').length > 0;
   form.plate.value = record.plate || '';
-  const workers = washWorkersOf(record);
-  ['washWorker1', 'washWorker2', 'washWorker3', 'washWorker4'].forEach((id, index) => {
-    const input = $(`#${id}`);
-    if (input) input.value = workers[index] || '';
-  });
+  state.washWorkerDraft = new Set(washWorkersOf(record));
+  renderWashWorkers();
   const time = new Date(record.washTime);
   form.washTime.value = Number.isNaN(time.getTime()) ? nowInputValue() : nowInputValue(time);
   form.notes.value = record.notes || '';
@@ -1726,9 +1833,7 @@ async function saveWash(event) {
   const type = previous && plateKey(previous.plate) === plateKey(plate)
     ? previous.type
     : derivedType(plate);
-  const workers = ['washWorker1', 'washWorker2', 'washWorker3', 'washWorker4']
-    .map((id) => $(`#${id}`)?.value.trim() || '')
-    .filter(Boolean);
+  const workers = orderedWashWorkers();
   const record = {
     id: previous?.id || uid(),
     plate,
@@ -3009,6 +3114,9 @@ async function importBackup(file) {
           categories: incoming.categories,
           currency: incoming.currency || state.settings.currency,
           price: Number.isFinite(incoming.price) && incoming.price > 0 ? incoming.price : state.settings.price,
+          workers: Array.isArray(incoming.workers)
+            ? [...new Set(incoming.workers.map((name) => cleanWashWorkerName(name)).filter(Boolean))]
+            : state.settings.workers,
         };
       } else {
         state.settings.categories = state.settings.categories.map((category) => {
@@ -3017,9 +3125,13 @@ async function importBackup(file) {
           return category;
         });
         state.settings.currency = incoming.currency || state.settings.currency;
+        if (Array.isArray(incoming.workers)) {
+          state.settings.workers = [...new Set(incoming.workers.map((name) => cleanWashWorkerName(name)).filter(Boolean))];
+        }
       }
       saveSettings();
       applySettings();
+      renderWashWorkers();
     }
     resetForm();
     resetInspectionForm();
@@ -3046,6 +3158,31 @@ function wireWash() {
     renderWashTypeDraft();
   });
   $('#washReset')?.addEventListener('click', resetWashForm);
+  $('#washWorkerAdd')?.addEventListener('click', addWashWorker);
+  $('#washWorkersAll')?.addEventListener('change', (event) => {
+    const boxes = $$('#washWorkerList input[type="checkbox"]');
+    boxes.forEach((box) => {
+      if (event.target.checked) state.washWorkerDraft.add(box.value);
+      else state.washWorkerDraft.delete(box.value);
+    });
+    renderWashWorkers();
+  });
+  $('#washWorkerList')?.addEventListener('change', (event) => {
+    const box = event.target.closest('input[type="checkbox"]');
+    if (!box) return;
+    if (box.checked) state.washWorkerDraft.add(box.value);
+    else state.washWorkerDraft.delete(box.value);
+    syncWashWorkersAll();
+  });
+  $('#washWorkerList')?.addEventListener('click', (event) => {
+    const edit = event.target.closest('[data-worker-edit]');
+    if (edit) {
+      editWashWorker(edit.dataset.workerEdit);
+      return;
+    }
+    const remove = event.target.closest('[data-worker-del]');
+    if (remove) deleteWashWorker(remove.dataset.workerDel);
+  });
   $('#washCancelEdit')?.addEventListener('click', () => {
     resetWashForm();
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -3260,6 +3397,7 @@ function wireEvents() {
       categories,
       currency: $('#currency').value.trim() || 'ر.س',
       price: state.settings.price,
+      workers: state.settings.workers,
     };
     saveSettings();
     applySettings();
@@ -4855,6 +4993,7 @@ async function syncPullUsers() {
       saveUsers();
       renderUserList();
       applyPermissions();
+      if (lockRequest?.mode === 'login' && !lockRequest.user) renderLockScreen();
     }
   } finally {
     sync.pulling = false;
@@ -4899,7 +5038,7 @@ async function syncPushInspections() {
 }
 
 function scheduleSync(delay = 1200) {
-  if (!sync.session || sync.pulling || sync.busy) return;
+  if (!sync.session || !sync.ready || sync.pulling || sync.busy) return;
   clearTimeout(sync.timer);
   sync.timer = setTimeout(() => {
     syncNow({ silent: true }).catch(() => {});
@@ -4908,6 +5047,7 @@ function scheduleSync(delay = 1200) {
 
 async function syncNow(options = {}) {
   if (!sync.session) throw new Error('المزامنة غير مفعّلة');
+  if (!sync.ready) throw new Error('جارٍ تهيئة التطبيق — أعد المحاولة بعد لحظات');
   if (sync.busy) return;
   sync.busy = true;
   sync.lastError = '';
@@ -4961,11 +5101,19 @@ function syncRenderDialog() {
   if (disconnect) disconnect.disabled = sync.busy;
 }
 
-function syncOpenDialog() {
-  if (!isAdminUser()) {
+function openSyncGateIfNeeded() {
+  if (!sync.gatePending || sync.session || adminHasPin()) return;
+  sync.gatePending = false;
+  syncOpenDialog({ guest: true });
+}
+
+function syncOpenDialog(options = {}) {
+  const guest = options.guest === true;
+  if (!guest && !isAdminUser()) {
     toast('المزامنة السحابية متاحة لمدير النظام فقط');
     return;
   }
+  if (guest && adminHasPin()) return;
   syncShowError('');
   syncRenderDialog();
   const dialog = $('#syncDialog');
@@ -5005,15 +5153,22 @@ function wireSync() {
     if (button) button.disabled = true;
     syncShowError('');
     try {
+      const guestSetup = !adminHasPin();
       await syncLogin(email, password);
       $('#syncPassword').value = '';
       await syncNow({ silent: true });
       toast('تم تفعيل المزامنة');
+      if (guestSetup) {
+        sync.gatePending = false;
+        syncCloseDialog();
+        renderLockScreen();
+      }
     } catch (error) {
       syncShowError(syncErrorMessage(error));
     } finally {
       if (button) button.disabled = false;
       syncRenderDialog();
+      if (sync.session && !adminHasPin() && lockRequest?.mode === 'login' && !lockRequest.user) renderLockScreen();
     }
   });
   $('#syncNow')?.addEventListener('click', async () => {
@@ -5031,6 +5186,7 @@ function wireSync() {
     saveSyncSession();
     syncShowError('');
     syncRenderDialog();
+    if (lockRequest?.mode === 'login' && !lockRequest.user) renderLockScreen();
     toast('تم قطع اتصال المزامنة');
   });
 }
@@ -5043,8 +5199,8 @@ async function init() {
   wireNewUser();
   wireSupport();
   wireFleetImport();
-  await setupUsers();
   loadSyncSession();
+  await setupUsers();
   wireSync();
   buildPartsGrid();
   buildInspectionsHead();
@@ -5088,6 +5244,8 @@ async function init() {
     state.db = await openDB();
     await refresh();
     inferPriceFromRecords();
+    sync.ready = true;
+    openSyncGateIfNeeded();
     if (sync.session) setTimeout(() => syncNow({ silent: true }).catch(() => {}), 800);
   } catch (error) {
     console.error(error);
@@ -5397,6 +5555,8 @@ const sync = {
   pulling: false,
   lastError: '',
   lastSync: '',
+  gatePending: false,
+  ready: false,
 };
 let lockRequest = null;
 let lockNotice = '';
@@ -5728,6 +5888,11 @@ const adminSessionOn = () => sessionValue(ADMIN_SESSION_KEY) === '1';
 
 function isAdminRecord(user) {
   return Boolean(user) && user.id === ADMIN_USER_ID;
+}
+
+function adminHasPin() {
+  const admin = ensureAdminUser();
+  return Boolean(admin?.pinHash);
 }
 
 function adminUserRecord(raw = {}) {
@@ -6349,6 +6514,7 @@ async function verifyUserPin(user, pin) {
 }
 
 async function startSession(user, options = {}) {
+  resetAppLanguage();
   const admin = isAdminRecord(user);
   usersState.currentId = user.id;
   saveUsers();
@@ -6479,14 +6645,10 @@ async function unlockWithBio() {
 
 function setAppInert(on) {
   document.querySelectorAll('body > *').forEach((node) => {
-    if (node.id === 'lockScreen' || node.tagName === 'SCRIPT' || node.tagName === 'STYLE') return;
+    if (node.id === 'lockScreen' || node.id === 'syncDialog' || node.id === 'forgotDialog' || node.tagName === 'SCRIPT' || node.tagName === 'STYLE') return;
     if (on) node.setAttribute('inert', '');
     else node.removeAttribute('inert');
   });
-}
-
-function loginCandidates() {
-  return usersState.users.filter((user) => user.active && !isAdminRecord(user) && Boolean(user.pinHash));
 }
 
 function openGate(mode, options = {}) {
@@ -6506,23 +6668,266 @@ function askPin(user, mode, onSuccess, titleText = '', onCancel = null) {
   openGate(mode, { user, onSuccess, onCancel, message: titleText });
 }
 
-function renderLockUsers() {
-  const host = $('#lockUsers');
-  if (!host) return;
-  const users = loginCandidates();
-  if (!users.length) {
-    host.innerHTML = '<p class="lock-empty">لا توجد حسابات مسجّلة بكلمة مرور على هذا الجهاز — ادخل كمدير النظام لإضافة مستخدم وتعيين كلمة مروره.</p>';
-    return;
+const LOGIN_LANG_KEY = 'diesel.lang.v1';
+const LOGIN_LANGS = {
+  ar: { dir: 'rtl', code: 'ع', label: 'العربية' },
+  en: { dir: 'ltr', code: 'EN', label: 'English' },
+  fr: { dir: 'ltr', code: 'FR', label: 'Français' },
+  id: { dir: 'ltr', code: 'ID', label: 'Bahasa Indonesia' },
+  ur: { dir: 'rtl', code: 'UR', label: 'اردو' },
+};
+const LOGIN_I18N = {
+  ar: {
+    titleLogin: 'تسجيل الدخول', titleAdmin: 'دخول مدير النظام', titleSetup: 'إعداد مدير النظام',
+    titleTotp: 'رمز المصادقة الثنائية', titleRecovery: 'رمز الاسترداد', titleBio: 'الدخول بالبصمة',
+    labelLogin: 'أدخل اسم المستخدم والرقم السري', labelAdmin: 'الرقم السري الإداري فقط — الحساب محمي برقم سري خاص',
+    labelSetup: 'أول تشغيل — أنشئ رقمًا سريًا قويًا لمدير النظام',
+    labelTotp: 'أدخل الرمز المكوّن من 6 أرقام من تطبيق المصادقة', labelRecovery: 'أدخل أحد رموز الاسترداد المحفوظة',
+    username: 'اسم المستخدم', password: 'الرقم السري', passwordAdmin: 'الرقم السري الإداري',
+    passwordSetup: 'الرقم السري الجديد', passwordTotp: '000000', passwordRecovery: 'رمز الاسترداد',
+    login: 'دخول', save: 'حفظ وفتح', verify: 'تحقق', back: 'رجوع', switch: 'تبديل المستخدم',
+    cancel: 'إلغاء', bio: 'الدخول بالبصمة', recovery: 'استخدام رمز استرداد',
+    sync: 'تفعيل المزامنة السحابية', forgot: 'نسيت كلمة المرور؟',
+    hintLogin: 'أدخل اسم المستخدم والرقم السري.',
+    hintSetup: '12 حرفًا على الأقل مع حروف وأرقام، أو 16 رقمًا. لا تستخدم رقمًا معروفًا.',
+    hintTotp: 'الرمز يتغير كل 30 ثانية. تأكد من ضبط وقت الجهاز.',
+    hintRecovery: 'كل رمز استرداد يعمل مرة واحدة فقط.',
+    errUsername: 'أدخل اسم المستخدم', errPassword: 'أدخل الرقم السري',
+    errInvalid: 'اسم المستخدم أو الرقم السري غير صحيح', errAdminMissing: 'مدير النظام غير معدّ على هذا الجهاز',
+    errCloud: 'تعذر التحقق من Supabase — تحقق من الاتصال ثم حاول مجددًا',
+  },
+  en: {
+    titleLogin: 'Sign in', titleAdmin: 'Administrator sign-in', titleSetup: 'Set up administrator',
+    titleTotp: 'Two-factor code', titleRecovery: 'Recovery code', titleBio: 'Sign in with fingerprint',
+    labelLogin: 'Enter your username and password', labelAdmin: 'Administrator password only — this account is protected by its own password',
+    labelSetup: 'First run — create a strong administrator password',
+    labelTotp: 'Enter the 6-digit code from your authenticator app', labelRecovery: 'Enter one of your saved recovery codes',
+    username: 'Username', password: 'Password', passwordAdmin: 'Administrator password',
+    passwordSetup: 'New password', passwordTotp: '000000', passwordRecovery: 'Recovery code',
+    login: 'Sign in', save: 'Save and open', verify: 'Verify', back: 'Back', switch: 'Switch user',
+    cancel: 'Cancel', bio: 'Sign in with fingerprint', recovery: 'Use a recovery code',
+    sync: 'Enable cloud sync', forgot: 'Forgot password?',
+    hintLogin: 'Enter your username and password.',
+    hintSetup: 'At least 12 characters with letters and numbers, or 16 digits. Do not use a known password.',
+    hintTotp: 'The code changes every 30 seconds. Make sure the device clock is correct.',
+    hintRecovery: 'Each recovery code works once.',
+    errUsername: 'Enter your username', errPassword: 'Enter your password',
+    errInvalid: 'Incorrect username or password', errAdminMissing: 'The administrator is not set up on this device',
+    errCloud: 'Could not verify with Supabase — check your connection and try again',
+  },
+  fr: {
+    titleLogin: 'Connexion', titleAdmin: 'Connexion administrateur', titleSetup: 'Configurer l’administrateur',
+    titleTotp: 'Code de vérification', titleRecovery: 'Code de récupération', titleBio: 'Connexion par empreinte',
+    labelLogin: 'Saisissez votre nom d’utilisateur et votre mot de passe', labelAdmin: 'Mot de passe administrateur uniquement — ce compte est protégé par son propre mot de passe',
+    labelSetup: 'Premier démarrage — créez un mot de passe administrateur fort',
+    labelTotp: 'Saisissez le code à 6 chiffres de votre application d’authentification', labelRecovery: 'Saisissez l’un de vos codes de récupération enregistrés',
+    username: 'Nom d’utilisateur', password: 'Mot de passe', passwordAdmin: 'Mot de passe administrateur',
+    passwordSetup: 'Nouveau mot de passe', passwordTotp: '000000', passwordRecovery: 'Code de récupération',
+    login: 'Se connecter', save: 'Enregistrer et ouvrir', verify: 'Vérifier', back: 'Retour', switch: 'Changer d’utilisateur',
+    cancel: 'Annuler', bio: 'Connexion par empreinte', recovery: 'Utiliser un code de récupération',
+    sync: 'Activer la synchronisation cloud', forgot: 'Mot de passe oublié ?',
+    hintLogin: 'Saisissez votre nom d’utilisateur et votre mot de passe.',
+    hintSetup: 'Au moins 12 caractères avec lettres et chiffres, ou 16 chiffres. N’utilisez pas un mot de passe connu.',
+    hintTotp: 'Le code change toutes les 30 secondes. Vérifiez l’heure de l’appareil.',
+    hintRecovery: 'Chaque code de récupération ne fonctionne qu’une fois.',
+    errUsername: 'Saisissez votre nom d’utilisateur', errPassword: 'Saisissez votre mot de passe',
+    errInvalid: 'Nom d’utilisateur ou mot de passe incorrect', errAdminMissing: 'L’administrateur n’est pas configuré sur cet appareil',
+    errCloud: 'Vérification Supabase impossible — vérifiez la connexion et réessayez',
+  },
+  id: {
+    titleLogin: 'Masuk', titleAdmin: 'Masuk administrator', titleSetup: 'Siapkan administrator',
+    titleTotp: 'Kode verifikasi', titleRecovery: 'Kode pemulihan', titleBio: 'Masuk dengan sidik jari',
+    labelLogin: 'Masukkan nama pengguna dan kata sandi', labelAdmin: 'Hanya kata sandi administrator — akun ini dilindungi kata sandi khusus',
+    labelSetup: 'Pertama kali — buat kata sandi administrator yang kuat',
+    labelTotp: 'Masukkan kode 6 digit dari aplikasi autentikator', labelRecovery: 'Masukkan salah satu kode pemulihan tersimpan',
+    username: 'Nama pengguna', password: 'Kata sandi', passwordAdmin: 'Kata sandi administrator',
+    passwordSetup: 'Kata sandi baru', passwordTotp: '000000', passwordRecovery: 'Kode pemulihan',
+    login: 'Masuk', save: 'Simpan dan buka', verify: 'Verifikasi', back: 'Kembali', switch: 'Ganti pengguna',
+    cancel: 'Batal', bio: 'Masuk dengan sidik jari', recovery: 'Gunakan kode pemulihan',
+    sync: 'Aktifkan sinkronisasi cloud', forgot: 'Lupa kata sandi?',
+    hintLogin: 'Masukkan nama pengguna dan kata sandi.',
+    hintSetup: 'Minimal 12 karakter dengan huruf dan angka, atau 16 digit. Jangan gunakan kata sandi yang umum.',
+    hintTotp: 'Kode berubah setiap 30 detik. Pastikan waktu perangkat benar.',
+    hintRecovery: 'Setiap kode pemulihan hanya berlaku sekali.',
+    errUsername: 'Masukkan nama pengguna', errPassword: 'Masukkan kata sandi',
+    errInvalid: 'Nama pengguna atau kata sandi salah', errAdminMissing: 'Administrator belum disiapkan di perangkat ini',
+    errCloud: 'Tidak dapat memverifikasi dengan Supabase — periksa koneksi lalu coba lagi',
+  },
+  ur: {
+    titleLogin: 'لاگ ان', titleAdmin: 'ایڈمن لاگ ان', titleSetup: 'ایڈمن سیٹ اپ',
+    titleTotp: 'تصدیقی کوڈ', titleRecovery: 'ریکوری کوڈ', titleBio: 'فنگر پرنٹ سے لاگ ان',
+    labelLogin: 'اپنا صارف نام اور پاس ورڈ درج کریں', labelAdmin: 'صرف ایڈمن پاس ورڈ — یہ اکاؤنٹ اپنے مخصوص پاس ورڈ سے محفوظ ہے',
+    labelSetup: 'پہلی بار — مضبوط ایڈمن پاس ورڈ بنائیں',
+    labelTotp: 'اپنے تصدیقی ایپ سے 6 ہندسوں کا کوڈ درج کریں', labelRecovery: 'اپنے محفوظ ریکوری کوڈز میں سے ایک درج کریں',
+    username: 'صارف نام', password: 'پاس ورڈ', passwordAdmin: 'ایڈمن پاس ورڈ',
+    passwordSetup: 'نیا پاس ورڈ', passwordTotp: '000000', passwordRecovery: 'ریکوری کوڈ',
+    login: 'لاگ ان', save: 'محفوظ کریں اور کھولیں', verify: 'تصدیق کریں', back: 'واپس', switch: 'صارف تبدیل کریں',
+    cancel: 'منسوخ', bio: 'فنگر پرنٹ سے لاگ ان', recovery: 'ریکوری کوڈ استعمال کریں',
+    sync: 'کلاؤڈ مطابقت پذیری فعال کریں', forgot: 'پاس ورڈ بھول گئے؟',
+    hintLogin: 'اپنا صارف نام اور پاس ورڈ درج کریں۔',
+    hintSetup: 'کم از کم 12 حروف مع ہندسے، یا 16 ہندسے۔ عام پاس ورڈ استعمال نہ کریں۔',
+    hintTotp: 'کوڈ ہر 30 سیکنڈ میں بدلتا ہے۔ آلے کا وقت درست رکھیں۔',
+    hintRecovery: 'ہر ریکوری کوڈ صرف ایک بار کام کرتا ہے۔',
+    errUsername: 'صارف نام درج کریں', errPassword: 'پاس ورڈ درج کریں',
+    errInvalid: 'صارف نام یا پاس ورڈ غلط ہے', errAdminMissing: 'اس آلے پر ایڈمن سیٹ اپ نہیں ہے',
+    errCloud: 'Supabase سے تصدیق نہیں ہو سکی — کنکشن چیک کر کے دوبارہ کوشش کریں',
+  },
+};
+
+const FORGOT_I18N = {
+  ar: {
+    title: 'استعادة كلمة المرور',
+    intro: 'أعد تعيين الرقم السري بعد التحقق من الهوية. مدير النظام يستخدم رمز استرداد TOTP أو بيانات حساب المزامنة؛ المستخدم العادي يستخدم بيانات حساب المزامنة.',
+    username: 'اسم المستخدم', recovery: 'رمز استرداد TOTP (لمدير النظام)',
+    note: 'أو استخدم بيانات حساب المزامنة للتحقق. بيانات مدير النظام لا تُرسل إلى السحابة.',
+    syncEmail: 'بريد حساب المزامنة', syncPassword: 'كلمة مرور حساب المزامنة',
+    newPin: 'الرقم السري الجديد', confirm: 'تأكيد الرقم الجديد',
+    submit: 'إعادة تعيين الرقم', cancel: 'إلغاء',
+    recoveryPlaceholder: 'XXXXX-XXXXX', newPinPlaceholder: 'الرقم السري الجديد', confirmPlaceholder: 'أعد كتابة الرقم الجديد',
+  },
+  en: {
+    title: 'Reset password',
+    intro: 'Reset your password after verifying your identity. The administrator uses a TOTP recovery code or the sync account; normal users use the sync account.',
+    username: 'Username', recovery: 'TOTP recovery code (administrator)',
+    note: 'Or verify with the sync account. Administrator data is never sent to the cloud.',
+    syncEmail: 'Sync account email', syncPassword: 'Sync account password',
+    newPin: 'New password', confirm: 'Confirm new password',
+    submit: 'Reset password', cancel: 'Cancel',
+    recoveryPlaceholder: 'XXXXX-XXXXX', newPinPlaceholder: 'New password', confirmPlaceholder: 'Repeat new password',
+  },
+  fr: {
+    title: 'Réinitialiser le mot de passe',
+    intro: 'Réinitialisez votre mot de passe après vérification de votre identité. L’administrateur utilise un code de récupération TOTP ou le compte de synchronisation ; les utilisateurs normaux utilisent le compte de synchronisation.',
+    username: 'Nom d’utilisateur', recovery: 'Code de récupération TOTP (administrateur)',
+    note: 'Ou vérifiez avec le compte de synchronisation. Les données de l’administrateur ne sont jamais envoyées au cloud.',
+    syncEmail: 'E-mail du compte de synchronisation', syncPassword: 'Mot de passe du compte de synchronisation',
+    newPin: 'Nouveau mot de passe', confirm: 'Confirmer le nouveau mot de passe',
+    submit: 'Réinitialiser', cancel: 'Annuler',
+    recoveryPlaceholder: 'XXXXX-XXXXX', newPinPlaceholder: 'Nouveau mot de passe', confirmPlaceholder: 'Répétez le nouveau mot de passe',
+  },
+  id: {
+    title: 'Atur ulang kata sandi',
+    intro: 'Atur ulang kata sandi setelah memverifikasi identitas. Administrator menggunakan kode pemulihan TOTP atau akun sinkronisasi; pengguna biasa menggunakan akun sinkronisasi.',
+    username: 'Nama pengguna', recovery: 'Kode pemulihan TOTP (administrator)',
+    note: 'Atau verifikasi dengan akun sinkronisasi. Data administrator tidak pernah dikirim ke cloud.',
+    syncEmail: 'Email akun sinkronisasi', syncPassword: 'Kata sandi akun sinkronisasi',
+    newPin: 'Kata sandi baru', confirm: 'Konfirmasi kata sandi baru',
+    submit: 'Atur ulang', cancel: 'Batal',
+    recoveryPlaceholder: 'XXXXX-XXXXX', newPinPlaceholder: 'Kata sandi baru', confirmPlaceholder: 'Ulangi kata sandi baru',
+  },
+  ur: {
+    title: 'پاس ورڈ دوبارہ ترتیب دیں',
+    intro: 'شناخت کی تصدیق کے بعد اپنا پاس ورڈ دوبارہ ترتیب دیں۔ ایڈمن TOTP ریکوری کوڈ یا سنک اکاؤنٹ استعمال کرتا ہے؛ عام صارف سنک اکاؤنٹ استعمال کرتا ہے۔',
+    username: 'صارف نام', recovery: 'TOTP ریکوری کوڈ (ایڈمن)',
+    note: 'یا سنک اکاؤنٹ سے تصدیق کریں۔ ایڈمن کا ڈیٹا کبھی کلاؤڈ پر نہیں بھیجا جاتا۔',
+    syncEmail: 'سنک اکاؤنٹ ای میل', syncPassword: 'سنک اکاؤنٹ پاس ورڈ',
+    newPin: 'نیا پاس ورڈ', confirm: 'نئے پاس ورڈ کی تصدیق',
+    submit: 'دوبارہ ترتیب دیں', cancel: 'منسوخ',
+    recoveryPlaceholder: 'XXXXX-XXXXX', newPinPlaceholder: 'نیا پاس ورڈ', confirmPlaceholder: 'نیا پاس ورڈ دوبارہ لکھیں',
+  },
+};
+const ft = (key) => FORGOT_I18N[loginLang]?.[key] || FORGOT_I18N.ar[key] || key;
+
+function storedLoginLang() {
+  try {
+    const value = localStorage.getItem(LOGIN_LANG_KEY);
+    return LOGIN_LANGS[value] ? value : 'ar';
+  } catch {
+    return 'ar';
   }
-  host.innerHTML = users.map((user) => `
-    <button class="lock-user" type="button" data-lock-user="${user.id}">
-      <span class="lock-user-avatar" aria-hidden="true">${esc(userInitials(user.name))}</span>
-      <span class="lock-user-main">
-        <strong>${esc(user.name)}</strong>
-        <small>${roleOf(user.role).label}</small>
-      </span>
-      ${bioOn(user) ? '<span class="lock-user-badge">بصمة</span>' : ''}
-    </button>`).join('');
+}
+
+let loginLang = storedLoginLang();
+const lt = (key) => LOGIN_I18N[loginLang]?.[key] || LOGIN_I18N.ar[key] || key;
+
+function applyLoginLanguage() {
+  const meta = LOGIN_LANGS[loginLang] || LOGIN_LANGS.ar;
+  document.documentElement.lang = loginLang;
+  document.documentElement.dir = meta.dir;
+  const selector = $('#lockLang');
+  const code = $('#lockLangCode');
+  if (code) code.textContent = meta.code;
+  if (selector) {
+    selector.setAttribute('aria-label', meta.label);
+    selector.setAttribute('aria-expanded', 'false');
+  }
+  const menu = $('#lockLangMenu');
+  if (menu) {
+    menu.querySelectorAll('[data-lang]').forEach((option) => {
+      const active = option.dataset.lang === loginLang;
+      option.classList.toggle('is-active', active);
+      option.setAttribute('aria-selected', String(active));
+    });
+  }
+  const username = $('#lockUsername');
+  if (username) username.placeholder = lt('username');
+  const syncText = $('#lockSyncText');
+  if (syncText) syncText.textContent = lt('sync');
+  const forgot = $('#lockForgot');
+  if (forgot) forgot.textContent = lt('forgot');
+  const bioText = $('#lockBioText');
+  if (bioText) bioText.textContent = lt('bio');
+  const back = $('#lockBack');
+  if (back) back.textContent = lt('back');
+  const switchButton = $('#lockSwitch');
+  if (switchButton) switchButton.textContent = lt('switch');
+  const cancel = $('#lockCancel');
+  if (cancel) cancel.textContent = lt('cancel');
+  const recovery = $('#lockTotpRecovery');
+  if (recovery) recovery.textContent = lt('recovery');
+  const setText = (selector, text) => {
+    const node = $(selector);
+    if (node) node.textContent = text;
+  };
+  const setLabel = (selector, text, required = false) => {
+    const node = $(selector);
+    if (node) node.innerHTML = `${esc(text)}${required ? ' <span class="req">*</span>' : ''}`;
+  };
+  setText('#forgotTitle', ft('title'));
+  setText('#forgotIntro', ft('intro'));
+  setLabel('#forgotUsernameLabel', ft('username'), true);
+  setLabel('#forgotRecoveryLabel', ft('recovery'));
+  setText('#forgotSyncNote', ft('note'));
+  setLabel('#forgotSyncEmailLabel', ft('syncEmail'));
+  setLabel('#forgotSyncPasswordLabel', ft('syncPassword'));
+  setLabel('#forgotNewPinLabel', ft('newPin'), true);
+  setLabel('#forgotNewPin2Label', ft('confirm'), true);
+  setText('#forgotSubmit', ft('submit'));
+  setText('#forgotCancel', ft('cancel'));
+  const forgotUsername = $('#forgotUsername');
+  if (forgotUsername) forgotUsername.placeholder = ft('username');
+  const forgotRecovery = $('#forgotRecovery');
+  if (forgotRecovery) forgotRecovery.placeholder = ft('recoveryPlaceholder');
+  const forgotSyncPassword = $('#forgotSyncPassword');
+  if (forgotSyncPassword) forgotSyncPassword.placeholder = ft('syncPassword');
+  const forgotNewPin = $('#forgotNewPin');
+  if (forgotNewPin) forgotNewPin.placeholder = ft('newPinPlaceholder');
+  const forgotNewPin2 = $('#forgotNewPin2');
+  if (forgotNewPin2) forgotNewPin2.placeholder = ft('confirmPlaceholder');
+}
+
+function resetAppLanguage() {
+  document.documentElement.lang = 'ar';
+  document.documentElement.dir = 'rtl';
+}
+
+function setLoginLanguage(code) {
+  if (!LOGIN_LANGS[code]) return;
+  loginLang = code;
+  try {
+    localStorage.setItem(LOGIN_LANG_KEY, code);
+  } catch {
+    /* التخزين المحلي قد يكون معطلًا */
+  }
+  const menu = $('#lockLangMenu');
+  if (menu) menu.hidden = true;
+  $('#lockLang')?.setAttribute('aria-expanded', 'false');
+  const username = $('#lockUsername')?.value || '';
+  const pin = $('#lockPin')?.value || '';
+  if (lockRequest) renderLockScreen();
+  else applyLoginLanguage();
+  if (username) $('#lockUsername').value = username;
+  if (pin) $('#lockPin').value = pin;
 }
 
 function renderLockScreen() {
@@ -6539,24 +6944,22 @@ function renderLockScreen() {
   const isSetup = mode === 'setup';
   const isTotp = mode === 'totp';
   const recovery = isTotp && Boolean(request.recovery);
-  const needsPin = !isLogin || Boolean(user);
+  const needsPin = isLogin || Boolean(user) || isAdmin || isSetup || isTotp;
 
   const titles = {
-    login: 'تسجيل الدخول',
-    admin: 'دخول مدير النظام',
-    setup: 'إنشاء رقم مدير النظام',
-    totp: 'رمز المصادقة الثنائية',
+    login: lt('titleLogin'),
+    admin: lt('titleAdmin'),
+    setup: lt('titleSetup'),
+    totp: recovery ? lt('titleRecovery') : lt('titleTotp'),
     lock: 'الشاشة مقفلة',
     switch: 'تأكيد المستخدم',
-    bio: 'تفعيل الدخول بالبصمة',
+    bio: lt('titleBio'),
   };
   const labels = {
-    login: 'اختر حسابك للدخول',
-    admin: 'الرقم السري الإداري فقط — الحساب محمي برقم سري خاص',
-    setup: 'أول تشغيل — أنشئ رقمًا سريًا قويًا لمدير النظام',
-    totp: recovery
-      ? 'أدخل أحد رموز الاسترداد المحفوظة'
-      : 'أدخل الرمز المكوّن من 6 أرقام من تطبيق المصادقة',
+    login: lt('labelLogin'),
+    admin: lt('labelAdmin'),
+    setup: lt('labelSetup'),
+    totp: recovery ? lt('labelRecovery') : lt('labelTotp'),
   };
 
   const title = $('#lockTitle');
@@ -6568,11 +6971,24 @@ function renderLockScreen() {
       || (user ? `${user.name} — ${roleOf(user.role).label}` : '');
   }
 
-  const usersHost = $('#lockUsers');
-  if (usersHost) {
-    usersHost.hidden = !(isLogin && !user);
-    if (isLogin && !user) renderLockUsers();
+  const username = $('#lockUsername');
+  if (username) {
+    username.hidden = !(isLogin && !user);
+    username.value = '';
+    username.type = 'text';
+    username.autocomplete = 'off';
+    username.placeholder = lt('username');
+    username.setAttribute('aria-label', lt('username'));
   }
+  const langButton = $('#lockLang');
+  if (langButton) langButton.hidden = !(isLogin && !user);
+  const langMenu = $('#lockLangMenu');
+  if (langMenu) {
+    langMenu.hidden = true;
+    langButton?.setAttribute('aria-expanded', 'false');
+  }
+  const forgotButton = $('#lockForgot');
+  if (forgotButton) forgotButton.hidden = !(isLogin && !user);
 
   const pin = $('#lockPin');
   if (pin) {
@@ -6581,11 +6997,11 @@ function renderLockScreen() {
     pin.type = isTotp ? 'text' : 'password';
     pin.maxLength = isTotp ? 12 : 40;
     pin.inputMode = isTotp && !recovery ? 'numeric' : 'text';
-    pin.autocomplete = isTotp ? 'one-time-code' : isSetup ? 'new-password' : 'current-password';
+    pin.autocomplete = isTotp ? 'one-time-code' : isSetup ? 'new-password' : 'off';
     pin.placeholder = isTotp
-      ? (recovery ? 'رمز الاسترداد' : '000000')
-      : isSetup ? 'الرقم السري الجديد' : isAdmin ? 'الرقم السري الإداري' : 'الرقم السري';
-    pin.setAttribute('aria-label', isTotp ? (recovery ? 'رمز الاسترداد' : 'رمز المصادقة') : 'الرقم السري');
+      ? (recovery ? lt('passwordRecovery') : lt('passwordTotp'))
+      : isSetup ? lt('passwordSetup') : isAdmin ? lt('passwordAdmin') : lt('password');
+    pin.setAttribute('aria-label', isTotp ? lt('passwordTotp') : lt('password'));
   }
 
   const confirm = $('#lockPin2');
@@ -6596,12 +7012,12 @@ function renderLockScreen() {
 
   const hint = $('#lockHint');
   if (hint) {
-    hint.hidden = !(isSetup || isTotp);
+    hint.hidden = !(isSetup || isTotp || (isLogin && !user));
     hint.textContent = isSetup
-      ? '12 حرفًا على الأقل مع حروف وأرقام، أو 16 رقمًا. لا تستخدم رقمًا معروفًا.'
-      : recovery
-        ? 'كل رمز استرداد يعمل مرة واحدة فقط.'
-        : 'الرمز يتغير كل 30 ثانية. تأكد من ضبط وقت الجهاز.';
+      ? lt('hintSetup')
+      : isTotp
+        ? (recovery ? lt('hintRecovery') : lt('hintTotp'))
+        : lt('hintLogin');
   }
 
   const recoveryButton = $('#lockTotpRecovery');
@@ -6616,7 +7032,7 @@ function renderLockScreen() {
   const unlock = $('#lockUnlock');
   if (unlock) {
     unlock.hidden = !needsPin;
-    unlock.textContent = isSetup ? 'حفظ وفتح' : isTotp ? 'تحقق' : 'دخول';
+    unlock.textContent = isSetup ? lt('save') : isTotp ? lt('verify') : lt('login');
   }
 
   const switchButton = $('#lockSwitch');
@@ -6628,14 +7044,17 @@ function renderLockScreen() {
   const back = $('#lockBack');
   if (back) back.hidden = !(isAdmin || isTotp || (isLogin && Boolean(user)));
 
-  const adminButton = $('#lockAdmin');
-  if (adminButton) adminButton.hidden = !(isLogin && !user);
+  const syncButton = $('#lockSync');
+  if (syncButton) syncButton.hidden = !(isLogin && !user && !adminHasPin() && !sync.session);
 
   const bioUser = (isAdmin || (isLogin && user) || mode === 'lock' || mode === 'switch') ? user : null;
   refreshLockBio(bioUser, Boolean(bioUser));
 
+  applyLoginLanguage();
+
   setTimeout(() => {
-    if (needsPin) pin?.focus();
+    if (isLogin && !user) username?.focus();
+    else if (needsPin) pin?.focus();
   }, 40);
 }
 
@@ -6651,6 +7070,69 @@ function gateError(message) {
     pin.value = '';
     pin.focus();
   }
+}
+
+function isAdminLoginName(name) {
+  const target = normalizeArabic(name);
+  if (!target) return false;
+  if (target === normalizeArabic(ensureAdminUser().name)) return true;
+  return target === 'admin'
+    && !usersState.users.some((user) => !isAdminRecord(user) && normalizeArabic(user.name) === 'admin');
+}
+
+function findLocalUserByName(name) {
+  const target = normalizeArabic(name);
+  return usersState.users.find((user) => !isAdminRecord(user)
+    && user.active && user.pinHash && normalizeArabic(user.name) === target) || null;
+}
+
+async function syncFindUserByName(name) {
+  if (!sync.session) return null;
+  const target = normalizeArabic(name);
+  const rows = await syncSelect(SUPABASE_USERS_TABLE);
+  const row = rows.find((item) => item && !item.deleted_at
+    && item.id !== ADMIN_USER_ID && item.role !== 'admin'
+    && normalizeArabic(item.name) === target);
+  return row ? syncUserFromRow(row) : null;
+}
+
+async function loginNormalUser(username, pin) {
+  let remote = null;
+  let cloudError = null;
+  if (sync.session && sync.ready) {
+    try {
+      remote = await syncFindUserByName(username);
+    } catch (error) {
+      cloudError = error;
+    }
+  }
+  if (remote) {
+    if (!remote.active || isAdminRecord(remote) || !(await verifyUserPin(remote, pin))) {
+      gateError(lt('errInvalid'));
+      return;
+    }
+    const local = usersState.users.find((user) => user.id === remote.id);
+    if (local) {
+      const bio = local.bio;
+      Object.assign(local, remote);
+      if (bio && !local.bio) local.bio = bio;
+    } else {
+      usersState.users.push(remote);
+    }
+    saveUsers();
+    await startSession(remote);
+    return;
+  }
+  if (sync.session && sync.ready && !cloudError) {
+    gateError(lt('errInvalid'));
+    return;
+  }
+  const local = findLocalUserByName(username);
+  if (!local || !(await verifyUserPin(local, pin))) {
+    gateError(cloudError ? lt('errCloud') : lt('errInvalid'));
+    return;
+  }
+  await startSession(local);
 }
 
 async function submitPin() {
@@ -6705,15 +7187,42 @@ async function submitPin() {
   }
 
   if (request.mode === 'login') {
-    if (!request.user) {
-      gateError('اختر حسابًا من القائمة أولًا');
+    if (request.user) {
+      if (!(await verifyUserPin(request.user, value))) {
+        gateError('الرقم السري غير صحيح');
+        return;
+      }
+      await startSession(request.user);
       return;
     }
-    if (!(await verifyUserPin(request.user, value))) {
-      gateError('الرقم السري غير صحيح');
+    const username = $('#lockUsername')?.value.trim() || '';
+    if (!username) {
+      gateError(lt('errUsername'));
+      $('#lockUsername')?.focus();
       return;
     }
-    await startSession(request.user);
+    if (!value) {
+      gateError(lt('errPassword'));
+      return;
+    }
+    if (isAdminLoginName(username)) {
+      const admin = ensureAdminUser();
+      if (!adminHasPin()) {
+        gateError(lt('errAdminMissing'));
+        return;
+      }
+      if (!(await verifyAdminPin(value))) {
+        gateError(lt('errInvalid'));
+        return;
+      }
+      if (admin.totp?.secret) {
+        openGate('totp', { user: admin, message: 'أدخل رمز المصادقة لإكمال الدخول' });
+        return;
+      }
+      await startSession(admin);
+      return;
+    }
+    await loginNormalUser(username, value);
     return;
   }
 
@@ -6804,18 +7313,19 @@ function lockApp() {
 
 function restoreLock() {
   const admin = ensureAdminUser();
-  if (!admin.pinHash) {
+  if (!admin.pinHash && !sync.session) {
     removeSessionValue(SESSION_KEY);
     removeSessionValue(ADMIN_SESSION_KEY);
     usersState.currentId = '';
     saveUsers();
     applyPermissions();
-    openGate('setup', {
-      user: admin,
-      message: 'أول تشغيل على هذا الجهاز — أنشئ رقمًا سريًا قويًا لمدير النظام',
+    sync.gatePending = true;
+    openGate('login', {
+      message: 'هذا جهاز جديد — فعّل المزامنة السحابية أولًا لسحب الحسابات.',
     });
     return;
   }
+  sync.gatePending = false;
   const sessionUser = usersState.users.find((item) => item.id === sessionValue(SESSION_KEY) && item.active);
   if (sessionUser && isAdminRecord(sessionUser)) {
     removeSessionValue(ADMIN_SESSION_KEY);
@@ -6849,6 +7359,153 @@ function restoreLock() {
     return;
   }
   openGate('login');
+}
+
+function forgotError(message) {
+  const error = $('#forgotError');
+  if (!error) return;
+  error.hidden = !message;
+  error.textContent = message || '';
+}
+
+function openForgotDialog() {
+  const dialog = $('#forgotDialog');
+  if (!dialog) return;
+  const username = $('#forgotUsername');
+  if (username) username.value = $('#lockUsername')?.value.trim() || '';
+  const email = $('#forgotSyncEmail');
+  if (email) email.value = sync.session?.email || '';
+  ['#forgotRecovery', '#forgotSyncPassword', '#forgotNewPin', '#forgotNewPin2'].forEach((selector) => {
+    const field = $(selector);
+    if (field) field.value = '';
+  });
+  forgotError('');
+  if (!dialog.open) dialog.showModal();
+  setTimeout(() => username?.focus(), 40);
+}
+
+function closeForgotDialog() {
+  const dialog = $('#forgotDialog');
+  if (dialog?.open) dialog.close();
+}
+
+function finishForgot(username) {
+  closeForgotDialog();
+  const userField = $('#lockUsername');
+  if (userField) {
+    userField.value = username;
+    userField.focus();
+  }
+  const pin = $('#lockPin');
+  if (pin) pin.value = '';
+  toast('تم إعادة تعيين الرقم السري — سجّل الدخول بالرقم الجديد');
+}
+
+async function submitForgot(event) {
+  event.preventDefault();
+  const button = $('#forgotSubmit');
+  if (button) button.disabled = true;
+  forgotError('');
+  try {
+    const username = $('#forgotUsername')?.value.trim() || '';
+    const recovery = $('#forgotRecovery')?.value.trim() || '';
+    const email = $('#forgotSyncEmail')?.value.trim() || '';
+    const password = $('#forgotSyncPassword')?.value || '';
+    const next = $('#forgotNewPin')?.value.trim() || '';
+    const confirm = $('#forgotNewPin2')?.value.trim() || '';
+    if (!username) {
+      forgotError('أدخل اسم المستخدم');
+      return;
+    }
+    if (isAdminLoginName(username)) {
+      const admin = ensureAdminUser();
+      if (!adminHasPin()) {
+        forgotError('مدير النظام غير معدّ على هذا الجهاز');
+        return;
+      }
+      const issue = adminPinIssue(next, confirm);
+      if (issue) {
+        forgotError(issue.message);
+        return;
+      }
+      let verified = false;
+      if (recovery) {
+        if (!admin.totp?.recovery?.length) {
+          forgotError('لا توجد رموز استرداد محفوظة لهذا الحساب');
+          return;
+        }
+        verified = await verifyRecoveryCode(admin, recovery);
+        if (!verified) {
+          forgotError('رمز الاسترداد غير صحيح أو مستخدم سابقًا');
+          return;
+        }
+      } else if (email && password) {
+        try {
+          await syncLogin(email, password);
+          verified = true;
+        } catch {
+          forgotError('بيانات حساب المزامنة غير صحيحة');
+          return;
+        }
+      }
+      if (!verified) {
+        forgotError('أدخل رمز استرداد TOTP أو بيانات حساب المزامنة للتحقق');
+        return;
+      }
+      admin.pinSalt = randomSalt();
+      admin.pinHash = await hashPin(next, admin.pinSalt);
+      admin.pinCustom = true;
+      admin.pinUpdatedAt = new Date().toISOString();
+      saveUsers();
+      finishForgot(username);
+      return;
+    }
+    if (!email || !password) {
+      forgotError('أدخل بيانات حساب المزامنة للتحقق، أو اطلب من مدير النظام إعادة تعيين رقمك');
+      return;
+    }
+    const issue = userPinIssue(next);
+    if (issue) {
+      forgotError(issue);
+      return;
+    }
+    if (next !== confirm) {
+      forgotError('تأكيد الرقم السري لا يطابق الرقم');
+      return;
+    }
+    try {
+      await syncLogin(email, password);
+    } catch {
+      forgotError('بيانات حساب المزامنة غير صحيحة');
+      return;
+    }
+    const remote = await syncFindUserByName(username);
+    if (!remote || !remote.active) {
+      forgotError('لا يوجد مستخدم بهذا الاسم في السحابة');
+      return;
+    }
+    const local = usersState.users.find((user) => user.id === remote.id);
+    const target = local || remote;
+    const previous = { pinSalt: target.pinSalt, pinHash: target.pinHash, updatedAt: target.updatedAt };
+    target.pinSalt = randomSalt();
+    target.pinHash = await hashPin(next, target.pinSalt);
+    target.updatedAt = new Date().toISOString();
+    if (!local) usersState.users.push(target);
+    saveUsers();
+    try {
+      await syncUpsert(SUPABASE_USERS_TABLE, [syncUserRow(target)]);
+    } catch (error) {
+      Object.assign(target, previous);
+      if (!local) usersState.users = usersState.users.filter((user) => user.id !== target.id);
+      saveUsers();
+      throw error;
+    }
+    finishForgot(username);
+  } catch (error) {
+    forgotError(error?.message || 'تعذر إعادة تعيين الرقم السري — حاول مرة أخرى');
+  } finally {
+    if (button) button.disabled = false;
+  }
 }
 
 function wireUsers() {
@@ -6895,7 +7552,7 @@ function wireUsers() {
   $('#lockUnlock')?.addEventListener('click', submitPin);
   $('#lockBio')?.addEventListener('click', unlockWithBio);
   $('#lockCancel')?.addEventListener('click', cancelLock);
-  ['#lockPin', '#lockPin2'].forEach((selector) => {
+  ['#lockUsername', '#lockPin', '#lockPin2'].forEach((selector) => {
     $(selector)?.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') {
         event.preventDefault();
@@ -6904,18 +7561,41 @@ function wireUsers() {
     });
   });
 
-  $('#lockUsers')?.addEventListener('click', (event) => {
-    const option = event.target.closest('[data-lock-user]');
-    if (!option) return;
-    const user = usersState.users.find((item) => item.id === option.dataset.lockUser);
-    if (!user || !user.pinHash) return;
-    lockRequest = { ...lockRequest, mode: 'login', user };
-    lockNotice = '';
-    lockErrorText = '';
-    renderLockScreen();
+  $('#lockSync')?.addEventListener('click', () => syncOpenDialog({ guest: true }));
+  $('#lockLang')?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    const menu = $('#lockLangMenu');
+    if (!menu) return;
+    menu.hidden = !menu.hidden;
+    event.currentTarget.setAttribute('aria-expanded', String(!menu.hidden));
   });
-
-  $('#lockAdmin')?.addEventListener('click', () => openGate('admin', { user: ensureAdminUser() }));
+  $('#lockLangMenu')?.addEventListener('click', (event) => {
+    const option = event.target.closest('[data-lang]');
+    if (!option) return;
+    setLoginLanguage(option.dataset.lang);
+  });
+  document.addEventListener('click', (event) => {
+    if (event.target.closest('#lockLang') || event.target.closest('#lockLangMenu')) return;
+    const menu = $('#lockLangMenu');
+    if (menu && !menu.hidden) {
+      menu.hidden = true;
+      $('#lockLang')?.setAttribute('aria-expanded', 'false');
+    }
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    const menu = $('#lockLangMenu');
+    if (menu && !menu.hidden) {
+      menu.hidden = true;
+      $('#lockLang')?.setAttribute('aria-expanded', 'false');
+    }
+  });
+  $('#lockForgot')?.addEventListener('click', openForgotDialog);
+  $('#forgotCancel')?.addEventListener('click', closeForgotDialog);
+  $('#forgotForm')?.addEventListener('submit', submitForgot);
+  $('#forgotDialog')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) closeForgotDialog();
+  });
   $('#adminPinCancel')?.addEventListener('click', closeAdminPinDialog);
   $('#adminPinForm')?.addEventListener('submit', saveAdminPin);
   $('#adminPinDialog')?.addEventListener('click', (event) => {

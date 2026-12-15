@@ -792,13 +792,18 @@
           </div>
           <div class="wash-col">
             <div class="field workers-field">
-            <label for="washWorker1">القائم بالمهام</label>
-            <div class="worker-list">
-              <input id="washWorker1" name="worker1" type="text" placeholder="القائم بالمهام 1" autocomplete="off" aria-label="القائم بالمهام 1">
-              <input id="washWorker2" name="worker2" type="text" placeholder="القائم بالمهام 2" autocomplete="off" aria-label="القائم بالمهام 2">
-              <input id="washWorker3" name="worker3" type="text" placeholder="القائم بالمهام 3" autocomplete="off" aria-label="القائم بالمهام 3">
-              <input id="washWorker4" name="worker4" type="text" placeholder="القائم بالمهام 4" autocomplete="off" aria-label="القائم بالمهام 4">
+            <div class="workers-head">
+              <span class="workers-label">القائم بالمهام</span>
+              <div class="worker-tools">
+                <label class="worker-all" for="washWorkersAll">
+                  <input type="checkbox" id="washWorkersAll">
+                  <span>تحديد الكل</span>
+                </label>
+                <button class="btn ghost sm" type="button" id="washWorkerAdd">+ إضافة</button>
+              </div>
             </div>
+            <div class="worker-list" id="washWorkerList" role="group" aria-label="القائم بالمهام"></div>
+            <p class="worker-empty" id="washWorkerEmpty">لا توجد أسماء — أضف القائمين بالمهام.</p>
           </div>
           </div>
         </div>
@@ -1074,6 +1079,43 @@
   </form>
 </dialog>
 
+<dialog id="forgotDialog" class="modal sync-dialog" aria-labelledby="forgotTitle">
+  <form id="forgotForm" novalidate>
+    <h2 id="forgotTitle">استعادة كلمة المرور</h2>
+    <p class="muted" id="forgotIntro">أعد تعيين الرقم السري بعد التحقق من الهوية. مدير النظام يستخدم رمز استرداد TOTP أو بيانات حساب المزامنة؛ المستخدم العادي يستخدم بيانات حساب المزامنة.</p>
+    <div class="field">
+      <label for="forgotUsername" id="forgotUsernameLabel">اسم المستخدم <span class="req">*</span></label>
+      <input id="forgotUsername" type="text" maxlength="30" autocomplete="off" placeholder="اسم المستخدم">
+    </div>
+    <div class="field">
+      <label for="forgotRecovery" id="forgotRecoveryLabel">رمز استرداد TOTP (لمدير النظام)</label>
+      <input id="forgotRecovery" type="text" maxlength="40" autocomplete="off" dir="ltr" placeholder="XXXXX-XXXXX">
+    </div>
+    <p class="sync-note" id="forgotSyncNote">أو استخدم بيانات حساب المزامنة للتحقق. بيانات مدير النظام لا تُرسل إلى السحابة.</p>
+    <div class="field">
+      <label for="forgotSyncEmail" id="forgotSyncEmailLabel">بريد حساب المزامنة</label>
+      <input id="forgotSyncEmail" type="email" autocomplete="username" dir="ltr" placeholder="sync@example.com">
+    </div>
+    <div class="field">
+      <label for="forgotSyncPassword" id="forgotSyncPasswordLabel">كلمة مرور حساب المزامنة</label>
+      <input id="forgotSyncPassword" type="password" autocomplete="current-password" placeholder="كلمة المرور">
+    </div>
+    <div class="field">
+      <label for="forgotNewPin" id="forgotNewPinLabel">الرقم السري الجديد <span class="req">*</span></label>
+      <input id="forgotNewPin" type="password" maxlength="40" autocomplete="new-password" placeholder="الرقم السري الجديد">
+    </div>
+    <div class="field">
+      <label for="forgotNewPin2" id="forgotNewPin2Label">تأكيد الرقم الجديد <span class="req">*</span></label>
+      <input id="forgotNewPin2" type="password" maxlength="40" autocomplete="new-password" placeholder="أعد كتابة الرقم الجديد">
+    </div>
+    <p class="lock-error" id="forgotError" role="alert" hidden></p>
+    <div class="modal-actions">
+      <button class="btn ghost" type="button" id="forgotCancel">إلغاء</button>
+      <button class="btn primary" type="submit" id="forgotSubmit">إعادة تعيين الرقم</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="plateScanDialog" class="modal plate-scan-dialog" aria-labelledby="plateScanTitle">
   <div class="plate-scan-modal">
     <h2 id="plateScanTitle">تصوير رقم الحافلة</h2>
@@ -1266,13 +1308,27 @@
 
 <div class="lock-screen" id="lockScreen" hidden>
   <div class="lock-card">
+    <div class="lock-top">
+      <img class="lock-logo" src="./icons/nogr-logo.png" alt="فحص المركبات" width="210" height="101" decoding="async">
+      <button class="lock-lang" type="button" id="lockLang" aria-haspopup="listbox" aria-expanded="false" aria-label="اللغة">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.4 2.5 3.6 5.5 3.6 9S14.4 18.5 12 21M12 3C9.6 5.5 8.4 8.5 8.4 12S9.6 18.5 12 21"/></svg>
+        <span id="lockLangCode">ع</span>
+      </button>
+      <div class="lock-lang-menu" id="lockLangMenu" role="listbox" aria-label="اللغة" hidden>
+        <button type="button" data-lang="ar" role="option">العربية</button>
+        <button type="button" data-lang="en" role="option">English</button>
+        <button type="button" data-lang="fr" role="option">Français</button>
+        <button type="button" data-lang="id" role="option">Bahasa Indonesia</button>
+        <button type="button" data-lang="ur" role="option">اردو</button>
+      </div>
+    </div>
     <span class="lock-icon">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
     </span>
     <h2 id="lockTitle">تسجيل الدخول</h2>
     <p class="muted" id="lockUser"></p>
-    <div class="lock-users" id="lockUsers" hidden></div>
-    <input id="lockPin" type="password" maxlength="40" autocomplete="current-password" placeholder="الرقم السري" aria-label="الرقم السري">
+    <input id="lockUsername" type="text" maxlength="30" autocomplete="off" placeholder="اسم المستخدم" aria-label="اسم المستخدم">
+    <input id="lockPin" type="password" maxlength="40" autocomplete="off" placeholder="الرقم السري" aria-label="الرقم السري">
     <input id="lockPin2" type="password" maxlength="40" autocomplete="new-password" placeholder="تأكيد الرقم السري" aria-label="تأكيد الرقم السري" hidden>
     <p class="lock-hint" id="lockHint" hidden>12 حرفًا على الأقل مع حروف وأرقام، أو 16 رقمًا. لا تستخدم رقمًا معروفًا.</p>
     <p class="lock-error" id="lockError" role="alert" hidden></p>
@@ -1283,18 +1339,18 @@
     </div>
     <button class="btn bio" type="button" id="lockBio" hidden>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 10.5a1.5 1.5 0 0 1 1.5 1.5v3.5a6 6 0 0 1-.6 2.6"/><path d="M9 12a3 3 0 0 1 6 0v3a9 9 0 0 1-.9 3.9"/><path d="M6 12a6 6 0 0 1 12 0v2a12 12 0 0 1-1 4.8"/><path d="M12 16.5V20"/></svg>
-      الدخول بالبصمة
+      <span id="lockBioText">الدخول بالبصمة</span>
     </button>
     <div class="lock-links">
-      <button class="lock-link admin" type="button" id="lockAdmin">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.4-2.9 8.4-7 10-4.1-1.6-7-5.6-7-10V6l7-3z"/><path d="M9.5 12l1.8 1.8 3.4-3.6"/></svg>
-        دخول مدير النظام
+      <button class="lock-link" type="button" id="lockForgot" hidden>نسيت كلمة المرور؟</button>
+      <button class="lock-link" type="button" id="lockSync" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.9-4M4 5v6h6"/><path d="M4 13a8 8 0 0 0 14.9 4M20 19v-6h-6"/></svg>
+        <span id="lockSyncText">تفعيل المزامنة السحابية</span>
       </button>
       <button class="lock-link" type="button" id="lockTotpRecovery" hidden>استخدام رمز استرداد</button>
       <button class="lock-link" type="button" id="lockBack" hidden>رجوع</button>
     </div>
   </div>
-
 </div>
 
 <div id="pdfReport" class="pdf-report" aria-hidden="true"></div>
