@@ -6512,10 +6512,6 @@ function setAppInert(on) {
   });
 }
 
-function loginCandidates() {
-  return usersState.users.filter((user) => user.active && !isAdminRecord(user) && Boolean(user.pinHash));
-}
-
 function openGate(mode, options = {}) {
   lockRequest = {
     mode,
@@ -6533,30 +6529,6 @@ function askPin(user, mode, onSuccess, titleText = '', onCancel = null) {
   openGate(mode, { user, onSuccess, onCancel, message: titleText });
 }
 
-function renderLockUsers() {
-  const host = $('#lockUsers');
-  if (!host) return;
-  const users = loginCandidates();
-  if (!users.length) {
-    const message = !adminHasPin()
-      ? (sync.session
-        ? 'لا توجد حسابات مستخدمين على هذا الجهاز بعد — تواصل مع مدير النظام.'
-        : 'هذا جهاز جديد — فعّل المزامنة السحابية أولًا لسحب الحسابات.')
-      : 'لا توجد حسابات مسجّلة بكلمة مرور على هذا الجهاز — ادخل كمدير النظام لإضافة مستخدم وتعيين كلمة مروره.';
-    host.innerHTML = `<p class="lock-empty">${esc(message)}</p>`;
-    return;
-  }
-  host.innerHTML = users.map((user) => `
-    <button class="lock-user" type="button" data-lock-user="${user.id}">
-      <span class="lock-user-avatar" aria-hidden="true">${esc(userInitials(user.name))}</span>
-      <span class="lock-user-main">
-        <strong>${esc(user.name)}</strong>
-        <small>${roleOf(user.role).label}</small>
-      </span>
-      ${bioOn(user) ? '<span class="lock-user-badge">بصمة</span>' : ''}
-    </button>`).join('');
-}
-
 function renderLockScreen() {
   const request = lockRequest;
   if (!request) return;
@@ -6571,7 +6543,7 @@ function renderLockScreen() {
   const isSetup = mode === 'setup';
   const isTotp = mode === 'totp';
   const recovery = isTotp && Boolean(request.recovery);
-  const needsPin = !isLogin || Boolean(user);
+  const needsPin = isLogin || Boolean(user) || isAdmin || isSetup || isTotp;
 
   const titles = {
     login: 'تسجيل الدخول',
@@ -6583,7 +6555,7 @@ function renderLockScreen() {
     bio: 'تفعيل الدخول بالبصمة',
   };
   const labels = {
-    login: 'اختر حسابك للدخول',
+    login: 'أدخل اسم المستخدم والرقم السري',
     admin: 'الرقم السري الإداري فقط — الحساب محمي برقم سري خاص',
     setup: 'أول تشغيل — أنشئ رقمًا سريًا قويًا لمدير النظام',
     totp: recovery
@@ -6600,10 +6572,12 @@ function renderLockScreen() {
       || (user ? `${user.name} — ${roleOf(user.role).label}` : '');
   }
 
-  const usersHost = $('#lockUsers');
-  if (usersHost) {
-    usersHost.hidden = !(isLogin && !user);
-    if (isLogin && !user) renderLockUsers();
+  const username = $('#lockUsername');
+  if (username) {
+    username.hidden = !(isLogin && !user);
+    username.value = '';
+    username.type = 'text';
+    username.autocomplete = 'off';
   }
 
   const pin = $('#lockPin');
@@ -6613,7 +6587,7 @@ function renderLockScreen() {
     pin.type = isTotp ? 'text' : 'password';
     pin.maxLength = isTotp ? 12 : 40;
     pin.inputMode = isTotp && !recovery ? 'numeric' : 'text';
-    pin.autocomplete = isTotp ? 'one-time-code' : isSetup ? 'new-password' : 'current-password';
+    pin.autocomplete = isTotp ? 'one-time-code' : isSetup ? 'new-password' : 'off';
     pin.placeholder = isTotp
       ? (recovery ? 'رمز الاسترداد' : '000000')
       : isSetup ? 'الرقم السري الجديد' : isAdmin ? 'الرقم السري الإداري' : 'الرقم السري';
@@ -6628,12 +6602,14 @@ function renderLockScreen() {
 
   const hint = $('#lockHint');
   if (hint) {
-    hint.hidden = !(isSetup || isTotp);
+    hint.hidden = !(isSetup || isTotp || (isLogin && !user));
     hint.textContent = isSetup
       ? '12 حرفًا على الأقل مع حروف وأرقام، أو 16 رقمًا. لا تستخدم رقمًا معروفًا.'
-      : recovery
-        ? 'كل رمز استرداد يعمل مرة واحدة فقط.'
-        : 'الرمز يتغير كل 30 ثانية. تأكد من ضبط وقت الجهاز.';
+      : isTotp
+        ? (recovery
+          ? 'كل رمز استرداد يعمل مرة واحدة فقط.'
+          : 'الرمز يتغير كل 30 ثانية. تأكد من ضبط وقت الجهاز.')
+        : 'أدخل اسم المستخدم والرقم السري.';
   }
 
   const recoveryButton = $('#lockTotpRecovery');
@@ -6660,8 +6636,6 @@ function renderLockScreen() {
   const back = $('#lockBack');
   if (back) back.hidden = !(isAdmin || isTotp || (isLogin && Boolean(user)));
 
-  const adminButton = $('#lockAdmin');
-  if (adminButton) adminButton.hidden = !(isLogin && !user && adminHasPin());
   const syncButton = $('#lockSync');
   if (syncButton) syncButton.hidden = !(isLogin && !user && !adminHasPin() && !sync.session);
 
@@ -6669,7 +6643,8 @@ function renderLockScreen() {
   refreshLockBio(bioUser, Boolean(bioUser));
 
   setTimeout(() => {
-    if (needsPin) pin?.focus();
+    if (isLogin && !user) username?.focus();
+    else if (needsPin) pin?.focus();
   }, 40);
 }
 
@@ -6685,6 +6660,71 @@ function gateError(message) {
     pin.value = '';
     pin.focus();
   }
+}
+
+function isAdminLoginName(name) {
+  const target = normalizeArabic(name);
+  if (!target) return false;
+  if (target === normalizeArabic(ensureAdminUser().name)) return true;
+  return target === 'admin'
+    && !usersState.users.some((user) => !isAdminRecord(user) && normalizeArabic(user.name) === 'admin');
+}
+
+function findLocalUserByName(name) {
+  const target = normalizeArabic(name);
+  return usersState.users.find((user) => !isAdminRecord(user)
+    && user.active && user.pinHash && normalizeArabic(user.name) === target) || null;
+}
+
+async function syncFindUserByName(name) {
+  if (!sync.session) return null;
+  const target = normalizeArabic(name);
+  const rows = await syncSelect(SUPABASE_USERS_TABLE);
+  const row = rows.find((item) => item && !item.deleted_at
+    && item.id !== ADMIN_USER_ID && item.role !== 'admin'
+    && normalizeArabic(item.name) === target);
+  return row ? syncUserFromRow(row) : null;
+}
+
+async function loginNormalUser(username, pin) {
+  let remote = null;
+  let cloudError = null;
+  if (sync.session && sync.ready) {
+    try {
+      remote = await syncFindUserByName(username);
+    } catch (error) {
+      cloudError = error;
+    }
+  }
+  if (remote) {
+    if (!remote.active || isAdminRecord(remote) || !(await verifyUserPin(remote, pin))) {
+      gateError('اسم المستخدم أو الرقم السري غير صحيح');
+      return;
+    }
+    const local = usersState.users.find((user) => user.id === remote.id);
+    if (local) {
+      const bio = local.bio;
+      Object.assign(local, remote);
+      if (bio && !local.bio) local.bio = bio;
+    } else {
+      usersState.users.push(remote);
+    }
+    saveUsers();
+    await startSession(remote);
+    return;
+  }
+  if (sync.session && sync.ready && !cloudError) {
+    gateError('اسم المستخدم أو الرقم السري غير صحيح');
+    return;
+  }
+  const local = findLocalUserByName(username);
+  if (!local || !(await verifyUserPin(local, pin))) {
+    gateError(cloudError
+      ? 'تعذر التحقق من Supabase — تحقق من الاتصال ثم حاول مجددًا'
+      : 'اسم المستخدم أو الرقم السري غير صحيح');
+    return;
+  }
+  await startSession(local);
 }
 
 async function submitPin() {
@@ -6739,15 +6779,42 @@ async function submitPin() {
   }
 
   if (request.mode === 'login') {
-    if (!request.user) {
-      gateError('اختر حسابًا من القائمة أولًا');
+    if (request.user) {
+      if (!(await verifyUserPin(request.user, value))) {
+        gateError('الرقم السري غير صحيح');
+        return;
+      }
+      await startSession(request.user);
       return;
     }
-    if (!(await verifyUserPin(request.user, value))) {
-      gateError('الرقم السري غير صحيح');
+    const username = $('#lockUsername')?.value.trim() || '';
+    if (!username) {
+      gateError('أدخل اسم المستخدم');
+      $('#lockUsername')?.focus();
       return;
     }
-    await startSession(request.user);
+    if (!value) {
+      gateError('أدخل الرقم السري');
+      return;
+    }
+    if (isAdminLoginName(username)) {
+      const admin = ensureAdminUser();
+      if (!adminHasPin()) {
+        gateError('مدير النظام غير معدّ على هذا الجهاز');
+        return;
+      }
+      if (!(await verifyAdminPin(value))) {
+        gateError('اسم المستخدم أو الرقم السري غير صحيح');
+        return;
+      }
+      if (admin.totp?.secret) {
+        openGate('totp', { user: admin, message: 'أدخل رمز المصادقة لإكمال الدخول' });
+        return;
+      }
+      await startSession(admin);
+      return;
+    }
+    await loginNormalUser(username, value);
     return;
   }
 
@@ -6930,7 +6997,7 @@ function wireUsers() {
   $('#lockUnlock')?.addEventListener('click', submitPin);
   $('#lockBio')?.addEventListener('click', unlockWithBio);
   $('#lockCancel')?.addEventListener('click', cancelLock);
-  ['#lockPin', '#lockPin2'].forEach((selector) => {
+  ['#lockUsername', '#lockPin', '#lockPin2'].forEach((selector) => {
     $(selector)?.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') {
         event.preventDefault();
@@ -6939,21 +7006,6 @@ function wireUsers() {
     });
   });
 
-  $('#lockUsers')?.addEventListener('click', (event) => {
-    const option = event.target.closest('[data-lock-user]');
-    if (!option) return;
-    const user = usersState.users.find((item) => item.id === option.dataset.lockUser);
-    if (!user || !user.pinHash) return;
-    lockRequest = { ...lockRequest, mode: 'login', user };
-    lockNotice = '';
-    lockErrorText = '';
-    renderLockScreen();
-  });
-
-  $('#lockAdmin')?.addEventListener('click', () => {
-    if (!adminHasPin()) return;
-    openGate('admin', { user: ensureAdminUser() });
-  });
   $('#lockSync')?.addEventListener('click', () => syncOpenDialog({ guest: true }));
   $('#adminPinCancel')?.addEventListener('click', closeAdminPinDialog);
   $('#adminPinForm')?.addEventListener('submit', saveAdminPin);

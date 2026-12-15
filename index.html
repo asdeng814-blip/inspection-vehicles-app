@@ -1271,8 +1271,8 @@
     </span>
     <h2 id="lockTitle">تسجيل الدخول</h2>
     <p class="muted" id="lockUser"></p>
-    <div class="lock-users" id="lockUsers" hidden></div>
-    <input id="lockPin" type="password" maxlength="40" autocomplete="current-password" placeholder="الرقم السري" aria-label="الرقم السري">
+    <input id="lockUsername" type="text" maxlength="30" autocomplete="off" placeholder="اسم المستخدم" aria-label="اسم المستخدم">
+    <input id="lockPin" type="password" maxlength="40" autocomplete="off" placeholder="الرقم السري" aria-label="الرقم السري">
     <input id="lockPin2" type="password" maxlength="40" autocomplete="new-password" placeholder="تأكيد الرقم السري" aria-label="تأكيد الرقم السري" hidden>
     <p class="lock-hint" id="lockHint" hidden>12 حرفًا على الأقل مع حروف وأرقام، أو 16 رقمًا. لا تستخدم رقمًا معروفًا.</p>
     <p class="lock-error" id="lockError" role="alert" hidden></p>
@@ -1286,10 +1286,6 @@
       الدخول بالبصمة
     </button>
     <div class="lock-links">
-      <button class="lock-link admin" type="button" id="lockAdmin">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.4-2.9 8.4-7 10-4.1-1.6-7-5.6-7-10V6l7-3z"/><path d="M9.5 12l1.8 1.8 3.4-3.6"/></svg>
-        <span id="lockAdminLabel">دخول مدير النظام</span>
-      </button>
       <button class="lock-link" type="button" id="lockSync" hidden>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.9-4M4 5v6h6"/><path d="M4 13a8 8 0 0 0 14.9 4M20 19v-6h-6"/></svg>
         تفعيل المزامنة السحابية
