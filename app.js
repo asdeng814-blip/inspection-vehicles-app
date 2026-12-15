@@ -4855,6 +4855,7 @@ async function syncPullUsers() {
       saveUsers();
       renderUserList();
       applyPermissions();
+      if (lockRequest?.mode === 'login' && !lockRequest.user) renderLockScreen();
     }
   } finally {
     sync.pulling = false;
@@ -4899,7 +4900,7 @@ async function syncPushInspections() {
 }
 
 function scheduleSync(delay = 1200) {
-  if (!sync.session || sync.pulling || sync.busy) return;
+  if (!sync.session || !sync.ready || sync.pulling || sync.busy) return;
   clearTimeout(sync.timer);
   sync.timer = setTimeout(() => {
     syncNow({ silent: true }).catch(() => {});
@@ -4908,6 +4909,7 @@ function scheduleSync(delay = 1200) {
 
 async function syncNow(options = {}) {
   if (!sync.session) throw new Error('المزامنة غير مفعّلة');
+  if (!sync.ready) throw new Error('جارٍ تهيئة التطبيق — أعد المحاولة بعد لحظات');
   if (sync.busy) return;
   sync.busy = true;
   sync.lastError = '';
@@ -4961,11 +4963,19 @@ function syncRenderDialog() {
   if (disconnect) disconnect.disabled = sync.busy;
 }
 
-function syncOpenDialog() {
-  if (!isAdminUser()) {
+function openSyncGateIfNeeded() {
+  if (!sync.gatePending || sync.session || adminHasPin()) return;
+  sync.gatePending = false;
+  syncOpenDialog({ guest: true });
+}
+
+function syncOpenDialog(options = {}) {
+  const guest = options.guest === true;
+  if (!guest && !isAdminUser()) {
     toast('المزامنة السحابية متاحة لمدير النظام فقط');
     return;
   }
+  if (guest && adminHasPin()) return;
   syncShowError('');
   syncRenderDialog();
   const dialog = $('#syncDialog');
@@ -5005,15 +5015,22 @@ function wireSync() {
     if (button) button.disabled = true;
     syncShowError('');
     try {
+      const guestSetup = !adminHasPin();
       await syncLogin(email, password);
       $('#syncPassword').value = '';
       await syncNow({ silent: true });
       toast('تم تفعيل المزامنة');
+      if (guestSetup) {
+        sync.gatePending = false;
+        syncCloseDialog();
+        renderLockScreen();
+      }
     } catch (error) {
       syncShowError(syncErrorMessage(error));
     } finally {
       if (button) button.disabled = false;
       syncRenderDialog();
+      if (sync.session && !adminHasPin() && lockRequest?.mode === 'login' && !lockRequest.user) renderLockScreen();
     }
   });
   $('#syncNow')?.addEventListener('click', async () => {
@@ -5031,6 +5048,7 @@ function wireSync() {
     saveSyncSession();
     syncShowError('');
     syncRenderDialog();
+    if (lockRequest?.mode === 'login' && !lockRequest.user) renderLockScreen();
     toast('تم قطع اتصال المزامنة');
   });
 }
@@ -5043,8 +5061,8 @@ async function init() {
   wireNewUser();
   wireSupport();
   wireFleetImport();
-  await setupUsers();
   loadSyncSession();
+  await setupUsers();
   wireSync();
   buildPartsGrid();
   buildInspectionsHead();
@@ -5088,6 +5106,8 @@ async function init() {
     state.db = await openDB();
     await refresh();
     inferPriceFromRecords();
+    sync.ready = true;
+    openSyncGateIfNeeded();
     if (sync.session) setTimeout(() => syncNow({ silent: true }).catch(() => {}), 800);
   } catch (error) {
     console.error(error);
@@ -5397,6 +5417,8 @@ const sync = {
   pulling: false,
   lastError: '',
   lastSync: '',
+  gatePending: false,
+  ready: false,
 };
 let lockRequest = null;
 let lockNotice = '';
@@ -5728,6 +5750,11 @@ const adminSessionOn = () => sessionValue(ADMIN_SESSION_KEY) === '1';
 
 function isAdminRecord(user) {
   return Boolean(user) && user.id === ADMIN_USER_ID;
+}
+
+function adminHasPin() {
+  const admin = ensureAdminUser();
+  return Boolean(admin?.pinHash);
 }
 
 function adminUserRecord(raw = {}) {
@@ -6479,7 +6506,7 @@ async function unlockWithBio() {
 
 function setAppInert(on) {
   document.querySelectorAll('body > *').forEach((node) => {
-    if (node.id === 'lockScreen' || node.tagName === 'SCRIPT' || node.tagName === 'STYLE') return;
+    if (node.id === 'lockScreen' || node.id === 'syncDialog' || node.tagName === 'SCRIPT' || node.tagName === 'STYLE') return;
     if (on) node.setAttribute('inert', '');
     else node.removeAttribute('inert');
   });
@@ -6511,7 +6538,12 @@ function renderLockUsers() {
   if (!host) return;
   const users = loginCandidates();
   if (!users.length) {
-    host.innerHTML = '<p class="lock-empty">لا توجد حسابات مسجّلة بكلمة مرور على هذا الجهاز — ادخل كمدير النظام لإضافة مستخدم وتعيين كلمة مروره.</p>';
+    const message = !adminHasPin()
+      ? (sync.session
+        ? 'لا توجد حسابات مستخدمين على هذا الجهاز بعد — تواصل مع مدير النظام.'
+        : 'هذا جهاز جديد — فعّل المزامنة السحابية أولًا لسحب الحسابات.')
+      : 'لا توجد حسابات مسجّلة بكلمة مرور على هذا الجهاز — ادخل كمدير النظام لإضافة مستخدم وتعيين كلمة مروره.';
+    host.innerHTML = `<p class="lock-empty">${esc(message)}</p>`;
     return;
   }
   host.innerHTML = users.map((user) => `
@@ -6629,7 +6661,9 @@ function renderLockScreen() {
   if (back) back.hidden = !(isAdmin || isTotp || (isLogin && Boolean(user)));
 
   const adminButton = $('#lockAdmin');
-  if (adminButton) adminButton.hidden = !(isLogin && !user);
+  if (adminButton) adminButton.hidden = !(isLogin && !user && adminHasPin());
+  const syncButton = $('#lockSync');
+  if (syncButton) syncButton.hidden = !(isLogin && !user && !adminHasPin() && !sync.session);
 
   const bioUser = (isAdmin || (isLogin && user) || mode === 'lock' || mode === 'switch') ? user : null;
   refreshLockBio(bioUser, Boolean(bioUser));
@@ -6804,18 +6838,19 @@ function lockApp() {
 
 function restoreLock() {
   const admin = ensureAdminUser();
-  if (!admin.pinHash) {
+  if (!admin.pinHash && !sync.session) {
     removeSessionValue(SESSION_KEY);
     removeSessionValue(ADMIN_SESSION_KEY);
     usersState.currentId = '';
     saveUsers();
     applyPermissions();
-    openGate('setup', {
-      user: admin,
-      message: 'أول تشغيل على هذا الجهاز — أنشئ رقمًا سريًا قويًا لمدير النظام',
+    sync.gatePending = true;
+    openGate('login', {
+      message: 'هذا جهاز جديد — فعّل المزامنة السحابية أولًا لسحب الحسابات.',
     });
     return;
   }
+  sync.gatePending = false;
   const sessionUser = usersState.users.find((item) => item.id === sessionValue(SESSION_KEY) && item.active);
   if (sessionUser && isAdminRecord(sessionUser)) {
     removeSessionValue(ADMIN_SESSION_KEY);
@@ -6915,7 +6950,11 @@ function wireUsers() {
     renderLockScreen();
   });
 
-  $('#lockAdmin')?.addEventListener('click', () => openGate('admin', { user: ensureAdminUser() }));
+  $('#lockAdmin')?.addEventListener('click', () => {
+    if (!adminHasPin()) return;
+    openGate('admin', { user: ensureAdminUser() });
+  });
+  $('#lockSync')?.addEventListener('click', () => syncOpenDialog({ guest: true }));
   $('#adminPinCancel')?.addEventListener('click', closeAdminPinDialog);
   $('#adminPinForm')?.addEventListener('submit', saveAdminPin);
   $('#adminPinDialog')?.addEventListener('click', (event) => {
