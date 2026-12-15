@@ -1302,18 +1302,20 @@
 </dialog>
 
 <div class="lock-screen" id="lockScreen" hidden>
-  <div class="lock-shell">
-    <img class="lock-logo" src="./icons/nogr-logo.png" alt="فحص المركبات" width="210" height="101" decoding="async">
-    <div class="lock-card">
-    <div class="lock-langbar" id="lockLangBar">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.4 2.5 3.6 5.5 3.6 9S14.4 18.5 12 21M12 3C9.6 5.5 8.4 8.5 8.4 12S9.6 18.5 12 21"/></svg>
-      <select id="lockLang" aria-label="اللغة">
-        <option value="ar">العربية</option>
-        <option value="en">English</option>
-        <option value="fr">Français</option>
-        <option value="id">Bahasa Indonesia</option>
-        <option value="ur">اردو</option>
-      </select>
+  <div class="lock-card">
+    <div class="lock-top">
+      <img class="lock-logo" src="./icons/nogr-logo.png" alt="فحص المركبات" width="210" height="101" decoding="async">
+      <button class="lock-lang" type="button" id="lockLang" aria-haspopup="listbox" aria-expanded="false" aria-label="اللغة">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.4 2.5 3.6 5.5 3.6 9S14.4 18.5 12 21M12 3C9.6 5.5 8.4 8.5 8.4 12S9.6 18.5 12 21"/></svg>
+        <span id="lockLangCode">ع</span>
+      </button>
+      <div class="lock-lang-menu" id="lockLangMenu" role="listbox" aria-label="اللغة" hidden>
+        <button type="button" data-lang="ar" role="option">العربية</button>
+        <button type="button" data-lang="en" role="option">English</button>
+        <button type="button" data-lang="fr" role="option">Français</button>
+        <button type="button" data-lang="id" role="option">Bahasa Indonesia</button>
+        <button type="button" data-lang="ur" role="option">اردو</button>
+      </div>
     </div>
     <span class="lock-icon">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
@@ -1343,7 +1345,6 @@
       <button class="lock-link" type="button" id="lockTotpRecovery" hidden>استخدام رمز استرداد</button>
       <button class="lock-link" type="button" id="lockBack" hidden>رجوع</button>
     </div>
-  </div>
   </div>
 </div>
 

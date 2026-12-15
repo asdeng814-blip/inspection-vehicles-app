@@ -6532,11 +6532,11 @@ function askPin(user, mode, onSuccess, titleText = '', onCancel = null) {
 
 const LOGIN_LANG_KEY = 'diesel.lang.v1';
 const LOGIN_LANGS = {
-  ar: { dir: 'rtl' },
-  en: { dir: 'ltr' },
-  fr: { dir: 'ltr' },
-  id: { dir: 'ltr' },
-  ur: { dir: 'rtl' },
+  ar: { dir: 'rtl', code: 'ع', label: 'العربية' },
+  en: { dir: 'ltr', code: 'EN', label: 'English' },
+  fr: { dir: 'ltr', code: 'FR', label: 'Français' },
+  id: { dir: 'ltr', code: 'ID', label: 'Bahasa Indonesia' },
+  ur: { dir: 'rtl', code: 'UR', label: 'اردو' },
 };
 const LOGIN_I18N = {
   ar: {
@@ -6707,7 +6707,20 @@ function applyLoginLanguage() {
   document.documentElement.lang = loginLang;
   document.documentElement.dir = meta.dir;
   const selector = $('#lockLang');
-  if (selector) selector.value = loginLang;
+  const code = $('#lockLangCode');
+  if (code) code.textContent = meta.code;
+  if (selector) {
+    selector.setAttribute('aria-label', meta.label);
+    selector.setAttribute('aria-expanded', 'false');
+  }
+  const menu = $('#lockLangMenu');
+  if (menu) {
+    menu.querySelectorAll('[data-lang]').forEach((option) => {
+      const active = option.dataset.lang === loginLang;
+      option.classList.toggle('is-active', active);
+      option.setAttribute('aria-selected', String(active));
+    });
+  }
   const username = $('#lockUsername');
   if (username) username.placeholder = lt('username');
   const syncText = $('#lockSyncText');
@@ -6768,6 +6781,9 @@ function setLoginLanguage(code) {
   } catch {
     /* التخزين المحلي قد يكون معطلًا */
   }
+  const menu = $('#lockLangMenu');
+  if (menu) menu.hidden = true;
+  $('#lockLang')?.setAttribute('aria-expanded', 'false');
   const username = $('#lockUsername')?.value || '';
   const pin = $('#lockPin')?.value || '';
   if (lockRequest) renderLockScreen();
@@ -6826,8 +6842,13 @@ function renderLockScreen() {
     username.placeholder = lt('username');
     username.setAttribute('aria-label', lt('username'));
   }
-  const langBar = $('#lockLangBar');
-  if (langBar) langBar.hidden = !(isLogin && !user);
+  const langButton = $('#lockLang');
+  if (langButton) langButton.hidden = !(isLogin && !user);
+  const langMenu = $('#lockLangMenu');
+  if (langMenu) {
+    langMenu.hidden = true;
+    langButton?.setAttribute('aria-expanded', 'false');
+  }
   const forgotButton = $('#lockForgot');
   if (forgotButton) forgotButton.hidden = !(isLogin && !user);
 
@@ -7403,7 +7424,34 @@ function wireUsers() {
   });
 
   $('#lockSync')?.addEventListener('click', () => syncOpenDialog({ guest: true }));
-  $('#lockLang')?.addEventListener('change', (event) => setLoginLanguage(event.target.value));
+  $('#lockLang')?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    const menu = $('#lockLangMenu');
+    if (!menu) return;
+    menu.hidden = !menu.hidden;
+    event.currentTarget.setAttribute('aria-expanded', String(!menu.hidden));
+  });
+  $('#lockLangMenu')?.addEventListener('click', (event) => {
+    const option = event.target.closest('[data-lang]');
+    if (!option) return;
+    setLoginLanguage(option.dataset.lang);
+  });
+  document.addEventListener('click', (event) => {
+    if (event.target.closest('#lockLang') || event.target.closest('#lockLangMenu')) return;
+    const menu = $('#lockLangMenu');
+    if (menu && !menu.hidden) {
+      menu.hidden = true;
+      $('#lockLang')?.setAttribute('aria-expanded', 'false');
+    }
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    const menu = $('#lockLangMenu');
+    if (menu && !menu.hidden) {
+      menu.hidden = true;
+      $('#lockLang')?.setAttribute('aria-expanded', 'false');
+    }
+  });
   $('#lockForgot')?.addEventListener('click', openForgotDialog);
   $('#forgotCancel')?.addEventListener('click', closeForgotDialog);
   $('#forgotForm')?.addEventListener('submit', submitForgot);
