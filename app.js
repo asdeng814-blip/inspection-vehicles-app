@@ -6376,6 +6376,7 @@ async function verifyUserPin(user, pin) {
 }
 
 async function startSession(user, options = {}) {
+  resetAppLanguage();
   const admin = isAdminRecord(user);
   usersState.currentId = user.id;
   saveUsers();
@@ -6506,7 +6507,7 @@ async function unlockWithBio() {
 
 function setAppInert(on) {
   document.querySelectorAll('body > *').forEach((node) => {
-    if (node.id === 'lockScreen' || node.id === 'syncDialog' || node.tagName === 'SCRIPT' || node.tagName === 'STYLE') return;
+    if (node.id === 'lockScreen' || node.id === 'syncDialog' || node.id === 'forgotDialog' || node.tagName === 'SCRIPT' || node.tagName === 'STYLE') return;
     if (on) node.setAttribute('inert', '');
     else node.removeAttribute('inert');
   });
@@ -6529,6 +6530,252 @@ function askPin(user, mode, onSuccess, titleText = '', onCancel = null) {
   openGate(mode, { user, onSuccess, onCancel, message: titleText });
 }
 
+const LOGIN_LANG_KEY = 'diesel.lang.v1';
+const LOGIN_LANGS = {
+  ar: { dir: 'rtl' },
+  en: { dir: 'ltr' },
+  fr: { dir: 'ltr' },
+  id: { dir: 'ltr' },
+  ur: { dir: 'rtl' },
+};
+const LOGIN_I18N = {
+  ar: {
+    titleLogin: 'تسجيل الدخول', titleAdmin: 'دخول مدير النظام', titleSetup: 'إعداد مدير النظام',
+    titleTotp: 'رمز المصادقة الثنائية', titleRecovery: 'رمز الاسترداد', titleBio: 'الدخول بالبصمة',
+    labelLogin: 'أدخل اسم المستخدم والرقم السري', labelAdmin: 'الرقم السري الإداري فقط — الحساب محمي برقم سري خاص',
+    labelSetup: 'أول تشغيل — أنشئ رقمًا سريًا قويًا لمدير النظام',
+    labelTotp: 'أدخل الرمز المكوّن من 6 أرقام من تطبيق المصادقة', labelRecovery: 'أدخل أحد رموز الاسترداد المحفوظة',
+    username: 'اسم المستخدم', password: 'الرقم السري', passwordAdmin: 'الرقم السري الإداري',
+    passwordSetup: 'الرقم السري الجديد', passwordTotp: '000000', passwordRecovery: 'رمز الاسترداد',
+    login: 'دخول', save: 'حفظ وفتح', verify: 'تحقق', back: 'رجوع', switch: 'تبديل المستخدم',
+    cancel: 'إلغاء', bio: 'الدخول بالبصمة', recovery: 'استخدام رمز استرداد',
+    sync: 'تفعيل المزامنة السحابية', forgot: 'نسيت كلمة المرور؟',
+    hintLogin: 'أدخل اسم المستخدم والرقم السري.',
+    hintSetup: '12 حرفًا على الأقل مع حروف وأرقام، أو 16 رقمًا. لا تستخدم رقمًا معروفًا.',
+    hintTotp: 'الرمز يتغير كل 30 ثانية. تأكد من ضبط وقت الجهاز.',
+    hintRecovery: 'كل رمز استرداد يعمل مرة واحدة فقط.',
+    errUsername: 'أدخل اسم المستخدم', errPassword: 'أدخل الرقم السري',
+    errInvalid: 'اسم المستخدم أو الرقم السري غير صحيح', errAdminMissing: 'مدير النظام غير معدّ على هذا الجهاز',
+    errCloud: 'تعذر التحقق من Supabase — تحقق من الاتصال ثم حاول مجددًا',
+  },
+  en: {
+    titleLogin: 'Sign in', titleAdmin: 'Administrator sign-in', titleSetup: 'Set up administrator',
+    titleTotp: 'Two-factor code', titleRecovery: 'Recovery code', titleBio: 'Sign in with fingerprint',
+    labelLogin: 'Enter your username and password', labelAdmin: 'Administrator password only — this account is protected by its own password',
+    labelSetup: 'First run — create a strong administrator password',
+    labelTotp: 'Enter the 6-digit code from your authenticator app', labelRecovery: 'Enter one of your saved recovery codes',
+    username: 'Username', password: 'Password', passwordAdmin: 'Administrator password',
+    passwordSetup: 'New password', passwordTotp: '000000', passwordRecovery: 'Recovery code',
+    login: 'Sign in', save: 'Save and open', verify: 'Verify', back: 'Back', switch: 'Switch user',
+    cancel: 'Cancel', bio: 'Sign in with fingerprint', recovery: 'Use a recovery code',
+    sync: 'Enable cloud sync', forgot: 'Forgot password?',
+    hintLogin: 'Enter your username and password.',
+    hintSetup: 'At least 12 characters with letters and numbers, or 16 digits. Do not use a known password.',
+    hintTotp: 'The code changes every 30 seconds. Make sure the device clock is correct.',
+    hintRecovery: 'Each recovery code works once.',
+    errUsername: 'Enter your username', errPassword: 'Enter your password',
+    errInvalid: 'Incorrect username or password', errAdminMissing: 'The administrator is not set up on this device',
+    errCloud: 'Could not verify with Supabase — check your connection and try again',
+  },
+  fr: {
+    titleLogin: 'Connexion', titleAdmin: 'Connexion administrateur', titleSetup: 'Configurer l’administrateur',
+    titleTotp: 'Code de vérification', titleRecovery: 'Code de récupération', titleBio: 'Connexion par empreinte',
+    labelLogin: 'Saisissez votre nom d’utilisateur et votre mot de passe', labelAdmin: 'Mot de passe administrateur uniquement — ce compte est protégé par son propre mot de passe',
+    labelSetup: 'Premier démarrage — créez un mot de passe administrateur fort',
+    labelTotp: 'Saisissez le code à 6 chiffres de votre application d’authentification', labelRecovery: 'Saisissez l’un de vos codes de récupération enregistrés',
+    username: 'Nom d’utilisateur', password: 'Mot de passe', passwordAdmin: 'Mot de passe administrateur',
+    passwordSetup: 'Nouveau mot de passe', passwordTotp: '000000', passwordRecovery: 'Code de récupération',
+    login: 'Se connecter', save: 'Enregistrer et ouvrir', verify: 'Vérifier', back: 'Retour', switch: 'Changer d’utilisateur',
+    cancel: 'Annuler', bio: 'Connexion par empreinte', recovery: 'Utiliser un code de récupération',
+    sync: 'Activer la synchronisation cloud', forgot: 'Mot de passe oublié ?',
+    hintLogin: 'Saisissez votre nom d’utilisateur et votre mot de passe.',
+    hintSetup: 'Au moins 12 caractères avec lettres et chiffres, ou 16 chiffres. N’utilisez pas un mot de passe connu.',
+    hintTotp: 'Le code change toutes les 30 secondes. Vérifiez l’heure de l’appareil.',
+    hintRecovery: 'Chaque code de récupération ne fonctionne qu’une fois.',
+    errUsername: 'Saisissez votre nom d’utilisateur', errPassword: 'Saisissez votre mot de passe',
+    errInvalid: 'Nom d’utilisateur ou mot de passe incorrect', errAdminMissing: 'L’administrateur n’est pas configuré sur cet appareil',
+    errCloud: 'Vérification Supabase impossible — vérifiez la connexion et réessayez',
+  },
+  id: {
+    titleLogin: 'Masuk', titleAdmin: 'Masuk administrator', titleSetup: 'Siapkan administrator',
+    titleTotp: 'Kode verifikasi', titleRecovery: 'Kode pemulihan', titleBio: 'Masuk dengan sidik jari',
+    labelLogin: 'Masukkan nama pengguna dan kata sandi', labelAdmin: 'Hanya kata sandi administrator — akun ini dilindungi kata sandi khusus',
+    labelSetup: 'Pertama kali — buat kata sandi administrator yang kuat',
+    labelTotp: 'Masukkan kode 6 digit dari aplikasi autentikator', labelRecovery: 'Masukkan salah satu kode pemulihan tersimpan',
+    username: 'Nama pengguna', password: 'Kata sandi', passwordAdmin: 'Kata sandi administrator',
+    passwordSetup: 'Kata sandi baru', passwordTotp: '000000', passwordRecovery: 'Kode pemulihan',
+    login: 'Masuk', save: 'Simpan dan buka', verify: 'Verifikasi', back: 'Kembali', switch: 'Ganti pengguna',
+    cancel: 'Batal', bio: 'Masuk dengan sidik jari', recovery: 'Gunakan kode pemulihan',
+    sync: 'Aktifkan sinkronisasi cloud', forgot: 'Lupa kata sandi?',
+    hintLogin: 'Masukkan nama pengguna dan kata sandi.',
+    hintSetup: 'Minimal 12 karakter dengan huruf dan angka, atau 16 digit. Jangan gunakan kata sandi yang umum.',
+    hintTotp: 'Kode berubah setiap 30 detik. Pastikan waktu perangkat benar.',
+    hintRecovery: 'Setiap kode pemulihan hanya berlaku sekali.',
+    errUsername: 'Masukkan nama pengguna', errPassword: 'Masukkan kata sandi',
+    errInvalid: 'Nama pengguna atau kata sandi salah', errAdminMissing: 'Administrator belum disiapkan di perangkat ini',
+    errCloud: 'Tidak dapat memverifikasi dengan Supabase — periksa koneksi lalu coba lagi',
+  },
+  ur: {
+    titleLogin: 'لاگ ان', titleAdmin: 'ایڈمن لاگ ان', titleSetup: 'ایڈمن سیٹ اپ',
+    titleTotp: 'تصدیقی کوڈ', titleRecovery: 'ریکوری کوڈ', titleBio: 'فنگر پرنٹ سے لاگ ان',
+    labelLogin: 'اپنا صارف نام اور پاس ورڈ درج کریں', labelAdmin: 'صرف ایڈمن پاس ورڈ — یہ اکاؤنٹ اپنے مخصوص پاس ورڈ سے محفوظ ہے',
+    labelSetup: 'پہلی بار — مضبوط ایڈمن پاس ورڈ بنائیں',
+    labelTotp: 'اپنے تصدیقی ایپ سے 6 ہندسوں کا کوڈ درج کریں', labelRecovery: 'اپنے محفوظ ریکوری کوڈز میں سے ایک درج کریں',
+    username: 'صارف نام', password: 'پاس ورڈ', passwordAdmin: 'ایڈمن پاس ورڈ',
+    passwordSetup: 'نیا پاس ورڈ', passwordTotp: '000000', passwordRecovery: 'ریکوری کوڈ',
+    login: 'لاگ ان', save: 'محفوظ کریں اور کھولیں', verify: 'تصدیق کریں', back: 'واپس', switch: 'صارف تبدیل کریں',
+    cancel: 'منسوخ', bio: 'فنگر پرنٹ سے لاگ ان', recovery: 'ریکوری کوڈ استعمال کریں',
+    sync: 'کلاؤڈ مطابقت پذیری فعال کریں', forgot: 'پاس ورڈ بھول گئے؟',
+    hintLogin: 'اپنا صارف نام اور پاس ورڈ درج کریں۔',
+    hintSetup: 'کم از کم 12 حروف مع ہندسے، یا 16 ہندسے۔ عام پاس ورڈ استعمال نہ کریں۔',
+    hintTotp: 'کوڈ ہر 30 سیکنڈ میں بدلتا ہے۔ آلے کا وقت درست رکھیں۔',
+    hintRecovery: 'ہر ریکوری کوڈ صرف ایک بار کام کرتا ہے۔',
+    errUsername: 'صارف نام درج کریں', errPassword: 'پاس ورڈ درج کریں',
+    errInvalid: 'صارف نام یا پاس ورڈ غلط ہے', errAdminMissing: 'اس آلے پر ایڈمن سیٹ اپ نہیں ہے',
+    errCloud: 'Supabase سے تصدیق نہیں ہو سکی — کنکشن چیک کر کے دوبارہ کوشش کریں',
+  },
+};
+
+const FORGOT_I18N = {
+  ar: {
+    title: 'استعادة كلمة المرور',
+    intro: 'أعد تعيين الرقم السري بعد التحقق من الهوية. مدير النظام يستخدم رمز استرداد TOTP أو بيانات حساب المزامنة؛ المستخدم العادي يستخدم بيانات حساب المزامنة.',
+    username: 'اسم المستخدم', recovery: 'رمز استرداد TOTP (لمدير النظام)',
+    note: 'أو استخدم بيانات حساب المزامنة للتحقق. بيانات مدير النظام لا تُرسل إلى السحابة.',
+    syncEmail: 'بريد حساب المزامنة', syncPassword: 'كلمة مرور حساب المزامنة',
+    newPin: 'الرقم السري الجديد', confirm: 'تأكيد الرقم الجديد',
+    submit: 'إعادة تعيين الرقم', cancel: 'إلغاء',
+    recoveryPlaceholder: 'XXXXX-XXXXX', newPinPlaceholder: 'الرقم السري الجديد', confirmPlaceholder: 'أعد كتابة الرقم الجديد',
+  },
+  en: {
+    title: 'Reset password',
+    intro: 'Reset your password after verifying your identity. The administrator uses a TOTP recovery code or the sync account; normal users use the sync account.',
+    username: 'Username', recovery: 'TOTP recovery code (administrator)',
+    note: 'Or verify with the sync account. Administrator data is never sent to the cloud.',
+    syncEmail: 'Sync account email', syncPassword: 'Sync account password',
+    newPin: 'New password', confirm: 'Confirm new password',
+    submit: 'Reset password', cancel: 'Cancel',
+    recoveryPlaceholder: 'XXXXX-XXXXX', newPinPlaceholder: 'New password', confirmPlaceholder: 'Repeat new password',
+  },
+  fr: {
+    title: 'Réinitialiser le mot de passe',
+    intro: 'Réinitialisez votre mot de passe après vérification de votre identité. L’administrateur utilise un code de récupération TOTP ou le compte de synchronisation ; les utilisateurs normaux utilisent le compte de synchronisation.',
+    username: 'Nom d’utilisateur', recovery: 'Code de récupération TOTP (administrateur)',
+    note: 'Ou vérifiez avec le compte de synchronisation. Les données de l’administrateur ne sont jamais envoyées au cloud.',
+    syncEmail: 'E-mail du compte de synchronisation', syncPassword: 'Mot de passe du compte de synchronisation',
+    newPin: 'Nouveau mot de passe', confirm: 'Confirmer le nouveau mot de passe',
+    submit: 'Réinitialiser', cancel: 'Annuler',
+    recoveryPlaceholder: 'XXXXX-XXXXX', newPinPlaceholder: 'Nouveau mot de passe', confirmPlaceholder: 'Répétez le nouveau mot de passe',
+  },
+  id: {
+    title: 'Atur ulang kata sandi',
+    intro: 'Atur ulang kata sandi setelah memverifikasi identitas. Administrator menggunakan kode pemulihan TOTP atau akun sinkronisasi; pengguna biasa menggunakan akun sinkronisasi.',
+    username: 'Nama pengguna', recovery: 'Kode pemulihan TOTP (administrator)',
+    note: 'Atau verifikasi dengan akun sinkronisasi. Data administrator tidak pernah dikirim ke cloud.',
+    syncEmail: 'Email akun sinkronisasi', syncPassword: 'Kata sandi akun sinkronisasi',
+    newPin: 'Kata sandi baru', confirm: 'Konfirmasi kata sandi baru',
+    submit: 'Atur ulang', cancel: 'Batal',
+    recoveryPlaceholder: 'XXXXX-XXXXX', newPinPlaceholder: 'Kata sandi baru', confirmPlaceholder: 'Ulangi kata sandi baru',
+  },
+  ur: {
+    title: 'پاس ورڈ دوبارہ ترتیب دیں',
+    intro: 'شناخت کی تصدیق کے بعد اپنا پاس ورڈ دوبارہ ترتیب دیں۔ ایڈمن TOTP ریکوری کوڈ یا سنک اکاؤنٹ استعمال کرتا ہے؛ عام صارف سنک اکاؤنٹ استعمال کرتا ہے۔',
+    username: 'صارف نام', recovery: 'TOTP ریکوری کوڈ (ایڈمن)',
+    note: 'یا سنک اکاؤنٹ سے تصدیق کریں۔ ایڈمن کا ڈیٹا کبھی کلاؤڈ پر نہیں بھیجا جاتا۔',
+    syncEmail: 'سنک اکاؤنٹ ای میل', syncPassword: 'سنک اکاؤنٹ پاس ورڈ',
+    newPin: 'نیا پاس ورڈ', confirm: 'نئے پاس ورڈ کی تصدیق',
+    submit: 'دوبارہ ترتیب دیں', cancel: 'منسوخ',
+    recoveryPlaceholder: 'XXXXX-XXXXX', newPinPlaceholder: 'نیا پاس ورڈ', confirmPlaceholder: 'نیا پاس ورڈ دوبارہ لکھیں',
+  },
+};
+const ft = (key) => FORGOT_I18N[loginLang]?.[key] || FORGOT_I18N.ar[key] || key;
+
+function storedLoginLang() {
+  try {
+    const value = localStorage.getItem(LOGIN_LANG_KEY);
+    return LOGIN_LANGS[value] ? value : 'ar';
+  } catch {
+    return 'ar';
+  }
+}
+
+let loginLang = storedLoginLang();
+const lt = (key) => LOGIN_I18N[loginLang]?.[key] || LOGIN_I18N.ar[key] || key;
+
+function applyLoginLanguage() {
+  const meta = LOGIN_LANGS[loginLang] || LOGIN_LANGS.ar;
+  document.documentElement.lang = loginLang;
+  document.documentElement.dir = meta.dir;
+  const selector = $('#lockLang');
+  if (selector) selector.value = loginLang;
+  const username = $('#lockUsername');
+  if (username) username.placeholder = lt('username');
+  const syncText = $('#lockSyncText');
+  if (syncText) syncText.textContent = lt('sync');
+  const forgot = $('#lockForgot');
+  if (forgot) forgot.textContent = lt('forgot');
+  const bioText = $('#lockBioText');
+  if (bioText) bioText.textContent = lt('bio');
+  const back = $('#lockBack');
+  if (back) back.textContent = lt('back');
+  const switchButton = $('#lockSwitch');
+  if (switchButton) switchButton.textContent = lt('switch');
+  const cancel = $('#lockCancel');
+  if (cancel) cancel.textContent = lt('cancel');
+  const recovery = $('#lockTotpRecovery');
+  if (recovery) recovery.textContent = lt('recovery');
+  const setText = (selector, text) => {
+    const node = $(selector);
+    if (node) node.textContent = text;
+  };
+  const setLabel = (selector, text, required = false) => {
+    const node = $(selector);
+    if (node) node.innerHTML = `${esc(text)}${required ? ' <span class="req">*</span>' : ''}`;
+  };
+  setText('#forgotTitle', ft('title'));
+  setText('#forgotIntro', ft('intro'));
+  setLabel('#forgotUsernameLabel', ft('username'), true);
+  setLabel('#forgotRecoveryLabel', ft('recovery'));
+  setText('#forgotSyncNote', ft('note'));
+  setLabel('#forgotSyncEmailLabel', ft('syncEmail'));
+  setLabel('#forgotSyncPasswordLabel', ft('syncPassword'));
+  setLabel('#forgotNewPinLabel', ft('newPin'), true);
+  setLabel('#forgotNewPin2Label', ft('confirm'), true);
+  setText('#forgotSubmit', ft('submit'));
+  setText('#forgotCancel', ft('cancel'));
+  const forgotUsername = $('#forgotUsername');
+  if (forgotUsername) forgotUsername.placeholder = ft('username');
+  const forgotRecovery = $('#forgotRecovery');
+  if (forgotRecovery) forgotRecovery.placeholder = ft('recoveryPlaceholder');
+  const forgotSyncPassword = $('#forgotSyncPassword');
+  if (forgotSyncPassword) forgotSyncPassword.placeholder = ft('syncPassword');
+  const forgotNewPin = $('#forgotNewPin');
+  if (forgotNewPin) forgotNewPin.placeholder = ft('newPinPlaceholder');
+  const forgotNewPin2 = $('#forgotNewPin2');
+  if (forgotNewPin2) forgotNewPin2.placeholder = ft('confirmPlaceholder');
+}
+
+function resetAppLanguage() {
+  document.documentElement.lang = 'ar';
+  document.documentElement.dir = 'rtl';
+}
+
+function setLoginLanguage(code) {
+  if (!LOGIN_LANGS[code]) return;
+  loginLang = code;
+  try {
+    localStorage.setItem(LOGIN_LANG_KEY, code);
+  } catch {
+    /* التخزين المحلي قد يكون معطلًا */
+  }
+  const username = $('#lockUsername')?.value || '';
+  const pin = $('#lockPin')?.value || '';
+  if (lockRequest) renderLockScreen();
+  else applyLoginLanguage();
+  if (username) $('#lockUsername').value = username;
+  if (pin) $('#lockPin').value = pin;
+}
+
 function renderLockScreen() {
   const request = lockRequest;
   if (!request) return;
@@ -6546,21 +6793,19 @@ function renderLockScreen() {
   const needsPin = isLogin || Boolean(user) || isAdmin || isSetup || isTotp;
 
   const titles = {
-    login: 'تسجيل الدخول',
-    admin: 'دخول مدير النظام',
-    setup: 'إنشاء رقم مدير النظام',
-    totp: 'رمز المصادقة الثنائية',
+    login: lt('titleLogin'),
+    admin: lt('titleAdmin'),
+    setup: lt('titleSetup'),
+    totp: recovery ? lt('titleRecovery') : lt('titleTotp'),
     lock: 'الشاشة مقفلة',
     switch: 'تأكيد المستخدم',
-    bio: 'تفعيل الدخول بالبصمة',
+    bio: lt('titleBio'),
   };
   const labels = {
-    login: 'أدخل اسم المستخدم والرقم السري',
-    admin: 'الرقم السري الإداري فقط — الحساب محمي برقم سري خاص',
-    setup: 'أول تشغيل — أنشئ رقمًا سريًا قويًا لمدير النظام',
-    totp: recovery
-      ? 'أدخل أحد رموز الاسترداد المحفوظة'
-      : 'أدخل الرمز المكوّن من 6 أرقام من تطبيق المصادقة',
+    login: lt('labelLogin'),
+    admin: lt('labelAdmin'),
+    setup: lt('labelSetup'),
+    totp: recovery ? lt('labelRecovery') : lt('labelTotp'),
   };
 
   const title = $('#lockTitle');
@@ -6578,7 +6823,13 @@ function renderLockScreen() {
     username.value = '';
     username.type = 'text';
     username.autocomplete = 'off';
+    username.placeholder = lt('username');
+    username.setAttribute('aria-label', lt('username'));
   }
+  const langBar = $('#lockLangBar');
+  if (langBar) langBar.hidden = !(isLogin && !user);
+  const forgotButton = $('#lockForgot');
+  if (forgotButton) forgotButton.hidden = !(isLogin && !user);
 
   const pin = $('#lockPin');
   if (pin) {
@@ -6589,9 +6840,9 @@ function renderLockScreen() {
     pin.inputMode = isTotp && !recovery ? 'numeric' : 'text';
     pin.autocomplete = isTotp ? 'one-time-code' : isSetup ? 'new-password' : 'off';
     pin.placeholder = isTotp
-      ? (recovery ? 'رمز الاسترداد' : '000000')
-      : isSetup ? 'الرقم السري الجديد' : isAdmin ? 'الرقم السري الإداري' : 'الرقم السري';
-    pin.setAttribute('aria-label', isTotp ? (recovery ? 'رمز الاسترداد' : 'رمز المصادقة') : 'الرقم السري');
+      ? (recovery ? lt('passwordRecovery') : lt('passwordTotp'))
+      : isSetup ? lt('passwordSetup') : isAdmin ? lt('passwordAdmin') : lt('password');
+    pin.setAttribute('aria-label', isTotp ? lt('passwordTotp') : lt('password'));
   }
 
   const confirm = $('#lockPin2');
@@ -6604,12 +6855,10 @@ function renderLockScreen() {
   if (hint) {
     hint.hidden = !(isSetup || isTotp || (isLogin && !user));
     hint.textContent = isSetup
-      ? '12 حرفًا على الأقل مع حروف وأرقام، أو 16 رقمًا. لا تستخدم رقمًا معروفًا.'
+      ? lt('hintSetup')
       : isTotp
-        ? (recovery
-          ? 'كل رمز استرداد يعمل مرة واحدة فقط.'
-          : 'الرمز يتغير كل 30 ثانية. تأكد من ضبط وقت الجهاز.')
-        : 'أدخل اسم المستخدم والرقم السري.';
+        ? (recovery ? lt('hintRecovery') : lt('hintTotp'))
+        : lt('hintLogin');
   }
 
   const recoveryButton = $('#lockTotpRecovery');
@@ -6624,7 +6873,7 @@ function renderLockScreen() {
   const unlock = $('#lockUnlock');
   if (unlock) {
     unlock.hidden = !needsPin;
-    unlock.textContent = isSetup ? 'حفظ وفتح' : isTotp ? 'تحقق' : 'دخول';
+    unlock.textContent = isSetup ? lt('save') : isTotp ? lt('verify') : lt('login');
   }
 
   const switchButton = $('#lockSwitch');
@@ -6641,6 +6890,8 @@ function renderLockScreen() {
 
   const bioUser = (isAdmin || (isLogin && user) || mode === 'lock' || mode === 'switch') ? user : null;
   refreshLockBio(bioUser, Boolean(bioUser));
+
+  applyLoginLanguage();
 
   setTimeout(() => {
     if (isLogin && !user) username?.focus();
@@ -6698,7 +6949,7 @@ async function loginNormalUser(username, pin) {
   }
   if (remote) {
     if (!remote.active || isAdminRecord(remote) || !(await verifyUserPin(remote, pin))) {
-      gateError('اسم المستخدم أو الرقم السري غير صحيح');
+      gateError(lt('errInvalid'));
       return;
     }
     const local = usersState.users.find((user) => user.id === remote.id);
@@ -6714,14 +6965,12 @@ async function loginNormalUser(username, pin) {
     return;
   }
   if (sync.session && sync.ready && !cloudError) {
-    gateError('اسم المستخدم أو الرقم السري غير صحيح');
+    gateError(lt('errInvalid'));
     return;
   }
   const local = findLocalUserByName(username);
   if (!local || !(await verifyUserPin(local, pin))) {
-    gateError(cloudError
-      ? 'تعذر التحقق من Supabase — تحقق من الاتصال ثم حاول مجددًا'
-      : 'اسم المستخدم أو الرقم السري غير صحيح');
+    gateError(cloudError ? lt('errCloud') : lt('errInvalid'));
     return;
   }
   await startSession(local);
@@ -6789,22 +7038,22 @@ async function submitPin() {
     }
     const username = $('#lockUsername')?.value.trim() || '';
     if (!username) {
-      gateError('أدخل اسم المستخدم');
+      gateError(lt('errUsername'));
       $('#lockUsername')?.focus();
       return;
     }
     if (!value) {
-      gateError('أدخل الرقم السري');
+      gateError(lt('errPassword'));
       return;
     }
     if (isAdminLoginName(username)) {
       const admin = ensureAdminUser();
       if (!adminHasPin()) {
-        gateError('مدير النظام غير معدّ على هذا الجهاز');
+        gateError(lt('errAdminMissing'));
         return;
       }
       if (!(await verifyAdminPin(value))) {
-        gateError('اسم المستخدم أو الرقم السري غير صحيح');
+        gateError(lt('errInvalid'));
         return;
       }
       if (admin.totp?.secret) {
@@ -6953,6 +7202,153 @@ function restoreLock() {
   openGate('login');
 }
 
+function forgotError(message) {
+  const error = $('#forgotError');
+  if (!error) return;
+  error.hidden = !message;
+  error.textContent = message || '';
+}
+
+function openForgotDialog() {
+  const dialog = $('#forgotDialog');
+  if (!dialog) return;
+  const username = $('#forgotUsername');
+  if (username) username.value = $('#lockUsername')?.value.trim() || '';
+  const email = $('#forgotSyncEmail');
+  if (email) email.value = sync.session?.email || '';
+  ['#forgotRecovery', '#forgotSyncPassword', '#forgotNewPin', '#forgotNewPin2'].forEach((selector) => {
+    const field = $(selector);
+    if (field) field.value = '';
+  });
+  forgotError('');
+  if (!dialog.open) dialog.showModal();
+  setTimeout(() => username?.focus(), 40);
+}
+
+function closeForgotDialog() {
+  const dialog = $('#forgotDialog');
+  if (dialog?.open) dialog.close();
+}
+
+function finishForgot(username) {
+  closeForgotDialog();
+  const userField = $('#lockUsername');
+  if (userField) {
+    userField.value = username;
+    userField.focus();
+  }
+  const pin = $('#lockPin');
+  if (pin) pin.value = '';
+  toast('تم إعادة تعيين الرقم السري — سجّل الدخول بالرقم الجديد');
+}
+
+async function submitForgot(event) {
+  event.preventDefault();
+  const button = $('#forgotSubmit');
+  if (button) button.disabled = true;
+  forgotError('');
+  try {
+    const username = $('#forgotUsername')?.value.trim() || '';
+    const recovery = $('#forgotRecovery')?.value.trim() || '';
+    const email = $('#forgotSyncEmail')?.value.trim() || '';
+    const password = $('#forgotSyncPassword')?.value || '';
+    const next = $('#forgotNewPin')?.value.trim() || '';
+    const confirm = $('#forgotNewPin2')?.value.trim() || '';
+    if (!username) {
+      forgotError('أدخل اسم المستخدم');
+      return;
+    }
+    if (isAdminLoginName(username)) {
+      const admin = ensureAdminUser();
+      if (!adminHasPin()) {
+        forgotError('مدير النظام غير معدّ على هذا الجهاز');
+        return;
+      }
+      const issue = adminPinIssue(next, confirm);
+      if (issue) {
+        forgotError(issue.message);
+        return;
+      }
+      let verified = false;
+      if (recovery) {
+        if (!admin.totp?.recovery?.length) {
+          forgotError('لا توجد رموز استرداد محفوظة لهذا الحساب');
+          return;
+        }
+        verified = await verifyRecoveryCode(admin, recovery);
+        if (!verified) {
+          forgotError('رمز الاسترداد غير صحيح أو مستخدم سابقًا');
+          return;
+        }
+      } else if (email && password) {
+        try {
+          await syncLogin(email, password);
+          verified = true;
+        } catch {
+          forgotError('بيانات حساب المزامنة غير صحيحة');
+          return;
+        }
+      }
+      if (!verified) {
+        forgotError('أدخل رمز استرداد TOTP أو بيانات حساب المزامنة للتحقق');
+        return;
+      }
+      admin.pinSalt = randomSalt();
+      admin.pinHash = await hashPin(next, admin.pinSalt);
+      admin.pinCustom = true;
+      admin.pinUpdatedAt = new Date().toISOString();
+      saveUsers();
+      finishForgot(username);
+      return;
+    }
+    if (!email || !password) {
+      forgotError('أدخل بيانات حساب المزامنة للتحقق، أو اطلب من مدير النظام إعادة تعيين رقمك');
+      return;
+    }
+    const issue = userPinIssue(next);
+    if (issue) {
+      forgotError(issue);
+      return;
+    }
+    if (next !== confirm) {
+      forgotError('تأكيد الرقم السري لا يطابق الرقم');
+      return;
+    }
+    try {
+      await syncLogin(email, password);
+    } catch {
+      forgotError('بيانات حساب المزامنة غير صحيحة');
+      return;
+    }
+    const remote = await syncFindUserByName(username);
+    if (!remote || !remote.active) {
+      forgotError('لا يوجد مستخدم بهذا الاسم في السحابة');
+      return;
+    }
+    const local = usersState.users.find((user) => user.id === remote.id);
+    const target = local || remote;
+    const previous = { pinSalt: target.pinSalt, pinHash: target.pinHash, updatedAt: target.updatedAt };
+    target.pinSalt = randomSalt();
+    target.pinHash = await hashPin(next, target.pinSalt);
+    target.updatedAt = new Date().toISOString();
+    if (!local) usersState.users.push(target);
+    saveUsers();
+    try {
+      await syncUpsert(SUPABASE_USERS_TABLE, [syncUserRow(target)]);
+    } catch (error) {
+      Object.assign(target, previous);
+      if (!local) usersState.users = usersState.users.filter((user) => user.id !== target.id);
+      saveUsers();
+      throw error;
+    }
+    finishForgot(username);
+  } catch (error) {
+    forgotError(error?.message || 'تعذر إعادة تعيين الرقم السري — حاول مرة أخرى');
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
 function wireUsers() {
   $('#userChip')?.addEventListener('click', () => {
     closeDrawer();
@@ -7007,6 +7403,13 @@ function wireUsers() {
   });
 
   $('#lockSync')?.addEventListener('click', () => syncOpenDialog({ guest: true }));
+  $('#lockLang')?.addEventListener('change', (event) => setLoginLanguage(event.target.value));
+  $('#lockForgot')?.addEventListener('click', openForgotDialog);
+  $('#forgotCancel')?.addEventListener('click', closeForgotDialog);
+  $('#forgotForm')?.addEventListener('submit', submitForgot);
+  $('#forgotDialog')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) closeForgotDialog();
+  });
   $('#adminPinCancel')?.addEventListener('click', closeAdminPinDialog);
   $('#adminPinForm')?.addEventListener('submit', saveAdminPin);
   $('#adminPinDialog')?.addEventListener('click', (event) => {

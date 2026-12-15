@@ -1492,3 +1492,17 @@ body[data-can-users="0"] #btnSync {
 .sync-dialog .modal-actions {
   flex-wrap: wrap;
 }
+
+/* شاشة الدخول: اختيار اللغة */
+.lock-langbar{
+  display:flex;align-items:center;justify-content:flex-end;gap:6px;width:100%;
+  color:#0f766e;margin:-4px 0 0;
+}
+.lock-langbar[hidden]{display:none}
+.lock-langbar svg{width:16px;height:16px;flex:0 0 auto}
+.lock-langbar select{
+  max-width:170px;border:1px solid var(--line);border-radius:9px;background:#f8fafc;
+  color:#0f172a;font:inherit;font-size:12px;padding:5px 8px;cursor:pointer;
+}
+.lock-langbar select:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+.lock-card input#lockUsername{letter-spacing:normal;text-align:start}
