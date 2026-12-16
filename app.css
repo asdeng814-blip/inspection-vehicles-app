@@ -1093,6 +1093,11 @@ body[data-can-import="0"] .import-steps{display:none}
 .user-tag.off{background:#fee2e2;color:#991b1b}
 .user-switch{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;color:#475569;white-space:nowrap}
 .user-switch input{width:15px;height:15px;accent-color:#0f766e}
+.user-phone-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:#f8fafc;border:1px solid var(--line);border-radius:10px;padding:6px 10px}
+.user-phone-field{display:flex;align-items:center;gap:7px;font-size:11.5px;color:#475569;flex:1 1 auto;min-width:0}
+.user-phone{width:150px;max-width:100%;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:#fff;font:inherit;font-size:12px;direction:ltr;text-align:left;letter-spacing:normal}
+.user-phone:focus{outline:2px solid var(--brand);outline-offset:1px}
+.user-phone-hint{font-size:10.5px;color:var(--muted)}
 .user-card-mid{display:flex;align-items:center;gap:8px}
 .user-card-mid .user-role{width:auto;min-width:104px;max-width:150px;flex:0 1 auto}
 .perm-count{
@@ -1157,11 +1162,6 @@ body[data-can-import="0"] .import-steps{display:none}
   display:flex;flex-direction:column;align-items:center;gap:10px;
   max-height:92dvh;overflow-y:auto;
 }
-.lock-icon{
-  display:grid;place-items:center;width:52px;height:52px;border-radius:50%;
-  background:#e7f6f3;color:#0f766e;
-}
-.lock-icon svg{width:24px;height:24px}
 .lock-card h2{font-size:17px;margin:0}
 .lock-card p{margin:0;font-size:12.5px}
 .lock-card input{
@@ -1169,6 +1169,17 @@ body[data-can-import="0"] .import-steps{display:none}
   font:inherit;font-size:17px;text-align:center;letter-spacing:.4em;
 }
 .lock-card input#lockName{font-size:15px;letter-spacing:normal;text-align:start}
+.lock-pass{position:relative;width:100%}
+.lock-pass[hidden]{display:none}
+.lock-pass input{padding-inline-end:44px}
+.lock-eye{
+  position:absolute;inset-inline-end:7px;top:50%;transform:translateY(-50%);
+  width:32px;height:32px;border:0;border-radius:9px;background:transparent;
+  color:#64748b;cursor:pointer;display:grid;place-items:center;padding:0;
+}
+.lock-eye:hover{background:#f1f5f9;color:#0f766e}
+.lock-eye svg{width:19px;height:19px}
+.lock-eye[hidden]{display:none}
 .lock-users{display:flex;flex-direction:column;gap:7px;width:100%;max-height:38vh;overflow-y:auto}
 .lock-user{
   display:flex;align-items:center;gap:9px;width:100%;padding:8px 10px;border:1px solid var(--line);
@@ -1196,7 +1207,24 @@ body[data-can-import="0"] .import-steps{display:none}
 .lock-link.admin:hover{background:#eef2f6}
 .lock-link.admin svg{width:16px;height:16px;color:#0f766e}
 .lock-actions{display:flex;gap:8px;width:100%}
-.lock-actions .btn{flex:1}
+.lock-actions .btn{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+.lock-actions .btn svg{width:17px;height:17px;flex:0 0 auto}
+.lock-actions .btn svg[hidden]{display:none}
+.lock-card .btn.primary{
+  background:#F5C227;border-color:#E3B01B;color:#1f2937;
+  box-shadow:0 10px 20px -12px rgba(245,194,39,.95);
+}
+.lock-card .btn.primary:hover{background:#E9B71F}
+.lock-card .btn.primary:active{background:#DAA817}
+.lock-card .btn.primary:focus-visible{outline:3px solid rgba(245,194,39,.5);outline-offset:2px}
+.lock-card .lock-link{color:#8a6400}
+.lock-card .lock-link:hover{background:#fff8e1}
+.lock-card .lock-lang{border-color:#efd27c;background:#fffbeb;color:#8a6400}
+.lock-card .lock-lang:hover{background:#fff4c7;border-color:#e3b94f}
+.lock-card .lock-lang #lockLangCode{color:#6b4e00}
+.lock-card .lock-eye:hover{background:#fff8e1;color:#8a6400}
+.lock-card .btn.bio{background:#fff8e1;border-color:#efd27c;color:#6b4e00}
+.lock-card .btn.bio:hover{background:#fff4c7;border-color:#e3b94f}
 .lock-bio,.btn.bio{width:100%;margin-top:10px;display:flex;align-items:center;justify-content:center;gap:8px;background:#eef7f5;border:1px solid #b9e0d8;color:#0c6b62;font-weight:700}
 .btn.bio[hidden]{display:none}
 .btn.bio svg{width:19px;height:19px}
@@ -1213,6 +1241,8 @@ body[data-can-import="0"] .import-steps{display:none}
   .user-flags{order:3}
   .user-switch{order:4;margin-inline-start:auto}
   .user-card-head .icon-btn{order:5}
+  .user-phone-field{align-items:flex-start;flex-direction:column;gap:3px;width:100%}
+  .user-phone{width:100%}
   .user-card-mid{display:grid;grid-template-columns:1fr auto;align-items:center;gap:6px 8px}
   .user-card-mid .user-role{grid-column:1 / -1;width:100%;max-width:none;min-width:0}
   .perm-count{justify-self:start;margin:0}
@@ -1519,6 +1549,17 @@ body[data-can-users="0"] #btnSync {
 .sync-dialog .modal-actions {
   flex-wrap: wrap;
 }
+
+.forgot-phone{
+  border:1px solid #dbe7ea;border-radius:12px;padding:9px 10px;background:#f8fcfb;
+  display:flex;flex-direction:column;gap:7px;
+}
+.forgot-phone .sync-note{margin:0}
+.forgot-phone-line{display:flex;align-items:center;gap:6px}
+.forgot-phone-line input{flex:1 1 auto;min-width:0}
+.forgot-phone-line .btn{flex:0 0 auto;white-space:nowrap}
+.forgot-phone-status{margin:0;font-size:11.5px;font-weight:700;color:#0c6b62}
+.forgot-phone-status.is-error{color:#b91c1c}
 
 /* شاشة الدخول: الشعار واختيار اللغة */
 .lock-top{

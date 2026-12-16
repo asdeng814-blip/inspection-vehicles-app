@@ -4851,6 +4851,7 @@ function syncUserRow(user) {
     perms: user.perms || {},
     pin_hash: user.pinHash || null,
     pin_salt: user.pinSalt || null,
+    ...(user.phone ? { phone: user.phone } : {}),
     updated_at: user.updatedAt || new Date().toISOString(),
   };
 }
@@ -4864,8 +4865,70 @@ function syncUserFromRow(row) {
     perms: row.perms,
     pinHash: row.pin_hash,
     pinSalt: row.pin_salt,
+    phone: row.phone,
     updatedAt: row.updated_at || '',
   });
+}
+
+function normalizePhone(value) {
+  let phone = String(value || '').trim().replace(/[\s().-]/g, '');
+  if (!phone) return '';
+  if (phone.startsWith('00')) phone = `+${phone.slice(2)}`;
+  if (phone.startsWith('+')) return `+${phone.slice(1).replace(/\D/g, '')}`;
+  return phone.replace(/\D/g, '');
+}
+
+function phoneValid(phone) {
+  return /^\+[1-9]\d{7,14}$/.test(normalizePhone(phone));
+}
+
+function phoneOtpMessage(data, fallback) {
+  const text = String(data?.msg || data?.message || data?.error_description || data?.error || '');
+  if (/phone.*(disabled|not enabled)|signups?.*disabled|unsupported.*phone/i.test(text)) {
+    return 'التحقق بالهاتف غير مفعّل في Supabase — فعّل Phone provider وTwilio أولًا';
+  }
+  if (/rate|too many|limit/i.test(text)) return 'تم إرسال رموز كثيرة — انتظر قليلًا ثم حاول مجددًا';
+  return text || fallback;
+}
+
+async function phoneAuthEnabled() {
+  try {
+    const response = await fetch(`${SUPABASE_URL}/auth/v1/settings`, {
+      headers: { apikey: SUPABASE_PUBLISHABLE_KEY },
+    });
+    if (!response.ok) return true;
+    const settings = await response.json();
+    return settings?.external?.phone === true;
+  } catch {
+    return true;
+  }
+}
+
+async function phoneSendOtp(rawPhone) {
+  const phone = normalizePhone(rawPhone);
+  if (!phoneValid(phone)) throw new Error('أدخل رقم هاتف دوليًا صحيحًا مثل +966501234567');
+  if (!(await phoneAuthEnabled())) {
+    throw new Error('التحقق بالهاتف غير مفعّل في Supabase — فعّل Phone provider وTwilio أولًا');
+  }
+  const response = await fetch(`${SUPABASE_URL}/auth/v1/otp`, {
+    method: 'POST',
+    headers: { apikey: SUPABASE_PUBLISHABLE_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ phone, channel: 'sms', create_user: true }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(phoneOtpMessage(data, 'تعذّر إرسال رمز التحقق'));
+  return { phone };
+}
+
+async function phoneVerifyOtp(phone, token) {
+  const response = await fetch(`${SUPABASE_URL}/auth/v1/verify`, {
+    method: 'POST',
+    headers: { apikey: SUPABASE_PUBLISHABLE_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ phone: normalizePhone(phone), token: String(token || '').trim(), type: 'sms' }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(phoneOtpMessage(data, 'رمز التحقق غير صحيح أو منتهي'));
+  return data;
 }
 
 function syncInspectionRow(record) {
@@ -5903,6 +5966,7 @@ function adminUserRecord(raw = {}) {
     id: ADMIN_USER_ID,
     name: String(raw.name || 'مدير النظام').slice(0, 30),
     role: 'admin',
+    phone: normalizePhone(raw.phone),
     pinHash: customPin ? raw.pinHash : '',
     pinSalt: customPin ? raw.pinSalt : '',
     pinCustom: customPin,
@@ -5938,6 +6002,7 @@ function normalizeUser(raw) {
     id: raw.id || uid(),
     name: String(raw.name || 'مستخدم').slice(0, 30),
     role,
+    phone: normalizePhone(raw.phone),
     pinHash,
     pinSalt: pinHash ? String(raw.pinSalt || '') : '',
     active: raw.active !== false,
@@ -6205,6 +6270,13 @@ function renderUserList() {
           ? `مفعّلة · ${user.totp.recovery?.length || 0} رموز استرداد متبقية`
           : 'طبقة حماية ثانية برمز من تطبيق المصادقة — تعمل دون إنترنت.'}</small>
       </div>` : ''}
+      <div class="user-phone-row">
+        <label class="user-phone-field">
+          <span>هاتف الاستعادة (اختياري)</span>
+          <input class="user-phone" type="tel" maxlength="20" dir="ltr" inputmode="tel" value="${esc(user.phone || '')}" placeholder="+966501234567" aria-label="هاتف استعادة كلمة المرور لـ${esc(user.name)}">
+        </label>
+        <small class="user-phone-hint">يُستخدم لاستعادة كلمة المرور برمز SMS.</small>
+      </div>
       <div class="user-card-mid">
         <select class="user-role" aria-label="دور ${esc(user.name)}"${lockedAdmin ? ' disabled' : ''}>
           ${(lockedAdmin ? [['admin', ROLES.admin], ...roleOptions] : roleOptions).map(([key, role]) => `<option value="${key}"${user.role === key ? ' selected' : ''}>${role.label}</option>`).join('')}
@@ -6612,28 +6684,77 @@ async function bioVerify(user) {
   return Boolean(assertion);
 }
 
+async function bioVerifyAny() {
+  const candidates = usersState.users.filter((user) => user.active && bioOn(user));
+  if (!candidates.length) return null;
+  const assertion = await navigator.credentials.get({
+    publicKey: {
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      userVerification: 'required',
+      timeout: 60000,
+    },
+  });
+  if (!assertion) return null;
+  const credentialId = b64urlEncode(assertion.rawId);
+  const byCredential = candidates.find((user) => user.bio.id === credentialId);
+  if (byCredential) return byCredential;
+  const userHandle = assertion.response?.userHandle
+    ? new TextDecoder().decode(assertion.response.userHandle)
+    : '';
+  const handleId = userHandle.startsWith('diesel:') ? userHandle.slice(7) : '';
+  return candidates.find((user) => user.id === handleId) || null;
+}
+
 async function refreshLockBio(user, allow = true) {
   const button = $('#lockBio');
   if (!button) return;
   const request = lockRequest;
-  const show = Boolean(allow && user && bioOn(user) && (await bioCapable()));
+  const capable = Boolean(allow && (await bioCapable()));
   if (lockRequest !== request) return;
-  button.hidden = !show;
-  button.dataset.user = show ? user.id : '';
+  const enrolled = Boolean(user && bioOn(user));
+  button.hidden = !capable;
+  button.dataset.user = enrolled ? user.id : '';
 }
 
 async function unlockWithBio() {
   const request = lockRequest;
-  if (!request || !bioOn(request.user)) return;
+  if (!request) return;
+  let user = request.user;
+  if (user && !bioOn(user)) {
+    toast('البصمة غير مفعّلة لهذا الحساب — سجّل الدخول بالرقم السري ثم فعّلها من حسابك');
+    return;
+  }
+  if (!user) {
+    const typed = $('#lockUsername')?.value.trim() || '';
+    if (typed) {
+      const named = usersState.users.find((item) => item.active && bioOn(item)
+        && normalizeArabic(item.name) === normalizeArabic(typed));
+      const admin = isAdminLoginName(typed) ? ensureAdminUser() : null;
+      user = named || (admin && bioOn(admin) ? admin : null);
+    }
+  }
+  if (!user && !usersState.users.some((item) => item.active && bioOn(item))) {
+    toast('لا توجد بصمة مسجلة على هذا الجهاز — سجّل الدخول بالرقم السري ثم فعّل البصمة من حسابك');
+    return;
+  }
   const button = $('#lockBio');
   if (button) button.disabled = true;
   try {
-    if (await bioVerify(request.user)) {
-      if (request.mode === 'bio') completeUnlock(request);
-      else if (isAdminRecord(request.user) && request.user.totp?.secret) {
-        openGate('totp', { user: request.user, message: 'أدخل رمز المصادقة لإكمال الدخول' });
-      } else await startSession(request.user);
+    let verified = false;
+    if (user) {
+      verified = await bioVerify(user);
+    } else {
+      user = await bioVerifyAny();
+      verified = Boolean(user);
     }
+    if (!verified || !user) {
+      toast('لم يتم التعرف على البصمة المسجلة — استخدم الرقم السري');
+      return;
+    }
+    if (request.mode === 'bio') completeUnlock(request);
+    else if (isAdminRecord(user) && user.totp?.secret) {
+      openGate('totp', { user, message: 'أدخل رمز المصادقة لإكمال الدخول' });
+    } else await startSession(user);
   } catch (error) {
     toast(error && error.name === 'NotAllowedError'
       ? 'لم يتم التحقق من البصمة — يمكنك استخدام الرقم السري'
@@ -6685,8 +6806,9 @@ const LOGIN_I18N = {
     labelTotp: 'أدخل الرمز المكوّن من 6 أرقام من تطبيق المصادقة', labelRecovery: 'أدخل أحد رموز الاسترداد المحفوظة',
     username: 'اسم المستخدم', password: 'الرقم السري', passwordAdmin: 'الرقم السري الإداري',
     passwordSetup: 'الرقم السري الجديد', passwordTotp: '000000', passwordRecovery: 'رمز الاسترداد',
-    login: 'دخول', save: 'حفظ وفتح', verify: 'تحقق', back: 'رجوع', switch: 'تبديل المستخدم',
+    login: 'تسجيل الدخول', save: 'حفظ وفتح', verify: 'تحقق', back: 'رجوع', switch: 'تبديل المستخدم',
     cancel: 'إلغاء', bio: 'الدخول بالبصمة', recovery: 'استخدام رمز استرداد',
+    showPassword: 'إظهار كلمة المرور', hidePassword: 'إخفاء كلمة المرور', showConfirm: 'إظهار تأكيد كلمة المرور', hideConfirm: 'إخفاء تأكيد كلمة المرور',
     sync: 'تفعيل المزامنة السحابية', forgot: 'نسيت كلمة المرور؟',
     hintLogin: 'أدخل اسم المستخدم والرقم السري.',
     hintSetup: '12 حرفًا على الأقل مع حروف وأرقام، أو 16 رقمًا. لا تستخدم رقمًا معروفًا.',
@@ -6706,6 +6828,7 @@ const LOGIN_I18N = {
     passwordSetup: 'New password', passwordTotp: '000000', passwordRecovery: 'Recovery code',
     login: 'Sign in', save: 'Save and open', verify: 'Verify', back: 'Back', switch: 'Switch user',
     cancel: 'Cancel', bio: 'Sign in with fingerprint', recovery: 'Use a recovery code',
+    showPassword: 'Show password', hidePassword: 'Hide password', showConfirm: 'Show password confirmation', hideConfirm: 'Hide password confirmation',
     sync: 'Enable cloud sync', forgot: 'Forgot password?',
     hintLogin: 'Enter your username and password.',
     hintSetup: 'At least 12 characters with letters and numbers, or 16 digits. Do not use a known password.',
@@ -6725,6 +6848,7 @@ const LOGIN_I18N = {
     passwordSetup: 'Nouveau mot de passe', passwordTotp: '000000', passwordRecovery: 'Code de récupération',
     login: 'Se connecter', save: 'Enregistrer et ouvrir', verify: 'Vérifier', back: 'Retour', switch: 'Changer d’utilisateur',
     cancel: 'Annuler', bio: 'Connexion par empreinte', recovery: 'Utiliser un code de récupération',
+    showPassword: 'Afficher le mot de passe', hidePassword: 'Masquer le mot de passe', showConfirm: 'Afficher la confirmation', hideConfirm: 'Masquer la confirmation',
     sync: 'Activer la synchronisation cloud', forgot: 'Mot de passe oublié ?',
     hintLogin: 'Saisissez votre nom d’utilisateur et votre mot de passe.',
     hintSetup: 'Au moins 12 caractères avec lettres et chiffres, ou 16 chiffres. N’utilisez pas un mot de passe connu.',
@@ -6744,6 +6868,7 @@ const LOGIN_I18N = {
     passwordSetup: 'Kata sandi baru', passwordTotp: '000000', passwordRecovery: 'Kode pemulihan',
     login: 'Masuk', save: 'Simpan dan buka', verify: 'Verifikasi', back: 'Kembali', switch: 'Ganti pengguna',
     cancel: 'Batal', bio: 'Masuk dengan sidik jari', recovery: 'Gunakan kode pemulihan',
+    showPassword: 'Tampilkan kata sandi', hidePassword: 'Sembunyikan kata sandi', showConfirm: 'Tampilkan konfirmasi kata sandi', hideConfirm: 'Sembunyikan konfirmasi kata sandi',
     sync: 'Aktifkan sinkronisasi cloud', forgot: 'Lupa kata sandi?',
     hintLogin: 'Masukkan nama pengguna dan kata sandi.',
     hintSetup: 'Minimal 12 karakter dengan huruf dan angka, atau 16 digit. Jangan gunakan kata sandi yang umum.',
@@ -6763,6 +6888,7 @@ const LOGIN_I18N = {
     passwordSetup: 'نیا پاس ورڈ', passwordTotp: '000000', passwordRecovery: 'ریکوری کوڈ',
     login: 'لاگ ان', save: 'محفوظ کریں اور کھولیں', verify: 'تصدیق کریں', back: 'واپس', switch: 'صارف تبدیل کریں',
     cancel: 'منسوخ', bio: 'فنگر پرنٹ سے لاگ ان', recovery: 'ریکوری کوڈ استعمال کریں',
+    showPassword: 'پاس ورڈ دکھائیں', hidePassword: 'پاس ورڈ چھپائیں', showConfirm: 'پاس ورڈ کی تصدیق دکھائیں', hideConfirm: 'پاس ورڈ کی تصدیق چھپائیں',
     sync: 'کلاؤڈ مطابقت پذیری فعال کریں', forgot: 'پاس ورڈ بھول گئے؟',
     hintLogin: 'اپنا صارف نام اور پاس ورڈ درج کریں۔',
     hintSetup: 'کم از کم 12 حروف مع ہندسے، یا 16 ہندسے۔ عام پاس ورڈ استعمال نہ کریں۔',
@@ -6777,53 +6903,58 @@ const LOGIN_I18N = {
 const FORGOT_I18N = {
   ar: {
     title: 'استعادة كلمة المرور',
-    intro: 'أعد تعيين الرقم السري بعد التحقق من الهوية. مدير النظام يستخدم رمز استرداد TOTP أو بيانات حساب المزامنة؛ المستخدم العادي يستخدم بيانات حساب المزامنة.',
+    intro: 'أعد تعيين الرقم السري بعد التحقق من الهوية: برمز TOTP أو حساب المزامنة أو رسالة SMS إلى الهاتف المسجل.',
     username: 'اسم المستخدم', recovery: 'رمز استرداد TOTP (لمدير النظام)',
     note: 'أو استخدم بيانات حساب المزامنة للتحقق. بيانات مدير النظام لا تُرسل إلى السحابة.',
     syncEmail: 'بريد حساب المزامنة', syncPassword: 'كلمة مرور حساب المزامنة',
     newPin: 'الرقم السري الجديد', confirm: 'تأكيد الرقم الجديد',
     submit: 'إعادة تعيين الرقم', cancel: 'إلغاء',
     recoveryPlaceholder: 'XXXXX-XXXXX', newPinPlaceholder: 'الرقم السري الجديد', confirmPlaceholder: 'أعد كتابة الرقم الجديد',
+    phoneNote: 'أو تحقق برسالة SMS إلى رقم الهاتف المسجل في حسابك (اختياري).', phone: 'رقم الهاتف', sendOtp: 'إرسال رمز', otp: 'رمز التحقق المرسل إلى الهاتف', verifyOtp: 'تحقق',
   },
   en: {
     title: 'Reset password',
-    intro: 'Reset your password after verifying your identity. The administrator uses a TOTP recovery code or the sync account; normal users use the sync account.',
+    intro: 'Reset your password after verifying your identity with a TOTP code, the sync account, or an SMS code sent to your registered phone.',
     username: 'Username', recovery: 'TOTP recovery code (administrator)',
     note: 'Or verify with the sync account. Administrator data is never sent to the cloud.',
     syncEmail: 'Sync account email', syncPassword: 'Sync account password',
     newPin: 'New password', confirm: 'Confirm new password',
     submit: 'Reset password', cancel: 'Cancel',
     recoveryPlaceholder: 'XXXXX-XXXXX', newPinPlaceholder: 'New password', confirmPlaceholder: 'Repeat new password',
+    phoneNote: 'Or verify with an SMS code sent to the phone saved in your account (optional).', phone: 'Phone number', sendOtp: 'Send code', otp: 'Verification code sent to your phone', verifyOtp: 'Verify',
   },
   fr: {
     title: 'Réinitialiser le mot de passe',
-    intro: 'Réinitialisez votre mot de passe après vérification de votre identité. L’administrateur utilise un code de récupération TOTP ou le compte de synchronisation ; les utilisateurs normaux utilisent le compte de synchronisation.',
+    intro: 'Réinitialisez votre mot de passe après vérification de votre identité par code TOTP, compte de synchronisation ou code SMS envoyé au téléphone enregistré.',
     username: 'Nom d’utilisateur', recovery: 'Code de récupération TOTP (administrateur)',
     note: 'Ou vérifiez avec le compte de synchronisation. Les données de l’administrateur ne sont jamais envoyées au cloud.',
     syncEmail: 'E-mail du compte de synchronisation', syncPassword: 'Mot de passe du compte de synchronisation',
     newPin: 'Nouveau mot de passe', confirm: 'Confirmer le nouveau mot de passe',
     submit: 'Réinitialiser', cancel: 'Annuler',
     recoveryPlaceholder: 'XXXXX-XXXXX', newPinPlaceholder: 'Nouveau mot de passe', confirmPlaceholder: 'Répétez le nouveau mot de passe',
+    phoneNote: 'Ou vérifiez avec un code SMS envoyé au téléphone enregistré dans votre compte (facultatif).', phone: 'Numéro de téléphone', sendOtp: 'Envoyer le code', otp: 'Code de vérification envoyé au téléphone', verifyOtp: 'Vérifier',
   },
   id: {
     title: 'Atur ulang kata sandi',
-    intro: 'Atur ulang kata sandi setelah memverifikasi identitas. Administrator menggunakan kode pemulihan TOTP atau akun sinkronisasi; pengguna biasa menggunakan akun sinkronisasi.',
+    intro: 'Atur ulang kata sandi setelah memverifikasi identitas dengan kode TOTP, akun sinkronisasi, atau kode SMS ke telepon terdaftar.',
     username: 'Nama pengguna', recovery: 'Kode pemulihan TOTP (administrator)',
     note: 'Atau verifikasi dengan akun sinkronisasi. Data administrator tidak pernah dikirim ke cloud.',
     syncEmail: 'Email akun sinkronisasi', syncPassword: 'Kata sandi akun sinkronisasi',
     newPin: 'Kata sandi baru', confirm: 'Konfirmasi kata sandi baru',
     submit: 'Atur ulang', cancel: 'Batal',
     recoveryPlaceholder: 'XXXXX-XXXXX', newPinPlaceholder: 'Kata sandi baru', confirmPlaceholder: 'Ulangi kata sandi baru',
+    phoneNote: 'Atau verifikasi dengan kode SMS ke telepon yang tersimpan di akun Anda (opsional).', phone: 'Nomor telepon', sendOtp: 'Kirim kode', otp: 'Kode verifikasi yang dikirim ke telepon', verifyOtp: 'Verifikasi',
   },
   ur: {
     title: 'پاس ورڈ دوبارہ ترتیب دیں',
-    intro: 'شناخت کی تصدیق کے بعد اپنا پاس ورڈ دوبارہ ترتیب دیں۔ ایڈمن TOTP ریکوری کوڈ یا سنک اکاؤنٹ استعمال کرتا ہے؛ عام صارف سنک اکاؤنٹ استعمال کرتا ہے۔',
+    intro: 'شناخت کی تصدیق کے بعد پاس ورڈ دوبارہ ترتیب دیں: TOTP کوڈ، سنک اکاؤنٹ، یا رجسٹرڈ فون پر SMS کوڈ کے ذریعے۔',
     username: 'صارف نام', recovery: 'TOTP ریکوری کوڈ (ایڈمن)',
     note: 'یا سنک اکاؤنٹ سے تصدیق کریں۔ ایڈمن کا ڈیٹا کبھی کلاؤڈ پر نہیں بھیجا جاتا۔',
     syncEmail: 'سنک اکاؤنٹ ای میل', syncPassword: 'سنک اکاؤنٹ پاس ورڈ',
     newPin: 'نیا پاس ورڈ', confirm: 'نئے پاس ورڈ کی تصدیق',
     submit: 'دوبارہ ترتیب دیں', cancel: 'منسوخ',
     recoveryPlaceholder: 'XXXXX-XXXXX', newPinPlaceholder: 'نیا پاس ورڈ', confirmPlaceholder: 'نیا پاس ورڈ دوبارہ لکھیں',
+    phoneNote: 'یا اپنے اکاؤنٹ میں محفوظ فون پر بھیجے گئے SMS کوڈ سے تصدیق کریں (اختیاری)۔', phone: 'فون نمبر', sendOtp: 'کوڈ بھیجیں', otp: 'فون پر بھیجا گیا تصدیقی کوڈ', verifyOtp: 'تصدیق کریں',
   },
 };
 const ft = (key) => FORGOT_I18N[loginLang]?.[key] || FORGOT_I18N.ar[key] || key;
@@ -6839,6 +6970,34 @@ function storedLoginLang() {
 
 let loginLang = storedLoginLang();
 const lt = (key) => LOGIN_I18N[loginLang]?.[key] || LOGIN_I18N.ar[key] || key;
+
+function syncLockPasswordEyes() {
+  const pairs = [
+    ['#lockPin', '#lockPinEye', 'showPassword', 'hidePassword'],
+    ['#lockPin2', '#lockPin2Eye', 'showConfirm', 'hideConfirm'],
+  ];
+  pairs.forEach(([inputSelector, eyeSelector, showKey, hideKey]) => {
+    const input = $(inputSelector);
+    const eye = $(eyeSelector);
+    if (!input || !eye) return;
+    const visible = input.type === 'text' && !input.hidden;
+    const totp = inputSelector === '#lockPin' && lockRequest?.mode === 'totp';
+    eye.hidden = Boolean(totp || input.hidden || input.closest('.lock-pass')?.hidden);
+    eye.classList.toggle('on', visible && !totp);
+    eye.setAttribute('aria-pressed', String(visible && !totp));
+    const label = lt(visible ? hideKey : showKey);
+    eye.setAttribute('aria-label', label);
+    eye.title = label;
+  });
+}
+
+function setLockPasswordVisible(inputSelector, visible) {
+  const input = $(inputSelector);
+  if (!input || (inputSelector === '#lockPin' && lockRequest?.mode === 'totp')) return;
+  input.type = visible ? 'text' : 'password';
+  syncLockPasswordEyes();
+  input.focus({ preventScroll: true });
+}
 
 function applyLoginLanguage() {
   const meta = LOGIN_LANGS[loginLang] || LOGIN_LANGS.ar;
@@ -6886,6 +7045,11 @@ function applyLoginLanguage() {
   setText('#forgotTitle', ft('title'));
   setText('#forgotIntro', ft('intro'));
   setLabel('#forgotUsernameLabel', ft('username'), true);
+  setText('#forgotPhoneNote', ft('phoneNote'));
+  setLabel('#forgotPhoneLabel', ft('phone'));
+  setText('#forgotSendOtp', ft('sendOtp'));
+  setLabel('#forgotOtpLabel', ft('otp'));
+  setText('#forgotVerifyOtp', ft('verifyOtp'));
   setLabel('#forgotRecoveryLabel', ft('recovery'));
   setText('#forgotSyncNote', ft('note'));
   setLabel('#forgotSyncEmailLabel', ft('syncEmail'));
@@ -6904,6 +7068,7 @@ function applyLoginLanguage() {
   if (forgotNewPin) forgotNewPin.placeholder = ft('newPinPlaceholder');
   const forgotNewPin2 = $('#forgotNewPin2');
   if (forgotNewPin2) forgotNewPin2.placeholder = ft('confirmPlaceholder');
+  syncLockPasswordEyes();
 }
 
 function resetAppLanguage() {
@@ -7002,13 +7167,19 @@ function renderLockScreen() {
       ? (recovery ? lt('passwordRecovery') : lt('passwordTotp'))
       : isSetup ? lt('passwordSetup') : isAdmin ? lt('passwordAdmin') : lt('password');
     pin.setAttribute('aria-label', isTotp ? lt('passwordTotp') : lt('password'));
+    const wrap = pin.closest('.lock-pass');
+    if (wrap) wrap.hidden = !needsPin;
   }
 
   const confirm = $('#lockPin2');
   if (confirm) {
     confirm.hidden = !isSetup;
     confirm.value = '';
+    confirm.type = 'password';
+    const wrap = confirm.closest('.lock-pass');
+    if (wrap) wrap.hidden = !isSetup;
   }
+  syncLockPasswordEyes();
 
   const hint = $('#lockHint');
   if (hint) {
@@ -7032,7 +7203,10 @@ function renderLockScreen() {
   const unlock = $('#lockUnlock');
   if (unlock) {
     unlock.hidden = !needsPin;
-    unlock.textContent = isSetup ? lt('save') : isTotp ? lt('verify') : lt('login');
+    const unlockText = $('#lockUnlockText');
+    if (unlockText) unlockText.textContent = isSetup ? lt('save') : isTotp ? lt('verify') : lt('login');
+    const arrow = $('#lockUnlockArrow');
+    if (arrow) arrow.hidden = !(isLogin || isAdmin);
   }
 
   const switchButton = $('#lockSwitch');
@@ -7047,8 +7221,9 @@ function renderLockScreen() {
   const syncButton = $('#lockSync');
   if (syncButton) syncButton.hidden = !(isLogin && !user && !adminHasPin() && !sync.session);
 
+  const bioAllowed = isLogin || isAdmin || mode === 'lock' || mode === 'switch';
   const bioUser = (isAdmin || (isLogin && user) || mode === 'lock' || mode === 'switch') ? user : null;
-  refreshLockBio(bioUser, Boolean(bioUser));
+  refreshLockBio(bioUser, bioAllowed);
 
   applyLoginLanguage();
 
@@ -7368,6 +7543,117 @@ function forgotError(message) {
   error.textContent = message || '';
 }
 
+let forgotPhone = { verified: false, target: null, phone: '' };
+
+function forgotPhoneStatus(message, isError = false) {
+  const status = $('#forgotPhoneStatus');
+  if (!status) return;
+  status.hidden = !message;
+  status.textContent = message || '';
+  status.classList.toggle('is-error', Boolean(message && isError));
+}
+
+function clearForgotPhoneVerification() {
+  forgotPhone = { verified: false, target: null, phone: '' };
+  const otp = $('#forgotOtpField');
+  if (otp) otp.hidden = true;
+  forgotPhoneStatus('');
+}
+
+function resetForgotPhone() {
+  clearForgotPhoneVerification();
+  ['#forgotPhone', '#forgotOtp'].forEach((selector) => {
+    const field = $(selector);
+    if (field) field.value = '';
+  });
+}
+
+function forgotUserByName(username) {
+  if (!username) return null;
+  if (isAdminLoginName(username)) return ensureAdminUser();
+  const target = normalizeArabic(username);
+  return usersState.users.find((user) => !isAdminRecord(user) && user.active
+    && normalizeArabic(user.name) === target) || null;
+}
+
+function maskPhone(phone) {
+  const value = normalizePhone(phone);
+  if (value.length < 6) return value;
+  return `${value.slice(0, 4)}••••${value.slice(-3)}`;
+}
+
+async function sendForgotPhoneOtp() {
+  const button = $('#forgotSendOtp');
+  if (button) button.disabled = true;
+  forgotError('');
+  forgotPhoneStatus('');
+  try {
+    const username = $('#forgotUsername')?.value.trim() || '';
+    if (!username) {
+      forgotError('أدخل اسم المستخدم أولًا');
+      return;
+    }
+    const target = forgotUserByName(username);
+    if (!target) {
+      forgotError('لا يوجد حساب محلي بهذا الاسم');
+      return;
+    }
+    if (!target.phone) {
+      forgotError('لا يوجد رقم هاتف مسجل لهذا الحساب — أضفه من إدارة المستخدمين أولًا');
+      return;
+    }
+    const phone = normalizePhone($('#forgotPhone')?.value || '');
+    if (!phoneValid(phone)) {
+      forgotError('أدخل رقم هاتف دوليًا صحيحًا مثل +966501234567');
+      return;
+    }
+    if (phone !== normalizePhone(target.phone)) {
+      forgotError('رقم الهاتف لا يطابق الرقم المسجل لهذا الحساب');
+      return;
+    }
+    forgotPhoneStatus('جارٍ إرسال رمز التحقق...');
+    const sent = await phoneSendOtp(phone);
+    forgotPhone = { verified: false, target, phone: sent.phone };
+    const otpField = $('#forgotOtpField');
+    if (otpField) otpField.hidden = false;
+    forgotPhoneStatus(`تم إرسال رمز التحقق إلى ${maskPhone(sent.phone)}`);
+    setTimeout(() => $('#forgotOtp')?.focus(), 60);
+  } catch (error) {
+    forgotPhoneStatus(error?.message || 'تعذّر إرسال رمز التحقق', true);
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+async function verifyForgotPhoneOtp() {
+  const button = $('#forgotVerifyOtp');
+  if (button) button.disabled = true;
+  forgotError('');
+  try {
+    if (!forgotPhone.target || !forgotPhone.phone) {
+      forgotPhoneStatus('أرسل رمز التحقق أولًا', true);
+      return;
+    }
+    const code = ($('#forgotOtp')?.value || '').trim();
+    if (!/^\d{4,8}$/.test(code)) {
+      forgotPhoneStatus('أدخل رمز التحقق المرسل إلى هاتفك', true);
+      return;
+    }
+    forgotPhoneStatus('جارٍ التحقق...');
+    await phoneVerifyOtp(forgotPhone.phone, code);
+    forgotPhone.verified = true;
+    const otpField = $('#forgotOtpField');
+    if (otpField) otpField.hidden = true;
+    forgotPhoneStatus(`تم التحقق من الهاتف ${maskPhone(forgotPhone.phone)} — أدخل الرقم السري الجديد`);
+    setTimeout(() => $('#forgotNewPin')?.focus(), 60);
+  } catch (error) {
+    forgotPhone.verified = false;
+    forgotPhoneStatus(error?.message || 'رمز التحقق غير صحيح', true);
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
 function openForgotDialog() {
   const dialog = $('#forgotDialog');
   if (!dialog) return;
@@ -7375,6 +7661,7 @@ function openForgotDialog() {
   if (username) username.value = $('#lockUsername')?.value.trim() || '';
   const email = $('#forgotSyncEmail');
   if (email) email.value = sync.session?.email || '';
+  resetForgotPhone();
   ['#forgotRecovery', '#forgotSyncPassword', '#forgotNewPin', '#forgotNewPin2'].forEach((selector) => {
     const field = $(selector);
     if (field) field.value = '';
@@ -7387,6 +7674,7 @@ function openForgotDialog() {
 function closeForgotDialog() {
   const dialog = $('#forgotDialog');
   if (dialog?.open) dialog.close();
+  resetForgotPhone();
 }
 
 function finishForgot(username) {
@@ -7417,9 +7705,12 @@ async function submitForgot(event) {
       forgotError('أدخل اسم المستخدم');
       return;
     }
+    const currentTarget = forgotUserByName(username);
+    const phoneVerified = Boolean(forgotPhone.verified && currentTarget
+      && forgotPhone.target && forgotPhone.target.id === currentTarget.id);
     if (isAdminLoginName(username)) {
       const admin = ensureAdminUser();
-      if (!adminHasPin()) {
+      if (!adminHasPin() && !phoneVerified) {
         forgotError('مدير النظام غير معدّ على هذا الجهاز');
         return;
       }
@@ -7428,8 +7719,8 @@ async function submitForgot(event) {
         forgotError(issue.message);
         return;
       }
-      let verified = false;
-      if (recovery) {
+      let verified = phoneVerified;
+      if (!verified && recovery) {
         if (!admin.totp?.recovery?.length) {
           forgotError('لا توجد رموز استرداد محفوظة لهذا الحساب');
           return;
@@ -7439,7 +7730,7 @@ async function submitForgot(event) {
           forgotError('رمز الاسترداد غير صحيح أو مستخدم سابقًا');
           return;
         }
-      } else if (email && password) {
+      } else if (!verified && email && password) {
         try {
           await syncLogin(email, password);
           verified = true;
@@ -7449,7 +7740,7 @@ async function submitForgot(event) {
         }
       }
       if (!verified) {
-        forgotError('أدخل رمز استرداد TOTP أو بيانات حساب المزامنة للتحقق');
+        forgotError('أدخل رمز استرداد TOTP أو بيانات حساب المزامنة أو تحقق برسالة الهاتف');
         return;
       }
       admin.pinSalt = randomSalt();
@@ -7460,8 +7751,34 @@ async function submitForgot(event) {
       finishForgot(username);
       return;
     }
+    if (phoneVerified && forgotPhone.target) {
+      const issue = userPinIssue(next);
+      if (issue) {
+        forgotError(issue);
+        return;
+      }
+      if (next !== confirm) {
+        forgotError('تأكيد الرقم السري لا يطابق الرقم');
+        return;
+      }
+      const target = forgotPhone.target;
+      const previous = { pinSalt: target.pinSalt, pinHash: target.pinHash, updatedAt: target.updatedAt };
+      target.pinSalt = randomSalt();
+      target.pinHash = await hashPin(next, target.pinSalt);
+      target.updatedAt = new Date().toISOString();
+      saveUsers();
+      try {
+        if (sync.session) await syncUpsert(SUPABASE_USERS_TABLE, [syncUserRow(target)]);
+      } catch (error) {
+        Object.assign(target, previous);
+        saveUsers();
+        throw error;
+      }
+      finishForgot(username);
+      return;
+    }
     if (!email || !password) {
-      forgotError('أدخل بيانات حساب المزامنة للتحقق، أو اطلب من مدير النظام إعادة تعيين رقمك');
+      forgotError('أدخل بيانات حساب المزامنة للتحقق، أو تحقق برسالة الهاتف، أو اطلب من مدير النظام إعادة تعيين رقمك');
       return;
     }
     const issue = userPinIssue(next);
@@ -7550,6 +7867,14 @@ function wireUsers() {
   $('#btnLogoutTop')?.addEventListener('click', logout);
 
   $('#lockUnlock')?.addEventListener('click', submitPin);
+  $('#lockPinEye')?.addEventListener('click', () => {
+    const input = $('#lockPin');
+    setLockPasswordVisible('#lockPin', input?.type === 'password');
+  });
+  $('#lockPin2Eye')?.addEventListener('click', () => {
+    const input = $('#lockPin2');
+    setLockPasswordVisible('#lockPin2', input?.type === 'password');
+  });
   $('#lockBio')?.addEventListener('click', unlockWithBio);
   $('#lockCancel')?.addEventListener('click', cancelLock);
   ['#lockUsername', '#lockPin', '#lockPin2'].forEach((selector) => {
@@ -7592,6 +7917,19 @@ function wireUsers() {
   });
   $('#lockForgot')?.addEventListener('click', openForgotDialog);
   $('#forgotCancel')?.addEventListener('click', closeForgotDialog);
+  $('#forgotSendOtp')?.addEventListener('click', sendForgotPhoneOtp);
+  $('#forgotVerifyOtp')?.addEventListener('click', verifyForgotPhoneOtp);
+  $('#forgotOtp')?.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      verifyForgotPhoneOtp();
+    }
+  });
+  ['#forgotUsername', '#forgotPhone'].forEach((selector) => {
+    $(selector)?.addEventListener('input', () => {
+      if (forgotPhone.target || forgotPhone.verified) clearForgotPhoneVerification();
+    });
+  });
   $('#forgotForm')?.addEventListener('submit', submitForgot);
   $('#forgotDialog')?.addEventListener('click', (event) => {
     if (event.target === event.currentTarget) closeForgotDialog();
@@ -7659,6 +7997,9 @@ function wireUsers() {
       if (avatar) avatar.textContent = userInitials(user.name);
       if (user.id === usersState.currentId) renderUserChip();
     }
+    if (event.target.classList.contains('user-phone')) {
+      user.phone = event.target.value.trim();
+    }
     saveUsers();
     renderUserPick();
   });
@@ -7667,6 +8008,19 @@ function wireUsers() {
     const card = event.target.closest('.user-card');
     const user = card && usersState.users.find((item) => item.id === card.dataset.id);
     if (!user) return;
+
+    if (event.target.classList.contains('user-phone')) {
+      const normalized = normalizePhone(event.target.value);
+      if (normalized && !phoneValid(normalized)) {
+        toast('أدخل رقم هاتف دوليًا صحيحًا مثل +966501234567');
+        event.target.focus();
+        return;
+      }
+      user.phone = normalized;
+      event.target.value = normalized;
+      saveUsers();
+      return;
+    }
 
     if (event.target.classList.contains('user-pin')) {
       if (isAdminRecord(user)) {
