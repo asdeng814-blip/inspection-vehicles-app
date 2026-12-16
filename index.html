@@ -1327,7 +1327,6 @@
 <div class="lock-screen" id="lockScreen" hidden>
   <div class="lock-card">
     <div class="lock-top">
-      <img class="lock-logo" src="./icons/nogr-logo.png" alt="فحص المركبات" width="210" height="101" decoding="async">
       <button class="lock-lang" type="button" id="lockLang" aria-haspopup="listbox" aria-expanded="false" aria-label="اللغة">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.4 2.5 3.6 5.5 3.6 9S14.4 18.5 12 21M12 3C9.6 5.5 8.4 8.5 8.4 12S9.6 18.5 12 21"/></svg>
         <span id="lockLangCode">ع</span>
@@ -1343,8 +1342,9 @@
     <h2 id="lockTitle">تسجيل الدخول</h2>
     <p class="muted" id="lockUser"></p>
     <input id="lockUsername" type="text" maxlength="30" autocomplete="off" placeholder="اسم المستخدم" aria-label="اسم المستخدم">
+    <label class="lock-field-label" for="lockPin" id="lockPinLabel">الرقم السري</label>
     <div class="lock-pass">
-      <input id="lockPin" type="password" maxlength="40" autocomplete="off" placeholder="الرقم السري" aria-label="الرقم السري">
+      <input id="lockPin" type="password" maxlength="40" autocomplete="off" aria-label="الرقم السري">
       <button class="pin-eye lock-eye" type="button" id="lockPinEye" aria-label="إظهار كلمة المرور" aria-pressed="false" title="إظهار كلمة المرور">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/><path class="eye-slash" d="M4 20 20 4"/></svg>
       </button>
@@ -1357,6 +1357,7 @@
     </div>
     <p class="lock-hint" id="lockHint" hidden>12 حرفًا على الأقل مع حروف وأرقام، أو 16 رقمًا. لا تستخدم رقمًا معروفًا.</p>
     <p class="lock-error" id="lockError" role="alert" hidden></p>
+    <button class="lock-link lock-forgot" type="button" id="lockForgot" hidden>نسيت كلمة المرور؟</button>
     <div class="lock-actions">
       <button class="btn primary" type="button" id="lockUnlock">
         <span id="lockUnlockText">تسجيل الدخول</span>
@@ -1370,7 +1371,6 @@
       <span id="lockBioText">الدخول بالبصمة</span>
     </button>
     <div class="lock-links">
-      <button class="lock-link" type="button" id="lockForgot" hidden>نسيت كلمة المرور؟</button>
       <button class="lock-link" type="button" id="lockSync" hidden>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.9-4M4 5v6h6"/><path d="M4 13a8 8 0 0 0 14.9 4M20 19v-6h-6"/></svg>
         <span id="lockSyncText">تفعيل المزامنة السحابية</span>

@@ -7165,10 +7165,15 @@ function renderLockScreen() {
     pin.autocomplete = isTotp ? 'one-time-code' : isSetup ? 'new-password' : 'off';
     pin.placeholder = isTotp
       ? (recovery ? lt('passwordRecovery') : lt('passwordTotp'))
-      : isSetup ? lt('passwordSetup') : isAdmin ? lt('passwordAdmin') : lt('password');
+      : isSetup ? lt('passwordSetup') : '';
     pin.setAttribute('aria-label', isTotp ? lt('passwordTotp') : lt('password'));
     const wrap = pin.closest('.lock-pass');
     if (wrap) wrap.hidden = !needsPin;
+    const pinLabel = $('#lockPinLabel');
+    if (pinLabel) {
+      pinLabel.hidden = !needsPin || isTotp;
+      pinLabel.textContent = isAdmin ? lt('passwordAdmin') : lt('password');
+    }
   }
 
   const confirm = $('#lockPin2');

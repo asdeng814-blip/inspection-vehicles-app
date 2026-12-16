@@ -1197,6 +1197,8 @@ body[data-can-import="0"] .import-steps{display:none}
 .lock-empty{margin:0;font-size:12px;color:#64748b}
 .lock-hint{margin:0;font-size:11.5px;color:#b45309;text-align:center;line-height:1.7}
 .lock-error{margin:0;font-size:12px;color:#b91c1c;font-weight:700}
+.lock-field-label{width:100%;text-align:start;font-size:12px;font-weight:700;color:#475569;padding-inline-start:4px;margin:2px 0 -4px}
+.lock-forgot{width:100%;margin:2px 0 -2px;font-size:13px}
 .lock-links{display:flex;flex-direction:column;gap:6px;width:100%;margin-top:2px}
 .lock-link{
   border:0;background:none;color:#0f766e;font:inherit;font-size:12.5px;font-weight:700;
@@ -1561,12 +1563,11 @@ body[data-can-users="0"] #btnSync {
 .forgot-phone-status{margin:0;font-size:11.5px;font-weight:700;color:#0c6b62}
 .forgot-phone-status.is-error{color:#b91c1c}
 
-/* شاشة الدخول: الشعار واختيار اللغة */
+/* شاشة الدخول: اختيار اللغة */
 .lock-top{
-  position:relative;display:flex;align-items:center;justify-content:center;
-  width:100%;min-height:46px;
+  position:relative;display:flex;align-items:center;
+  width:100%;min-height:32px;margin-bottom:-4px;
 }
-.lock-logo{height:44px;width:auto;max-width:72%;object-fit:contain;display:block}
 .lock-lang{
   position:absolute;inset-inline-start:0;top:50%;transform:translateY(-50%);
   display:inline-flex;align-items:center;gap:4px;padding:6px 8px;
