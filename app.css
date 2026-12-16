@@ -1197,6 +1197,8 @@ body[data-can-import="0"] .import-steps{display:none}
 .lock-empty{margin:0;font-size:12px;color:#64748b}
 .lock-hint{margin:0;font-size:11.5px;color:#b45309;text-align:center;line-height:1.7}
 .lock-error{margin:0;font-size:12px;color:#b91c1c;font-weight:700}
+.lock-field-label{width:100%;text-align:start;font-size:12px;font-weight:700;color:#475569;padding-inline-start:4px;margin:2px 0 -4px}
+.lock-forgot{width:100%;margin:2px 0 -2px;font-size:13px}
 .lock-links{display:flex;flex-direction:column;gap:6px;width:100%;margin-top:2px}
 .lock-link{
   border:0;background:none;color:#0f766e;font:inherit;font-size:12.5px;font-weight:700;
@@ -1211,20 +1213,20 @@ body[data-can-import="0"] .import-steps{display:none}
 .lock-actions .btn svg{width:17px;height:17px;flex:0 0 auto}
 .lock-actions .btn svg[hidden]{display:none}
 .lock-card .btn.primary{
-  background:#F5C227;border-color:#E3B01B;color:#1f2937;
-  box-shadow:0 10px 20px -12px rgba(245,194,39,.95);
+  background:#C89914;border-color:#B28710;color:#241a03;
+  box-shadow:0 10px 20px -12px rgba(200,153,20,.9);
 }
-.lock-card .btn.primary:hover{background:#E9B71F}
-.lock-card .btn.primary:active{background:#DAA817}
-.lock-card .btn.primary:focus-visible{outline:3px solid rgba(245,194,39,.5);outline-offset:2px}
-.lock-card .lock-link{color:#8a6400}
-.lock-card .lock-link:hover{background:#fff8e1}
-.lock-card .lock-lang{border-color:#efd27c;background:#fffbeb;color:#8a6400}
-.lock-card .lock-lang:hover{background:#fff4c7;border-color:#e3b94f}
-.lock-card .lock-lang #lockLangCode{color:#6b4e00}
-.lock-card .lock-eye:hover{background:#fff8e1;color:#8a6400}
-.lock-card .btn.bio{background:#fff8e1;border-color:#efd27c;color:#6b4e00}
-.lock-card .btn.bio:hover{background:#fff4c7;border-color:#e3b94f}
+.lock-card .btn.primary:hover{background:#B88A10}
+.lock-card .btn.primary:active{background:#A77C0D}
+.lock-card .btn.primary:focus-visible{outline:3px solid rgba(200,153,20,.55);outline-offset:2px}
+.lock-card .lock-link{color:#7a5a00}
+.lock-card .lock-link:hover{background:#fdf8e7}
+.lock-card .lock-lang{border-color:#d9bd6a;background:#fdf8e7;color:#7a5a00}
+.lock-card .lock-lang:hover{background:#f7edc8;border-color:#c9a94a}
+.lock-card .lock-lang #lockLangCode{color:#6b4f00}
+.lock-card .lock-eye:hover{background:#fdf8e7;color:#7a5a00}
+.lock-card .btn.bio{background:#fdf8e7;border-color:#d9bd6a;color:#6b4f00}
+.lock-card .btn.bio:hover{background:#f7edc8;border-color:#c9a94a}
 .lock-bio,.btn.bio{width:100%;margin-top:10px;display:flex;align-items:center;justify-content:center;gap:8px;background:#eef7f5;border:1px solid #b9e0d8;color:#0c6b62;font-weight:700}
 .btn.bio[hidden]{display:none}
 .btn.bio svg{width:19px;height:19px}
@@ -1561,12 +1563,11 @@ body[data-can-users="0"] #btnSync {
 .forgot-phone-status{margin:0;font-size:11.5px;font-weight:700;color:#0c6b62}
 .forgot-phone-status.is-error{color:#b91c1c}
 
-/* شاشة الدخول: الشعار واختيار اللغة */
+/* شاشة الدخول: اختيار اللغة */
 .lock-top{
-  position:relative;display:flex;align-items:center;justify-content:center;
-  width:100%;min-height:46px;
+  position:relative;display:flex;align-items:center;
+  width:100%;min-height:32px;margin-bottom:-4px;
 }
-.lock-logo{height:44px;width:auto;max-width:72%;object-fit:contain;display:block}
 .lock-lang{
   position:absolute;inset-inline-start:0;top:50%;transform:translateY(-50%);
   display:inline-flex;align-items:center;gap:4px;padding:6px 8px;
