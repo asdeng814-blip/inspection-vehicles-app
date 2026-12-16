@@ -1210,6 +1210,21 @@ body[data-can-import="0"] .import-steps{display:none}
 .lock-actions .btn{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:8px}
 .lock-actions .btn svg{width:17px;height:17px;flex:0 0 auto}
 .lock-actions .btn svg[hidden]{display:none}
+.lock-card .btn.primary{
+  background:#F5C227;border-color:#E3B01B;color:#1f2937;
+  box-shadow:0 10px 20px -12px rgba(245,194,39,.95);
+}
+.lock-card .btn.primary:hover{background:#E9B71F}
+.lock-card .btn.primary:active{background:#DAA817}
+.lock-card .btn.primary:focus-visible{outline:3px solid rgba(245,194,39,.5);outline-offset:2px}
+.lock-card .lock-link{color:#8a6400}
+.lock-card .lock-link:hover{background:#fff8e1}
+.lock-card .lock-lang{border-color:#efd27c;background:#fffbeb;color:#8a6400}
+.lock-card .lock-lang:hover{background:#fff4c7;border-color:#e3b94f}
+.lock-card .lock-lang #lockLangCode{color:#6b4e00}
+.lock-card .lock-eye:hover{background:#fff8e1;color:#8a6400}
+.lock-card .btn.bio{background:#fff8e1;border-color:#efd27c;color:#6b4e00}
+.lock-card .btn.bio:hover{background:#fff4c7;border-color:#e3b94f}
 .lock-bio,.btn.bio{width:100%;margin-top:10px;display:flex;align-items:center;justify-content:center;gap:8px;background:#eef7f5;border:1px solid #b9e0d8;color:#0c6b62;font-weight:700}
 .btn.bio[hidden]{display:none}
 .btn.bio svg{width:19px;height:19px}
