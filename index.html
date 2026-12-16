@@ -1322,18 +1322,28 @@
         <button type="button" data-lang="ur" role="option">اردو</button>
       </div>
     </div>
-    <span class="lock-icon">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
-    </span>
     <h2 id="lockTitle">تسجيل الدخول</h2>
     <p class="muted" id="lockUser"></p>
     <input id="lockUsername" type="text" maxlength="30" autocomplete="off" placeholder="اسم المستخدم" aria-label="اسم المستخدم">
-    <input id="lockPin" type="password" maxlength="40" autocomplete="off" placeholder="الرقم السري" aria-label="الرقم السري">
-    <input id="lockPin2" type="password" maxlength="40" autocomplete="new-password" placeholder="تأكيد الرقم السري" aria-label="تأكيد الرقم السري" hidden>
+    <div class="lock-pass">
+      <input id="lockPin" type="password" maxlength="40" autocomplete="off" placeholder="الرقم السري" aria-label="الرقم السري">
+      <button class="pin-eye lock-eye" type="button" id="lockPinEye" aria-label="إظهار كلمة المرور" aria-pressed="false" title="إظهار كلمة المرور">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/><path class="eye-slash" d="M4 20 20 4"/></svg>
+      </button>
+    </div>
+    <div class="lock-pass">
+      <input id="lockPin2" type="password" maxlength="40" autocomplete="new-password" placeholder="تأكيد الرقم السري" aria-label="تأكيد الرقم السري" hidden>
+      <button class="pin-eye lock-eye" type="button" id="lockPin2Eye" aria-label="إظهار تأكيد كلمة المرور" aria-pressed="false" title="إظهار تأكيد كلمة المرور">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/><path class="eye-slash" d="M4 20 20 4"/></svg>
+      </button>
+    </div>
     <p class="lock-hint" id="lockHint" hidden>12 حرفًا على الأقل مع حروف وأرقام، أو 16 رقمًا. لا تستخدم رقمًا معروفًا.</p>
     <p class="lock-error" id="lockError" role="alert" hidden></p>
     <div class="lock-actions">
-      <button class="btn primary" type="button" id="lockUnlock">دخول</button>
+      <button class="btn primary" type="button" id="lockUnlock">
+        <span id="lockUnlockText">تسجيل الدخول</span>
+        <svg id="lockUnlockArrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>
+      </button>
       <button class="btn ghost" type="button" id="lockSwitch" hidden>تبديل المستخدم</button>
       <button class="btn ghost" type="button" id="lockCancel" hidden>إلغاء</button>
     </div>

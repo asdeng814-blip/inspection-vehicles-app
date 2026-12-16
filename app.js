@@ -6612,28 +6612,77 @@ async function bioVerify(user) {
   return Boolean(assertion);
 }
 
+async function bioVerifyAny() {
+  const candidates = usersState.users.filter((user) => user.active && bioOn(user));
+  if (!candidates.length) return null;
+  const assertion = await navigator.credentials.get({
+    publicKey: {
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      userVerification: 'required',
+      timeout: 60000,
+    },
+  });
+  if (!assertion) return null;
+  const credentialId = b64urlEncode(assertion.rawId);
+  const byCredential = candidates.find((user) => user.bio.id === credentialId);
+  if (byCredential) return byCredential;
+  const userHandle = assertion.response?.userHandle
+    ? new TextDecoder().decode(assertion.response.userHandle)
+    : '';
+  const handleId = userHandle.startsWith('diesel:') ? userHandle.slice(7) : '';
+  return candidates.find((user) => user.id === handleId) || null;
+}
+
 async function refreshLockBio(user, allow = true) {
   const button = $('#lockBio');
   if (!button) return;
   const request = lockRequest;
-  const show = Boolean(allow && user && bioOn(user) && (await bioCapable()));
+  const capable = Boolean(allow && (await bioCapable()));
   if (lockRequest !== request) return;
-  button.hidden = !show;
-  button.dataset.user = show ? user.id : '';
+  const enrolled = Boolean(user && bioOn(user));
+  button.hidden = !capable;
+  button.dataset.user = enrolled ? user.id : '';
 }
 
 async function unlockWithBio() {
   const request = lockRequest;
-  if (!request || !bioOn(request.user)) return;
+  if (!request) return;
+  let user = request.user;
+  if (user && !bioOn(user)) {
+    toast('البصمة غير مفعّلة لهذا الحساب — سجّل الدخول بالرقم السري ثم فعّلها من حسابك');
+    return;
+  }
+  if (!user) {
+    const typed = $('#lockUsername')?.value.trim() || '';
+    if (typed) {
+      const named = usersState.users.find((item) => item.active && bioOn(item)
+        && normalizeArabic(item.name) === normalizeArabic(typed));
+      const admin = isAdminLoginName(typed) ? ensureAdminUser() : null;
+      user = named || (admin && bioOn(admin) ? admin : null);
+    }
+  }
+  if (!user && !usersState.users.some((item) => item.active && bioOn(item))) {
+    toast('لا توجد بصمة مسجلة على هذا الجهاز — سجّل الدخول بالرقم السري ثم فعّل البصمة من حسابك');
+    return;
+  }
   const button = $('#lockBio');
   if (button) button.disabled = true;
   try {
-    if (await bioVerify(request.user)) {
-      if (request.mode === 'bio') completeUnlock(request);
-      else if (isAdminRecord(request.user) && request.user.totp?.secret) {
-        openGate('totp', { user: request.user, message: 'أدخل رمز المصادقة لإكمال الدخول' });
-      } else await startSession(request.user);
+    let verified = false;
+    if (user) {
+      verified = await bioVerify(user);
+    } else {
+      user = await bioVerifyAny();
+      verified = Boolean(user);
     }
+    if (!verified || !user) {
+      toast('لم يتم التعرف على البصمة المسجلة — استخدم الرقم السري');
+      return;
+    }
+    if (request.mode === 'bio') completeUnlock(request);
+    else if (isAdminRecord(user) && user.totp?.secret) {
+      openGate('totp', { user, message: 'أدخل رمز المصادقة لإكمال الدخول' });
+    } else await startSession(user);
   } catch (error) {
     toast(error && error.name === 'NotAllowedError'
       ? 'لم يتم التحقق من البصمة — يمكنك استخدام الرقم السري'
@@ -6685,8 +6734,9 @@ const LOGIN_I18N = {
     labelTotp: 'أدخل الرمز المكوّن من 6 أرقام من تطبيق المصادقة', labelRecovery: 'أدخل أحد رموز الاسترداد المحفوظة',
     username: 'اسم المستخدم', password: 'الرقم السري', passwordAdmin: 'الرقم السري الإداري',
     passwordSetup: 'الرقم السري الجديد', passwordTotp: '000000', passwordRecovery: 'رمز الاسترداد',
-    login: 'دخول', save: 'حفظ وفتح', verify: 'تحقق', back: 'رجوع', switch: 'تبديل المستخدم',
+    login: 'تسجيل الدخول', save: 'حفظ وفتح', verify: 'تحقق', back: 'رجوع', switch: 'تبديل المستخدم',
     cancel: 'إلغاء', bio: 'الدخول بالبصمة', recovery: 'استخدام رمز استرداد',
+    showPassword: 'إظهار كلمة المرور', hidePassword: 'إخفاء كلمة المرور', showConfirm: 'إظهار تأكيد كلمة المرور', hideConfirm: 'إخفاء تأكيد كلمة المرور',
     sync: 'تفعيل المزامنة السحابية', forgot: 'نسيت كلمة المرور؟',
     hintLogin: 'أدخل اسم المستخدم والرقم السري.',
     hintSetup: '12 حرفًا على الأقل مع حروف وأرقام، أو 16 رقمًا. لا تستخدم رقمًا معروفًا.',
@@ -6706,6 +6756,7 @@ const LOGIN_I18N = {
     passwordSetup: 'New password', passwordTotp: '000000', passwordRecovery: 'Recovery code',
     login: 'Sign in', save: 'Save and open', verify: 'Verify', back: 'Back', switch: 'Switch user',
     cancel: 'Cancel', bio: 'Sign in with fingerprint', recovery: 'Use a recovery code',
+    showPassword: 'Show password', hidePassword: 'Hide password', showConfirm: 'Show password confirmation', hideConfirm: 'Hide password confirmation',
     sync: 'Enable cloud sync', forgot: 'Forgot password?',
     hintLogin: 'Enter your username and password.',
     hintSetup: 'At least 12 characters with letters and numbers, or 16 digits. Do not use a known password.',
@@ -6725,6 +6776,7 @@ const LOGIN_I18N = {
     passwordSetup: 'Nouveau mot de passe', passwordTotp: '000000', passwordRecovery: 'Code de récupération',
     login: 'Se connecter', save: 'Enregistrer et ouvrir', verify: 'Vérifier', back: 'Retour', switch: 'Changer d’utilisateur',
     cancel: 'Annuler', bio: 'Connexion par empreinte', recovery: 'Utiliser un code de récupération',
+    showPassword: 'Afficher le mot de passe', hidePassword: 'Masquer le mot de passe', showConfirm: 'Afficher la confirmation', hideConfirm: 'Masquer la confirmation',
     sync: 'Activer la synchronisation cloud', forgot: 'Mot de passe oublié ?',
     hintLogin: 'Saisissez votre nom d’utilisateur et votre mot de passe.',
     hintSetup: 'Au moins 12 caractères avec lettres et chiffres, ou 16 chiffres. N’utilisez pas un mot de passe connu.',
@@ -6744,6 +6796,7 @@ const LOGIN_I18N = {
     passwordSetup: 'Kata sandi baru', passwordTotp: '000000', passwordRecovery: 'Kode pemulihan',
     login: 'Masuk', save: 'Simpan dan buka', verify: 'Verifikasi', back: 'Kembali', switch: 'Ganti pengguna',
     cancel: 'Batal', bio: 'Masuk dengan sidik jari', recovery: 'Gunakan kode pemulihan',
+    showPassword: 'Tampilkan kata sandi', hidePassword: 'Sembunyikan kata sandi', showConfirm: 'Tampilkan konfirmasi kata sandi', hideConfirm: 'Sembunyikan konfirmasi kata sandi',
     sync: 'Aktifkan sinkronisasi cloud', forgot: 'Lupa kata sandi?',
     hintLogin: 'Masukkan nama pengguna dan kata sandi.',
     hintSetup: 'Minimal 12 karakter dengan huruf dan angka, atau 16 digit. Jangan gunakan kata sandi yang umum.',
@@ -6763,6 +6816,7 @@ const LOGIN_I18N = {
     passwordSetup: 'نیا پاس ورڈ', passwordTotp: '000000', passwordRecovery: 'ریکوری کوڈ',
     login: 'لاگ ان', save: 'محفوظ کریں اور کھولیں', verify: 'تصدیق کریں', back: 'واپس', switch: 'صارف تبدیل کریں',
     cancel: 'منسوخ', bio: 'فنگر پرنٹ سے لاگ ان', recovery: 'ریکوری کوڈ استعمال کریں',
+    showPassword: 'پاس ورڈ دکھائیں', hidePassword: 'پاس ورڈ چھپائیں', showConfirm: 'پاس ورڈ کی تصدیق دکھائیں', hideConfirm: 'پاس ورڈ کی تصدیق چھپائیں',
     sync: 'کلاؤڈ مطابقت پذیری فعال کریں', forgot: 'پاس ورڈ بھول گئے؟',
     hintLogin: 'اپنا صارف نام اور پاس ورڈ درج کریں۔',
     hintSetup: 'کم از کم 12 حروف مع ہندسے، یا 16 ہندسے۔ عام پاس ورڈ استعمال نہ کریں۔',
@@ -6840,6 +6894,34 @@ function storedLoginLang() {
 let loginLang = storedLoginLang();
 const lt = (key) => LOGIN_I18N[loginLang]?.[key] || LOGIN_I18N.ar[key] || key;
 
+function syncLockPasswordEyes() {
+  const pairs = [
+    ['#lockPin', '#lockPinEye', 'showPassword', 'hidePassword'],
+    ['#lockPin2', '#lockPin2Eye', 'showConfirm', 'hideConfirm'],
+  ];
+  pairs.forEach(([inputSelector, eyeSelector, showKey, hideKey]) => {
+    const input = $(inputSelector);
+    const eye = $(eyeSelector);
+    if (!input || !eye) return;
+    const visible = input.type === 'text' && !input.hidden;
+    const totp = inputSelector === '#lockPin' && lockRequest?.mode === 'totp';
+    eye.hidden = Boolean(totp || input.hidden || input.closest('.lock-pass')?.hidden);
+    eye.classList.toggle('on', visible && !totp);
+    eye.setAttribute('aria-pressed', String(visible && !totp));
+    const label = lt(visible ? hideKey : showKey);
+    eye.setAttribute('aria-label', label);
+    eye.title = label;
+  });
+}
+
+function setLockPasswordVisible(inputSelector, visible) {
+  const input = $(inputSelector);
+  if (!input || (inputSelector === '#lockPin' && lockRequest?.mode === 'totp')) return;
+  input.type = visible ? 'text' : 'password';
+  syncLockPasswordEyes();
+  input.focus({ preventScroll: true });
+}
+
 function applyLoginLanguage() {
   const meta = LOGIN_LANGS[loginLang] || LOGIN_LANGS.ar;
   document.documentElement.lang = loginLang;
@@ -6904,6 +6986,7 @@ function applyLoginLanguage() {
   if (forgotNewPin) forgotNewPin.placeholder = ft('newPinPlaceholder');
   const forgotNewPin2 = $('#forgotNewPin2');
   if (forgotNewPin2) forgotNewPin2.placeholder = ft('confirmPlaceholder');
+  syncLockPasswordEyes();
 }
 
 function resetAppLanguage() {
@@ -7002,13 +7085,19 @@ function renderLockScreen() {
       ? (recovery ? lt('passwordRecovery') : lt('passwordTotp'))
       : isSetup ? lt('passwordSetup') : isAdmin ? lt('passwordAdmin') : lt('password');
     pin.setAttribute('aria-label', isTotp ? lt('passwordTotp') : lt('password'));
+    const wrap = pin.closest('.lock-pass');
+    if (wrap) wrap.hidden = !needsPin;
   }
 
   const confirm = $('#lockPin2');
   if (confirm) {
     confirm.hidden = !isSetup;
     confirm.value = '';
+    confirm.type = 'password';
+    const wrap = confirm.closest('.lock-pass');
+    if (wrap) wrap.hidden = !isSetup;
   }
+  syncLockPasswordEyes();
 
   const hint = $('#lockHint');
   if (hint) {
@@ -7032,7 +7121,10 @@ function renderLockScreen() {
   const unlock = $('#lockUnlock');
   if (unlock) {
     unlock.hidden = !needsPin;
-    unlock.textContent = isSetup ? lt('save') : isTotp ? lt('verify') : lt('login');
+    const unlockText = $('#lockUnlockText');
+    if (unlockText) unlockText.textContent = isSetup ? lt('save') : isTotp ? lt('verify') : lt('login');
+    const arrow = $('#lockUnlockArrow');
+    if (arrow) arrow.hidden = !(isLogin || isAdmin);
   }
 
   const switchButton = $('#lockSwitch');
@@ -7047,8 +7139,9 @@ function renderLockScreen() {
   const syncButton = $('#lockSync');
   if (syncButton) syncButton.hidden = !(isLogin && !user && !adminHasPin() && !sync.session);
 
+  const bioAllowed = isLogin || isAdmin || mode === 'lock' || mode === 'switch';
   const bioUser = (isAdmin || (isLogin && user) || mode === 'lock' || mode === 'switch') ? user : null;
-  refreshLockBio(bioUser, Boolean(bioUser));
+  refreshLockBio(bioUser, bioAllowed);
 
   applyLoginLanguage();
 
@@ -7550,6 +7643,14 @@ function wireUsers() {
   $('#btnLogoutTop')?.addEventListener('click', logout);
 
   $('#lockUnlock')?.addEventListener('click', submitPin);
+  $('#lockPinEye')?.addEventListener('click', () => {
+    const input = $('#lockPin');
+    setLockPasswordVisible('#lockPin', input?.type === 'password');
+  });
+  $('#lockPin2Eye')?.addEventListener('click', () => {
+    const input = $('#lockPin2');
+    setLockPasswordVisible('#lockPin2', input?.type === 'password');
+  });
   $('#lockBio')?.addEventListener('click', unlockWithBio);
   $('#lockCancel')?.addEventListener('click', cancelLock);
   ['#lockUsername', '#lockPin', '#lockPin2'].forEach((selector) => {

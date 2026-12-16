@@ -1157,11 +1157,6 @@ body[data-can-import="0"] .import-steps{display:none}
   display:flex;flex-direction:column;align-items:center;gap:10px;
   max-height:92dvh;overflow-y:auto;
 }
-.lock-icon{
-  display:grid;place-items:center;width:52px;height:52px;border-radius:50%;
-  background:#e7f6f3;color:#0f766e;
-}
-.lock-icon svg{width:24px;height:24px}
 .lock-card h2{font-size:17px;margin:0}
 .lock-card p{margin:0;font-size:12.5px}
 .lock-card input{
@@ -1169,6 +1164,17 @@ body[data-can-import="0"] .import-steps{display:none}
   font:inherit;font-size:17px;text-align:center;letter-spacing:.4em;
 }
 .lock-card input#lockName{font-size:15px;letter-spacing:normal;text-align:start}
+.lock-pass{position:relative;width:100%}
+.lock-pass[hidden]{display:none}
+.lock-pass input{padding-inline-end:44px}
+.lock-eye{
+  position:absolute;inset-inline-end:7px;top:50%;transform:translateY(-50%);
+  width:32px;height:32px;border:0;border-radius:9px;background:transparent;
+  color:#64748b;cursor:pointer;display:grid;place-items:center;padding:0;
+}
+.lock-eye:hover{background:#f1f5f9;color:#0f766e}
+.lock-eye svg{width:19px;height:19px}
+.lock-eye[hidden]{display:none}
 .lock-users{display:flex;flex-direction:column;gap:7px;width:100%;max-height:38vh;overflow-y:auto}
 .lock-user{
   display:flex;align-items:center;gap:9px;width:100%;padding:8px 10px;border:1px solid var(--line);
@@ -1196,7 +1202,9 @@ body[data-can-import="0"] .import-steps{display:none}
 .lock-link.admin:hover{background:#eef2f6}
 .lock-link.admin svg{width:16px;height:16px;color:#0f766e}
 .lock-actions{display:flex;gap:8px;width:100%}
-.lock-actions .btn{flex:1}
+.lock-actions .btn{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+.lock-actions .btn svg{width:17px;height:17px;flex:0 0 auto}
+.lock-actions .btn svg[hidden]{display:none}
 .lock-bio,.btn.bio{width:100%;margin-top:10px;display:flex;align-items:center;justify-content:center;gap:8px;background:#eef7f5;border:1px solid #b9e0d8;color:#0c6b62;font-weight:700}
 .btn.bio[hidden]{display:none}
 .btn.bio svg{width:19px;height:19px}
