@@ -30,7 +30,7 @@ cd /workspace/project && python3 -m http.server 12000 --bind 0.0.0.0 &
 - `settings` في localStorage بمفتاح `diesel.settings.v2` (ترحيل تلقائي من `v1`) ويحمل `categories` و`currency` و`price` و`workers` (أسماء «القائم بالمهام»).
 
 ## التبويبات
-الترتيب في `.modulenav` (من اليمين لليسار): المركبات ← جولة الحافلة ← جرد الديزل ← بيان الحافلات ← متابعة الغسيل. الواجهة الافتراضية عند أول فتح «المركبات»، وبعدها يُستعاد آخر تبويب من `localStorage['diesel.view']` (`setView(localStorage.getItem('diesel.view') || 'fleet')`). لاحظ أن `diesel.view` مفتاح واجهة فقط وليس جزءًا من `diesel.settings.v2`.
+الترتيب في `.modulenav` (من اليمين لليسار): المركبات ← جولة الحافلة ← جرد الديزل ← بيان الحافلات ← متابعة الغسيل. خلفية الشريط `#EDCD6F`، ونص التبويب غير المحدد `#1F2933` على خلفية شفافة، والمحدد يبقى أبيض بنصه وظله وحوافه الحالية. حجم خط التبويبات 16px (14.5px عند ≤760px و13.5px عند ≤430px) بوزن 700، مع التفاف الاسم في سطرين كحد أقصى. الواجهة الافتراضية عند أول فتح «المركبات»، وبعدها يُستعاد آخر تبويب من `localStorage['diesel.view']` (`setView(localStorage.getItem('diesel.view') || 'fleet')`). لاحظ أن `diesel.view` مفتاح واجهة فقط وليس جزءًا من `diesel.settings.v2`.
 
 ## جولة الحافلة
 ثلاث خطوات: «الحافلة والديزل» (اللوحة، السائق، الوقت + اللترات، السعر، العداد، صورة العداد، الملاحظات) ← «الفحص» الخارجي (20 بندًا، صورة لكل ضرر) ← «المراجعة» والحفظ. وقت الجولة تلقائي: `#visitDate` يتحدّث كل 30 ثانية ما لم يعدّله المستخدم (`visit.dateManual`)، وعند الحفظ يُسجَّل وقت الحفظ نفسه إلا إذا عُدّل يدويًا. المعرّفات: `#visitStep1..3`، أزرار `#visitNext1/2`، `#visitBack2/3`، `#visitSave`؛ `setVisitStep` يعمل على 1..3.
@@ -156,7 +156,7 @@ cd /workspace/project && python3 -m http.server 12000 --bind 0.0.0.0 &
 
 ## الشعار
 - الشعار ثابت: `<img id="brandLogo" src="icons/nogr-logo.png">` داخل `.logo.has-img` في الترويسة (ملف العلامة بخلفية شفافة مقصوصة، 210×101، ارتفاع 44px على الكمبيوتر و36px تحت 400px). لا يوجد أي تعديل للشعار من داخل التطبيق، ولا يُقرأ أي مفتاح شعار من التخزين. لا يظهر الشعار داخل بطاقة الدخول؛ اقتصر أعلى البطاقة على زر اللغة.
-- أيقونات التثبيت (`icons/icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`) مولَّدة من نفس الشعار على خلفية بيضاء (الشعار 78% من الضلع الأطول، و55% للـ maskable)، و`sw.js` (VERSION=`v62`) يخزّن `icons/nogr-logo.png` ضمن SHELL ليعمل الشعار دون إنترنت.
+- أيقونات التثبيت (`icons/icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`) مولَّدة من نفس الشعار على خلفية بيضاء (الشعار 78% من الضلع الأطول، و55% للـ maskable)، و`sw.js` (VERSION=`v63`) يخزّن `icons/nogr-logo.png` ضمن SHELL ليعمل الشعار دون إنترنت.
 
 ## PWA والتثبيت
 - `manifest.webmanifest`: `display: standalone`، `dir: rtl`، `start_url: ./`، اختصارات تفتح تبويبًا مباشرة عبر `?view=fleet|visit|diesel|buses` (يقرأها `init` قبل `setView`).
