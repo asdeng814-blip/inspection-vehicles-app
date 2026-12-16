@@ -1082,10 +1082,28 @@
 <dialog id="forgotDialog" class="modal sync-dialog" aria-labelledby="forgotTitle">
   <form id="forgotForm" novalidate>
     <h2 id="forgotTitle">استعادة كلمة المرور</h2>
-    <p class="muted" id="forgotIntro">أعد تعيين الرقم السري بعد التحقق من الهوية. مدير النظام يستخدم رمز استرداد TOTP أو بيانات حساب المزامنة؛ المستخدم العادي يستخدم بيانات حساب المزامنة.</p>
+    <p class="muted" id="forgotIntro">أعد تعيين الرقم السري بعد التحقق من الهوية: برمز TOTP أو حساب المزامنة أو رسالة SMS إلى الهاتف المسجل.</p>
     <div class="field">
       <label for="forgotUsername" id="forgotUsernameLabel">اسم المستخدم <span class="req">*</span></label>
       <input id="forgotUsername" type="text" maxlength="30" autocomplete="off" placeholder="اسم المستخدم">
+    </div>
+    <div class="forgot-phone" id="forgotPhoneBox">
+      <p class="sync-note" id="forgotPhoneNote">أو تحقق برسالة SMS إلى رقم الهاتف المسجل في حسابك (اختياري).</p>
+      <div class="field">
+        <label for="forgotPhone" id="forgotPhoneLabel">رقم الهاتف</label>
+        <div class="forgot-phone-line">
+          <input id="forgotPhone" type="tel" maxlength="20" autocomplete="tel" dir="ltr" inputmode="tel" placeholder="+966501234567">
+          <button class="btn ghost sm" type="button" id="forgotSendOtp">إرسال رمز</button>
+        </div>
+      </div>
+      <div class="field" id="forgotOtpField" hidden>
+        <label for="forgotOtp" id="forgotOtpLabel">رمز التحقق المرسل إلى الهاتف</label>
+        <div class="forgot-phone-line">
+          <input id="forgotOtp" type="text" maxlength="6" autocomplete="one-time-code" inputmode="numeric" dir="ltr" placeholder="000000">
+          <button class="btn ghost sm" type="button" id="forgotVerifyOtp">تحقق</button>
+        </div>
+      </div>
+      <p class="forgot-phone-status" id="forgotPhoneStatus" role="status" hidden></p>
     </div>
     <div class="field">
       <label for="forgotRecovery" id="forgotRecoveryLabel">رمز استرداد TOTP (لمدير النظام)</label>
