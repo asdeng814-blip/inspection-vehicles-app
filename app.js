@@ -1377,6 +1377,7 @@ const ITEM_STATUS = {
 
 const MAX_INSPECTION_PHOTOS = 6;
 const inspectionDraft = { status: {}, notes: {}, photos: {}, openKey: null };
+let partStatusChanged = false;
 
 function fillLocationOptions() {
   const list = $('#inspectionLocationList');
@@ -1402,6 +1403,9 @@ function resetInspectionDraft(record) {
     const photos = record?.itemPhotos?.[item.key];
     if (photos?.length) inspectionDraft.photos[item.key] = photos.map((photo) => ({ ...photo }));
   });
+  const flagged = INSPECTION_ITEMS.filter((item) => inspectionDraft.status[item.key] !== 'ok');
+  const withNote = flagged.find((item) => inspectionDraft.notes[item.key]);
+  inspectionDraft.openKey = (withNote || flagged[0])?.key || null;
 }
 
 function inspectionItemNotes() {
@@ -3426,6 +3430,8 @@ function wireEvents() {
     if (!event.target.name?.startsWith('part-')) return;
     const value = event.target.value;
     if (!ITEM_STATUS[value]) return;
+    partStatusChanged = true;
+    setTimeout(() => { partStatusChanged = false; }, 0);
     inspectionDraft.status[key] = value;
     if (value === 'ok') {
       delete inspectionDraft.notes[key];
@@ -3455,6 +3461,7 @@ function wireEvents() {
     }
     const label = event.target.closest('.segmented label');
     if (!label) return;
+    if (partStatusChanged) return;
     const value = label.querySelector('input')?.value;
     if (!value || value === 'ok' || inspectionDraft.status[key] !== value) return;
     inspectionDraft.openKey = inspectionDraft.openKey === key ? null : key;
