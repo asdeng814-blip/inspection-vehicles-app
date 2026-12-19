@@ -1955,7 +1955,7 @@ function renderInspectionsAll() {
       const status = ITEM_STATUS[value] || ITEM_STATUS.ok;
       const flagged = focus && focus !== 'ok' && value === focus;
       const hit = flagged || itemFocus === item.key ? ' hit' : '';
-      return `<td class="num${hit}" data-label="${item.label}"><span class="st ${status.cls}">${status.label}</span></td>`;
+      return `<td class="num cell-status${hit}" data-label="${item.label}" data-act="iedit" data-id="${record.id}" data-item="${item.key}" title="تعديل البيان — ${item.label}"><span class="st ${status.cls}">${status.label}</span></td>`;
     }).join('');
 
     return `
@@ -3490,7 +3490,15 @@ function wireEvents() {
         return;
       }
       setInspEditing(record);
-      $('#inspectionForm').closest('.card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const itemKey = button.dataset.item;
+      if (itemKey && inspectionDraft.status[itemKey] !== 'ok') {
+        inspectionDraft.openKey = itemKey;
+        buildPartsGrid();
+      }
+      const target = itemKey
+        ? $(`#partsGrid .part[data-key="${itemKey}"]`)
+        : $('#inspectionForm').closest('.card');
+      target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       $('#inspPlate').focus({ preventScroll: true });
     } else if (button.dataset.act === 'idelete') {
       if (!can('delete')) {
