@@ -131,14 +131,244 @@ function locationHref(value) {
   return coords ? `https://www.google.com/maps?q=${coords.lat},${coords.lng}` : '';
 }
 
-function locationCell(value, at) {
+function locationCell(value, at, plate = '') {
   const text = String(value || '').trim();
   if (!text) return '<span class="no-photos">—</span>';
+  const coords = locationCoords(text);
   const href = state.settings.location?.maps !== false ? locationHref(text) : '';
   const title = at ? ` title="آخر تحديث: ${esc(formatDateTime(at))}"` : '';
-  return href
-    ? `<a class="loc-link" href="${href}" target="_blank" rel="noopener" dir="ltr"${title}>${esc(text)}</a>`
+  const valueHtml = coords
+    ? `<a class="loc-link" href="${href || '#'}" data-loc-open="${esc(text)}" data-loc-plate="${esc(plate)}" aria-haspopup="dialog" target="_blank" rel="noopener" dir="ltr"${title}>${esc(text)}</a>`
     : `<span dir="ltr"${title}>${esc(text)}</span>`;
+  if (!coords) return valueHtml;
+  return `<span class="loc-cell">${valueHtml}<span class="loc-actions">
+    <button class="loc-btn" type="button" data-loc-copy="${esc(text)}" title="نسخ الإحداثيات" aria-label="نسخ الإحداثيات">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+    </button>
+    <button class="loc-btn" type="button" data-loc-share="${esc(text)}" data-loc-plate="${esc(plate)}" title="مشاركة الموقع" aria-label="مشاركة الموقع">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="m8.2 10.8 7.6-4.4M8.2 13.2l7.6 4.4"/></svg>
+    </button>
+  </span></span>`;
+}
+
+async function copyPlainText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {}
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', '');
+  area.style.cssText = 'position:fixed;top:-1000px;opacity:0';
+  document.body.appendChild(area);
+  area.select();
+  let copied = false;
+  try {
+    copied = document.execCommand('copy');
+  } catch {}
+  area.remove();
+  return copied;
+}
+
+async function copyLocation(value) {
+  const copied = await copyPlainText(String(value || '').trim());
+  toast(copied ? 'تم نسخ الإحداثيات' : 'تعذر نسخ الإحداثيات');
+}
+
+function locationSharePayload(value, plate = '') {
+  const coordsText = String(value || '').trim();
+  const coords = locationCoords(coordsText);
+  const href = coords ? locationHref(coordsText) : '';
+  const label = plate ? `موقع الحافلة ${plate}` : 'الموقع الحالي';
+  const text = `${label}: ${coordsText}`;
+  const message = href ? `${text}\n${href}` : text;
+  return { coordsText, coords, href, label, text, message };
+}
+
+function openLocationShare(value, plate = '') {
+  const data = locationSharePayload(value, plate);
+  if (!data.coordsText) return;
+  const dialog = $('#locationShareDialog');
+  if (!dialog) {
+    copyLocation(data.coordsText);
+    return;
+  }
+  $('#locShareTitle').textContent = plate || 'الموقع الحالي';
+  $('#locShareCoords').textContent = data.coordsText;
+  $('#locShareMapBadge').textContent = plate || 'الموقع';
+  const previewLink = $('#locSharePreviewLink');
+  previewLink.href = data.href || '#';
+  previewLink.hidden = !data.href;
+  const maps = $('#locShareMaps');
+  maps.href = data.href || '#';
+  maps.hidden = !data.href;
+  $('#locShareGmail').href = `https://mail.google.com/mail/?view=cm&fs=1&su=${encodeURIComponent(data.label)}&body=${encodeURIComponent(data.message)}`;
+  $('#locShareWhatsapp').href = `https://wa.me/?text=${encodeURIComponent(data.message)}`;
+  dialog.dataset.locShareHref = data.href;
+  dialog.dataset.locShareText = data.text;
+  dialog.dataset.locShareMessage = data.message;
+  dialog.dataset.locShareLabel = data.label;
+  $('#locShareNative').hidden = !navigator.share;
+  $('#locShareNote').textContent = data.href
+    ? 'رابط خرائط Google — شاركه عبر التطبيق المناسب.'
+    : 'لا توجد إحداثيات، سيُشارك وصف الموقع كنص.';
+  if (dialog.open) dialog.close();
+  dialog.showModal();
+}
+
+async function shareLocation(value, plate = '') {
+  openLocationShare(value, plate);
+}
+
+let sharedPublicLocations = [];
+
+function base64UrlFromBytes(bytes) {
+  let binary = '';
+  bytes.forEach((byte) => { binary += String.fromCharCode(byte); });
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function bytesFromBase64Url(code) {
+  const base64 = String(code || '').replace(/-/g, '+').replace(/_/g, '/');
+  const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+  const binary = atob(padded);
+  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+}
+
+function parsePublicLocationRows(rows) {
+  if (!Array.isArray(rows)) return null;
+  return rows.map((row) => {
+    if (!Array.isArray(row) || row.length < 3) return null;
+    const lat = Number(row[1]);
+    const lng = Number(row[2]);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+    return { plate: String(row[0] || ''), lat, lng, at: String(row[3] || '') };
+  }).filter(Boolean);
+}
+
+async function encodePublicLocations(rows) {
+  const json = JSON.stringify(rows);
+  const plain = `j${base64UrlFromBytes(new TextEncoder().encode(json))}`;
+  if (plain.length <= 4000 || typeof CompressionStream !== 'function') return plain;
+  try {
+    const stream = new Blob([json]).stream().pipeThrough(new CompressionStream('gzip'));
+    const buffer = await new Response(stream).arrayBuffer();
+    return `g${base64UrlFromBytes(new Uint8Array(buffer))}`;
+  } catch {
+    return plain;
+  }
+}
+
+async function decodePublicLocations(code) {
+  try {
+    const value = String(code || '');
+    if (!value) return null;
+    const kind = value[0];
+    const payload = kind === 'g' || kind === 'j' ? value.slice(1) : value;
+    let json;
+    if (kind === 'g') {
+      if (typeof DecompressionStream !== 'function') return null;
+      const stream = new Blob([bytesFromBase64Url(payload)]).stream().pipeThrough(new DecompressionStream('gzip'));
+      json = await new Response(stream).text();
+    } else {
+      json = new TextDecoder().decode(bytesFromBase64Url(payload));
+    }
+    return parsePublicLocationRows(JSON.parse(json));
+  } catch {
+    return null;
+  }
+}
+
+function publicLocationRows() {
+  return state.vehicles
+    .filter((vehicle) => locationCoords(vehicle.currentLocation))
+    .map((vehicle) => {
+      const coords = locationCoords(vehicle.currentLocation);
+      return [vehicle.plate || '', coords.lat, coords.lng, vehicle.currentLocationAt || ''];
+    });
+}
+
+async function publicLocationsLink() {
+  const rows = publicLocationRows();
+  if (!rows.length) return '';
+  const url = new URL(location.href);
+  url.search = '';
+  url.hash = '';
+  url.searchParams.set('loc', await encodePublicLocations(rows));
+  return url.href;
+}
+
+async function refreshPublicLocationLink() {
+  const input = $('#locPublicLink');
+  if (!input) return;
+  let link = '';
+  try {
+    link = await publicLocationsLink();
+  } catch {}
+  input.value = link;
+  input.placeholder = link ? '' : 'لا توجد إحداثيات محفوظة بعد';
+  const copy = $('#locCopyPublic');
+  const share = $('#locSharePublic');
+  if (copy) copy.disabled = !link;
+  if (share) share.disabled = !link;
+}
+
+async function shareLink(link, title) {
+  if (!link) return;
+  if (navigator.share) {
+    try {
+      await navigator.share({ title, url: link });
+      return;
+    } catch (error) {
+      if (error?.name === 'AbortError') return;
+    }
+  }
+  const copied = await copyPlainText(link);
+  toast(copied ? 'تم نسخ الرابط' : 'تعذر نسخ الرابط');
+}
+
+async function copyPublicLocationLink() {
+  const link = $('#locPublicLink')?.value || '';
+  if (!link) return;
+  const copied = await copyPlainText(link);
+  toast(copied ? 'تم نسخ الرابط العام' : 'تعذر نسخ الرابط');
+}
+
+async function sharePublicLocationLink() {
+  const link = $('#locPublicLink')?.value || '';
+  if (!link) return;
+  await shareLink(link, 'إحداثيات الحافلات والمركبات');
+}
+
+async function copyPublicLocations() {
+  if (!sharedPublicLocations.length) return;
+  const text = sharedPublicLocations.map((row) => {
+    const href = `https://www.google.com/maps?q=${row.lat},${row.lng}`;
+    return `${row.plate}: ${row.lat}, ${row.lng}\n${href}`;
+  }).join('\n\n');
+  const copied = await copyPlainText(text);
+  toast(copied ? 'تم نسخ الإحداثيات' : 'تعذر نسخ الإحداثيات');
+}
+
+function renderPublicLocations(rows) {
+  sharedPublicLocations = rows.slice();
+  const view = $('#publicLocations');
+  const list = $('#publicList');
+  if (!view || !list) return;
+  const sorted = rows.slice().sort((a, b) => a.plate.localeCompare(b.plate, 'ar'));
+  list.innerHTML = sorted.map((row) => {
+    const coords = `${row.lat}, ${row.lng}`;
+    const href = `https://www.google.com/maps?q=${row.lat},${row.lng}`;
+    const at = row.at && !Number.isNaN(new Date(row.at).getTime()) ? formatDateTime(row.at) : '';
+    return `<a class="public-row" href="${href}" data-loc-open="${esc(coords)}" data-loc-plate="${esc(row.plate || '')}" aria-haspopup="dialog" target="_blank" rel="noopener">
+      <span class="public-row-main"><strong>${esc(row.plate || 'بدون رقم')}</strong><span dir="ltr">${coords}</span></span>
+      <span class="public-row-side">${at ? `<span>${at}</span>` : ''}<span class="public-open">مشاركة الموقع</span></span>
+    </a>`;
+  }).join('');
+  const meta = $('#publicMeta');
+  if (meta) meta.textContent = `${nf.format(sorted.length)} مركبة — ${formatDateTime(new Date())}`;
+  document.body.classList.add('public-mode');
+  view.hidden = false;
 }
 
 function formatCoordinates(coords) {
@@ -226,19 +456,67 @@ function renderLocationSettings() {
   if ($('#locMaps')) $('#locMaps').checked = maps;
 }
 
-function openLocationSettings() {
+async function openLocationSettings() {
   renderLocationSettings();
+  await refreshPublicLocationLink();
   $('#locationDialog')?.showModal();
 }
 
 function wireLocation() {
   document.addEventListener('click', (event) => {
+    const openLink = event.target.closest('[data-loc-open]');
+    if (openLink) {
+      event.preventDefault();
+      openLocationShare(openLink.dataset.locOpen, openLink.dataset.locPlate);
+      return;
+    }
+    const copyButton = event.target.closest('[data-loc-copy]');
+    if (copyButton) {
+      event.preventDefault();
+      copyLocation(copyButton.dataset.locCopy);
+      return;
+    }
+    const shareButton = event.target.closest('[data-loc-share]');
+    if (shareButton) {
+      event.preventDefault();
+      shareLocation(shareButton.dataset.locShare, shareButton.dataset.locPlate);
+      return;
+    }
     const button = event.target.closest('[data-geo-target]');
     if (!button) return;
     event.preventDefault();
     fillCurrentLocation(button.dataset.geoTarget);
   });
+  const shareDialog = $('#locationShareDialog');
+  $('#locShareClose')?.addEventListener('click', () => shareDialog?.close());
+  shareDialog?.addEventListener('click', (event) => {
+    if (event.target === shareDialog) shareDialog.close();
+  });
+  $('#locShareCopy')?.addEventListener('click', async () => {
+    const value = shareDialog?.dataset.locShareHref || shareDialog?.dataset.locShareMessage || '';
+    if (!value) return;
+    const copied = await copyPlainText(value);
+    toast(copied ? 'تم نسخ رابط الموقع' : 'تعذر نسخ الرابط');
+  });
+  $('#locShareNative')?.addEventListener('click', async () => {
+    if (!navigator.share) return;
+    const href = shareDialog?.dataset.locShareHref || '';
+    try {
+      await navigator.share({
+        title: shareDialog?.dataset.locShareLabel || 'الموقع الحالي',
+        text: shareDialog?.dataset.locShareText || '',
+        ...(href ? { url: href } : {}),
+      });
+    } catch (error) {
+      if (error?.name !== 'AbortError') toast('تعذر مشاركة الموقع');
+    }
+  });
   $('#fleetLocationSettings')?.addEventListener('click', openLocationSettings);
+  $('#locPublicLink')?.addEventListener('focus', (event) => event.target.select());
+  $('#locCopyPublic')?.addEventListener('click', copyPublicLocationLink);
+  $('#locSharePublic')?.addEventListener('click', sharePublicLocationLink);
+  $('#publicCopyAll')?.addEventListener('click', copyPublicLocations);
+  $('#publicShareLink')?.addEventListener('click', () => shareLink(location.href, 'إحداثيات الحافلات والمركبات'));
   $('#locationClose')?.addEventListener('click', () => $('#locationDialog')?.close());
   $('#locationDialog')?.addEventListener('click', (event) => {
     if (event.target === event.currentTarget) event.currentTarget.close();
@@ -252,6 +530,7 @@ function wireLocation() {
     };
     saveSettings();
     applySettings();
+    refreshPublicLocationLink();
     $('#locationDialog')?.close();
     maybeAutoFillLocation(document.body.dataset.view || 'fleet');
     toast('تم حفظ إعدادات مشاركة الموقع');
@@ -1109,6 +1388,7 @@ function setEditing(record) {
   form.plate.value = record.plate || '';
   form.driver.value = record.driver || '';
   form.station.value = record.station || '';
+  if (form.dieselLocation) form.dieselLocation.value = record.location || '';
   form.date.value = nowInputValue(new Date(record.date));
   form.liters.value = record.liters ?? '';
   form.odometer.value = record.odometer ?? '';
@@ -1181,11 +1461,13 @@ async function saveRecord(event) {
 
   const record = {
     id: previous?.id || uid(),
+    visitId: previous?.visitId || undefined,
     type,
     typeName: categoryOf(type)?.name || '',
     plate: form.plate.value.trim(),
     driver: form.driver.value.trim(),
     station: form.station.value.trim(),
+    location: form.dieselLocation ? form.dieselLocation.value.trim() : previous?.location || '',
     date: new Date(form.date.value).toISOString(),
     liters,
     price,
@@ -1249,7 +1531,7 @@ function filteredRecords() {
     if (from && key < from) return false;
     if (to && key > to) return false;
     if (!term) return true;
-    return [record.plate, record.driver, record.station, record.notes, record.currentLocation, categoryName(record)]
+    return [record.plate, record.driver, record.station, record.location, record.notes, record.currentLocation, categoryName(record)]
       .some((value) => String(value || '').toLowerCase().includes(term));
   });
 }
@@ -1397,13 +1679,14 @@ function renderTable(rows) {
         <td data-label="النوع">${categoryChip(record)}</td>
         <td class="plate" data-label="الوحدة" title="${esc(record.plate)}">${esc(record.plate)}</td>
         <td data-label="السائق">${record.driver ? esc(record.driver) : '<span class="no-photos">—</span>'}</td>
+        <td data-label="مكان الفحص">${record.location ? esc(record.location) : '<span class="no-photos">—</span>'}</td>
         <td class="num strong" data-label="الكمية (لتر)">${nf.format(record.liters)}</td>
         <td class="num" data-label="الإجمالي">${record.total === null || record.total === undefined ? '—' : money.format(record.total)}</td>
         <td class="num hide-sm" data-label="العداد (كم)">${record.odometer === null || record.odometer === undefined ? '—' : nf.format(record.odometer)}</td>
         <td class="num hide-md" data-label="ل/100كم">${consumptionValue ? nf.format(consumptionValue) : '—'}</td>
         <td data-label="الصور"><div class="cell-photos">${thumbs}${more}${photos.length ? '' : '<span class="no-photos">لا يوجد</span>'}</div></td>
         <td class="notes" data-label="ملاحظات" title="${esc(record.notes)}">${record.notes ? esc(record.notes) : '—'}</td>
-        <td data-label="الموقع الحالي">${locationCell(record.currentLocation, record.currentLocationAt)}</td>
+        <td data-label="الموقع الحالي">${locationCell(record.currentLocation, record.currentLocationAt, record.plate)}</td>
         <td>
           <div class="row-actions">
             <button class="icon-btn" type="button" data-act="edit" data-id="${record.id}" title="تعديل" aria-label="تعديل">
@@ -1424,10 +1707,10 @@ function renderTable(rows) {
   if (rows.length) {
     foot.innerHTML = `
       <tr>
-        <td colspan="4">الإجمالي (${nf.format(rows.length)} عملية)</td>
+        <td colspan="5">الإجمالي (${nf.format(rows.length)} عملية)</td>
         <td class="num">${nf.format(sum(rows, (r) => r.liters))}</td>
-        <td class="hide-sm"></td>
         <td class="num">${money.format(sum(rows, (r) => r.total))}</td>
+        <td></td>
         <td colspan="5"></td>
       </tr>`;
   } else {
@@ -2144,7 +2427,7 @@ function renderInspectionsAll() {
         <td data-label="النوع">${categoryChip(record)}</td>
         <td class="plate" data-label="الحافلة" title="${esc(record.plate)}">${esc(record.plate)}</td>
         <td data-label="مكان الفحص">${record.location ? esc(record.location) : '—'}</td>
-        <td data-label="الموقع الحالي">${locationCell(record.currentLocation, record.currentLocationAt)}</td>
+        <td data-label="الموقع الحالي">${locationCell(record.currentLocation, record.currentLocationAt, record.plate)}</td>
         <td class="num" data-label="كمية الديزل">${record.liters === null || record.liters === undefined ? '—' : nf.format(record.liters)}</td>
         <td class="num" data-label="قراءة العداد">${record.dieselOdometer === null || record.dieselOdometer === undefined ? '—' : nf.format(record.dieselOdometer)}</td>
         <td class="num expiry-cell" data-label="انتهاء الاستمارة">${expiryCell(record.formExpiry)}</td>
@@ -2191,7 +2474,7 @@ function renderWash() {
         <td data-label="إدارة التخزين">${esc(washMultiText(record, 'storage') || '—')}</td>
         <td data-label="القائم بالمهام">${esc(washWorkersText(record) || '—')}</td>
         <td class="notes" data-label="الملاحظات" title="${esc(notes)}">${notes ? esc(notes) : '—'}</td>
-        <td data-label="الموقع الحالي">${locationCell(record.currentLocation, record.currentLocationAt)}</td>
+        <td data-label="الموقع الحالي">${locationCell(record.currentLocation, record.currentLocationAt, record.plate)}</td>
         <td data-label="الصور"><div class="cell-photos">${thumbs}${more}${photos.length ? '' : '<span class="no-photos">لا يوجد</span>'}</div></td>
         <td class="date" data-label="وقت الغسيل" title="${time}${record.user ? ` — أدخله: ${esc(record.user)}` : ''}"><span dir="ltr">${time}</span></td>
         <td>
@@ -2515,8 +2798,8 @@ function dieselDetailSheet(rows, name = 'جرد الديزل') {
   const consumption = consumptionMap();
   return {
     name,
-    widths: [6, 18, 16, 14, 14, 16, 12, 10, 12, 12, 12, 10, 34, 24, 14],
-    header: ['م', 'التاريخ', 'نوع الوحدة', 'رقم الوحدة', 'السائق', 'المحطة', 'كمية الديزل (لتر)',
+    widths: [6, 18, 16, 14, 14, 16, 16, 12, 10, 12, 12, 12, 10, 34, 24, 14],
+    header: ['م', 'التاريخ', 'نوع الوحدة', 'رقم الوحدة', 'السائق', 'المحطة', 'مكان الفحص', 'كمية الديزل (لتر)',
       'سعر اللتر', 'الإجمالي', 'قراءة العداد', 'الاستهلاك (ل/100كم)', 'عدد الصور', 'ملاحظات', 'الموقع الحالي', 'المستخدم'],
     rows: rows.map((record, index) => [
       index + 1,
@@ -2525,6 +2808,7 @@ function dieselDetailSheet(rows, name = 'جرد الديزل') {
       record.plate,
       record.driver || '',
       record.station || '',
+      record.location || '',
       record.liters,
       record.price ?? '',
       record.total ?? '',
@@ -2535,7 +2819,7 @@ function dieselDetailSheet(rows, name = 'جرد الديزل') {
       record.currentLocation || '',
       record.user || '',
     ]),
-    total: ['', 'الإجمالي', '', `${rows.length} عملية`, '', '',
+    total: ['', 'الإجمالي', '', `${rows.length} عملية`, '', '', '',
       Number(sum(rows, (r) => r.liters).toFixed(2)), '',
       Number(sum(rows, (r) => r.total).toFixed(2)), '', '', '', '', '', ''],
   };
@@ -2845,6 +3129,7 @@ function buildDieselReport(rows, meta) {
       <td><span class="rpt-type">${esc(categoryName(record))}</span></td>
       <td class="plate">${esc(record.plate)}</td>
       <td>${esc(record.driver || '—')}</td>
+      <td>${esc(record.location || '—')}</td>
       <td class="num">${nf.format(record.liters)}</td>
       <td class="num">${record.price === null || record.price === undefined ? '—' : nf.format(record.price)}</td>
       <td class="num">${record.total === null || record.total === undefined ? '—' : money.format(record.total)}</td>
@@ -2861,6 +3146,7 @@ function buildDieselReport(rows, meta) {
       <th style="width:70px">النوع</th>
       <th style="width:112px">الوحدة</th>
       <th style="width:100px">السائق</th>
+      <th style="width:64px">مكان الفحص</th>
       <th style="width:62px">الكمية (ل)</th>
       <th style="width:44px">السعر</th>
       <th style="width:58px">الإجمالي</th>
@@ -2871,7 +3157,7 @@ function buildDieselReport(rows, meta) {
     </tr></thead>
     <tbody>${body}</tbody>
     <tfoot><tr>
-      <td colspan="5">الإجمالي (${nf.format(rows.length)} عملية)</td>
+      <td colspan="6">الإجمالي (${nf.format(rows.length)} عملية)</td>
       <td class="num">${nf.format(sum(rows, (r) => r.liters))}</td>
       <td></td>
       <td class="num">${money.format(sum(rows, (r) => r.total))}</td>
@@ -3729,10 +4015,13 @@ function wireEvents() {
 const MAX_PART_PHOTOS = 3;
 
 const visit = {
+  id: '',
   step: 1,
   type: '',
   odometerPhoto: null,
   parts: {},
+  missing: [],
+  headerSaving: false,
 };
 
 function itemPhotosOf(record) {
@@ -3756,10 +4045,13 @@ function inspectionNoteText(record) {
 
 function resetVisitState(keepType) {
   const list = state.settings.categories;
+  visit.id = uid();
   visit.step = 1;
   visit.type = list.some((category) => category.id === keepType) ? keepType : list[0]?.id || '';
   visit.keepType = keepType || '';
   visit.odometerPhoto = null;
+  visit.missing = [];
+  visit.headerSaving = false;
   visit.parts = Object.fromEntries(
     INSPECTION_ITEMS.map((item) => [item.key, { status: 'ok', note: '', photos: [] }]),
   );
@@ -3874,6 +4166,7 @@ function setVisitStep(step, scroll = true) {
     li.classList.toggle('on', index === step);
     li.classList.toggle('done', index < step);
   });
+  if (step === 2) renderVisitBrief();
   if (step === 3) renderVisitSummary();
   if (scroll) {
     const card = $('#viewVisit .visit');
@@ -3895,6 +4188,99 @@ function visitTotals() {
   };
 }
 
+async function saveVisitHeader() {
+  const plate = $('#visitPlate').value.trim();
+  const driver = $('#visitDriver').value.trim();
+  const currentLocation = $('#visitCurrentLocation').value.trim();
+  const { liters, price, total } = visitTotals();
+  const existing = state.records.find((record) => record.visitId === visit.id) || null;
+
+  if (plate) await upsertVehicle(plate, visit.type, driver, currentLocation);
+
+  if (!plate || !(liters > 0)) {
+    if (existing) {
+      await deletePhotos(existing.photos);
+      await idb.del('records', existing.id);
+      const index = state.records.findIndex((record) => record.id === existing.id);
+      if (index >= 0) state.records.splice(index, 1);
+      if (visit.odometerPhoto?.id) {
+        visit.odometerPhoto = null;
+        renderOdoPreview();
+      }
+    }
+    return null;
+  }
+
+  const odometerValue = $('#visitOdometer').value;
+  const odometer = odometerValue === '' ? null : parseFloat(odometerValue);
+  const photos = await persistPhotos(visit.odometerPhoto ? [visit.odometerPhoto] : [], existing?.photos || []);
+  visit.odometerPhoto = photos[0] || null;
+  const now = new Date().toISOString();
+  const locationChanged = Boolean(currentLocation && currentLocation !== (existing?.currentLocation || ''));
+  const record = {
+    id: existing?.id || uid(),
+    visitId: visit.id,
+    type: visit.type,
+    typeName: categoryOf(visit.type)?.name || '',
+    plate,
+    driver,
+    station: '',
+    location: $('#visitLocation').value.trim(),
+    date: new Date(visit.dateManual && $('#visitDate').value ? $('#visitDate').value : Date.now()).toISOString(),
+    liters,
+    price,
+    total,
+    odometer: Number.isFinite(odometer) ? odometer : null,
+    notes: $('#visitNotes').value.trim(),
+    currentLocation,
+    currentLocationAt: currentLocation ? (locationChanged ? now : existing?.currentLocationAt || '') : '',
+    photos,
+    user: existing?.user || currentUserName(),
+    createdAt: existing?.createdAt || now,
+    updatedAt: now,
+  };
+  if (existing) record.updatedBy = currentUserName();
+  await idb.put('records', record);
+  const index = state.records.findIndex((item) => item.id === record.id);
+  if (index >= 0) state.records[index] = record;
+  else state.records.push(record);
+  return record;
+}
+
+function renderVisitBrief() {
+  const host = $('#visitBrief');
+  if (!host) return;
+  const plate = $('#visitPlate').value.trim();
+  const driver = $('#visitDriver').value.trim();
+  const { liters } = visitTotals();
+  const record = state.records.find((item) => item.visitId === visit.id) || null;
+  const dateValue = visit.dateManual && $('#visitDate').value ? new Date($('#visitDate').value) : new Date();
+  let status;
+  if (!plate) status = ['warn', 'بانتظار رقم الحافلة'];
+  else if (record) status = ['ok', 'بيانات الحافلة والديزل محفوظة'];
+  else if (liters > 0) status = ['warn', 'لم تُحفظ بيانات الديزل بعد'];
+  else status = ['note', 'بيانات الحافلة محفوظة — بدون كمية ديزل'];
+  const warning = visit.missing?.length
+    ? `<p class="visit-brief-warn">ناقص: ${esc(visit.missing.join('، '))} — يمكنك إكماله لاحقًا قبل الحفظ.</p>`
+    : '';
+  host.innerHTML = `
+    <div class="visit-brief-head">
+      <strong>بيانات الجولة</strong>
+      <span class="visit-brief-state ${status[0]}">${status[1]}</span>
+      <button class="btn ghost sm" type="button" id="visitBriefEdit">تعديل البيانات</button>
+    </div>
+    <div class="visit-brief-grid">
+      <div><span>الحافلة</span><strong>${esc(plate || '—')}</strong></div>
+      <div><span>السائق</span><strong>${esc(driver || '—')}</strong></div>
+      <div><span>الديزل</span><strong>${liters > 0 ? `${nf.format(liters)} لتر` : 'لم يُسجل'}</strong></div>
+      <div><span>الوقت</span><strong dir="ltr">${formatDateTime(record?.date || dateValue.toISOString())}</strong></div>
+      <div><span>مكان الفحص</span><strong>${esc($('#visitLocation').value || '—')}</strong></div>
+      <div><span>الموقع الحالي</span><strong>${esc($('#visitCurrentLocation').value || '—')}</strong></div>
+    </div>
+    ${warning}`;
+  host.querySelector('#visitBriefEdit')?.addEventListener('click', () => setVisitStep(1));
+}
+
 function renderVisitSummary() {
   const host = $('#visitSummary');
   if (!host) return;
@@ -3913,6 +4299,9 @@ function renderVisitSummary() {
   }).join('');
 
   host.innerHTML = `
+    ${$('#visitPlate').value.trim()
+      ? '<p class="v-meta">بيانات الخطوة الأولى محفوظة — حفظ الجولة يكمل الفحص فقط.</p>'
+      : '<p class="v-meta">رقم الحافلة غير مُدخل — ارجع للخطوة الأولى وأكمله قبل الحفظ.</p>'}
     <div class="summary-grid">
       <div><span>الحافلة</span><strong>${esc($('#visitPlate').value.trim() || '—')}</strong></div>
       <div><span>النوع</span><strong>${esc(categoryOf(visit.type)?.name || '—')}</strong></div>
@@ -3937,8 +4326,6 @@ async function saveVisit() {
     return;
   }
   const plate = $('#visitPlate').value.trim();
-  const { liters, price, total } = visitTotals();
-  const hasDiesel = liters > 0;
   if (!plate) {
     setVisitStep(1);
     $('#visitPlate').focus();
@@ -3950,33 +4337,18 @@ async function saveVisit() {
   button.disabled = true;
   button.textContent = 'جارٍ الحفظ…';
   try {
-    const visitId = uid();
-    const dateISO = new Date(visit.dateManual && $('#visitDate').value ? $('#visitDate').value : Date.now()).toISOString();
+    const diesel = await saveVisitHeader();
+    const liters = diesel?.liters ?? (parseFloat($('#visitLiters').value) || 0);
     const odometerValue = $('#visitOdometer').value;
-    const odometer = odometerValue === '' ? null : parseFloat(odometerValue);
-    const photos = await persistPhotos(visit.odometerPhoto ? [visit.odometerPhoto] : [], []);
-
-    const record = {
-      id: uid(),
-      visitId,
-      type: visit.type,
-      typeName: categoryOf(visit.type)?.name || '',
-      plate,
-      driver: $('#visitDriver').value.trim(),
-      station: '',
-      date: dateISO,
-      liters,
-      price,
-      total,
-      odometer: Number.isFinite(odometer) ? odometer : null,
-      notes: $('#visitNotes').value.trim(),
-      currentLocation: $('#visitCurrentLocation').value.trim(),
-      currentLocationAt: $('#visitCurrentLocation').value.trim() ? new Date().toISOString() : '',
-      photos,
-      user: currentUserName(),
-      createdAt: new Date().toISOString(),
-    };
-    if (hasDiesel) await idb.put('records', record);
+    const odometer = diesel?.odometer ?? (odometerValue === '' ? null : parseFloat(odometerValue));
+    const dateISO = diesel?.date || new Date(visit.dateManual && $('#visitDate').value ? $('#visitDate').value : Date.now()).toISOString();
+    const currentLocation = diesel?.currentLocation ?? $('#visitCurrentLocation').value.trim();
+    const currentLocationAt = diesel?.currentLocationAt || (currentLocation ? new Date().toISOString() : '');
+    const type = diesel?.type || visit.type;
+    const typeName = diesel?.typeName || categoryOf(type)?.name || '';
+    const driver = diesel?.driver || $('#visitDriver').value.trim();
+    const location = diesel?.location || $('#visitLocation').value.trim();
+    const hasDiesel = Boolean(diesel && diesel.liters > 0);
 
     const items = {};
     const itemNotes = {};
@@ -3989,30 +4361,32 @@ async function saveVisit() {
       if (part.photos.length) itemPhotos[item.key] = await persistPhotos(part.photos, []);
     }
 
-    await idb.put('inspections', {
-      id: uid(),
-      visitId,
-      type: visit.type,
-      typeName: record.typeName,
+    const existingInspection = state.inspections.find((record) => record.visitId === visit.id) || null;
+    const inspection = {
+      id: existingInspection?.id || uid(),
+      visitId: visit.id,
+      type,
+      typeName,
       plate,
-      driver: record.driver,
-      location: $('#visitLocation').value.trim(),
+      driver,
+      location,
       date: dateISO,
-      liters: record.liters,
-      dieselOdometer: record.odometer,
+      liters,
+      dieselOdometer: odometer,
       items,
       itemNotes,
       itemPhotos,
       notes: $('#visitInspNotes').value.trim(),
-      currentLocation: record.currentLocation,
-      currentLocationAt: record.currentLocationAt,
+      currentLocation,
+      currentLocationAt,
       photos: [],
-      user: currentUserName(),
-      createdAt: new Date().toISOString(),
+      user: existingInspection?.user || currentUserName(),
+      createdAt: existingInspection?.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
-    });
+    };
+    if (existingInspection) inspection.updatedBy = currentUserName();
+    await idb.put('inspections', inspection);
 
-    await upsertVehicle(plate, visit.type, record.driver, record.currentLocation);
     const keptType = visit.type;
     await refresh();
     scheduleSync();
@@ -4094,7 +4468,7 @@ function openVisitDetails(id) {
       <div><span>الحافلة</span><strong>${esc(inspection.plate)}</strong></div>
       <div><span>الوقت</span><strong dir="ltr">${formatDateTime(inspection.date)}</strong></div>
       <div><span>مكان الفحص</span><strong>${esc(inspection.location || '—')}</strong></div>
-      <div><span>الموقع الحالي</span><strong>${locationCell(inspection.currentLocation || diesel?.currentLocation, inspection.currentLocationAt || diesel?.currentLocationAt)}</strong></div>
+      <div><span>الموقع الحالي</span><strong>${locationCell(inspection.currentLocation || diesel?.currentLocation, inspection.currentLocationAt || diesel?.currentLocationAt, inspection.plate || diesel?.plate || '')}</strong></div>
       <div><span>الديزل</span><strong>${diesel ? `${nf.format(diesel.liters)} لتر` : '—'}</strong></div>
       <div><span>التكلفة</span><strong>${diesel?.total ? `${money.format(diesel.total)} ${state.settings.currency}` : '—'}</strong></div>
       <div><span>العداد</span><strong>${inspection.dieselOdometer === null || inspection.dieselOdometer === undefined ? '—' : nf.format(inspection.dieselOdometer)}</strong></div>
@@ -4119,20 +4493,25 @@ function wireVisit() {
     if (!input || visit.dateManual || document.hidden || !$('#viewVisit')?.offsetParent) return;
     input.value = nowInputValue();
   }, 30000);
-  $('#visitNext1').addEventListener('click', () => {
+  $('#visitNext1').addEventListener('click', async () => {
+    if (visit.headerSaving) return;
     $('#visitSaved').hidden = true;
     visit.type = derivedType($('#visitPlate').value);
     const plate = $('#visitPlate').value.trim();
-    const missing = [];
-    if (!plate) missing.push('رقم الحافلة غير مُدخل');
-    if (!(parseFloat($('#visitLiters').value) > 0)) missing.push('كمية الديزل غير مُدخلة');
-    if (missing.length) {
-      const proceed = confirm(`${missing.join('\n')}\n\nهل تريد المتابعة للفحص بدون تسجيلها؟`);
-      if (!proceed) {
-        (plate ? $('#visitLiters') : $('#visitPlate')).focus();
-        return;
-      }
-      toast('تم التجاوز بدون تسجيل — يمكنك إكمال الفحص');
+    visit.missing = [];
+    if (!plate) visit.missing.push('رقم الحافلة');
+    visit.headerSaving = true;
+    try {
+      const record = await saveVisitHeader();
+      await refresh();
+      if (record) toast('تم حفظ بيانات الحافلة والديزل — أكمل الفحص');
+      else if (plate) toast('حُفظت بيانات الحافلة — بدون كمية ديزل');
+      else toast('أدخل رقم الحافلة لإكمال حفظ الجولة');
+    } catch (error) {
+      console.error(error);
+      toast('تعذر حفظ بيانات الجولة — يمكنك المحاولة عند الحفظ النهائي');
+    } finally {
+      visit.headerSaving = false;
     }
     setVisitStep(2);
   });
@@ -4689,7 +5068,7 @@ function renderFleet() {
       <td class="hide-sm">${stat ? `<span dir="ltr">${formatDate(stat.date)}</span>` : '—'}</td>
       <td class="num">${stat ? nf.format(stat.count) : '0'}</td>
       <td class="hide-md">${vehicle.notes ? esc(vehicle.notes) : '—'}</td>
-      <td data-label="الموقع الحالي">${locationCell(vehicle.currentLocation, vehicle.currentLocationAt)}</td>
+      <td data-label="الموقع الحالي">${locationCell(vehicle.currentLocation, vehicle.currentLocationAt, vehicle.plate)}</td>
       <td>
         <div class="row-actions">
           <button class="icon-btn" type="button" data-act="veh-visit" data-id="${vehicle.id}" title="بدء جولة" aria-label="بدء جولة">
@@ -5605,6 +5984,7 @@ function syncRenderDialog() {
 }
 
 function openSyncGateIfNeeded() {
+  if (document.body.classList.contains('public-mode')) return;
   if (!sync.gatePending || sync.session || adminHasPin()) return;
   sync.gatePending = false;
   syncOpenDialog({ guest: true });
@@ -5712,6 +6092,11 @@ function wireSync() {
 
 /* ---------------- init ---------------- */
 async function init() {
+  const sharedCode = new URLSearchParams(location.search).get('loc');
+  if (sharedCode) {
+    const sharedRows = await decodePublicLocations(sharedCode);
+    if (sharedRows?.length) renderPublicLocations(sharedRows);
+  }
   loadSettings();
   applySettings();
   wireDrawer();
@@ -7569,6 +7954,7 @@ function renderLockScreen() {
   if (brand) brand.hidden = !(isLogin && !user);
   const label = $('#lockUser');
   if (label) {
+    label.hidden = isLogin && !user && !lockNotice;
     label.textContent = lockNotice
       || labels[mode]
       || (user ? `${user.name} — ${roleOf(user.role).label}` : '');
@@ -7583,6 +7969,8 @@ function renderLockScreen() {
     username.placeholder = lt('username');
     username.setAttribute('aria-label', lt('username'));
   }
+  const loginOptions = $('#lockLoginOptions');
+  if (loginOptions) loginOptions.hidden = !(isLogin && !user);
   const rememberRow = $('#lockRememberRow');
   const remember = $('#lockRemember');
   if (rememberRow) rememberRow.hidden = !(isLogin && !user);
@@ -7631,7 +8019,7 @@ function renderLockScreen() {
 
   const hint = $('#lockHint');
   if (hint) {
-    hint.hidden = !(isSetup || isTotp || (isLogin && !user));
+    hint.hidden = !(isSetup || isTotp);
     hint.textContent = isSetup
       ? lt('hintSetup')
       : isTotp
@@ -7938,6 +8326,7 @@ function lockApp() {
 }
 
 function restoreLock() {
+  if (document.body.classList.contains('public-mode')) return;
   const admin = ensureAdminUser();
   if (!admin.pinHash && !sync.session) {
     removeSessionValue(SESSION_KEY);

@@ -230,10 +230,10 @@
 
     <div class="step" id="visitStep1">
       <div class="grid triple">
-        <div class="field">
+        <div class="field full">
           <label for="visitPlate">رقم الحافلة / اللوحة <span class="req">*</span></label>
           <div class="plate-scan-wrap">
-            <input id="visitPlate" type="text" list="visitPlateList" placeholder="ابحث برقم الحافلة أو السائق" autocomplete="off" enterkeyhint="next">
+            <input id="visitPlate" type="text" list="visitPlateList" placeholder="مثال: ١٢٣٤ — أ ب ج" title="ابحث برقم الحافلة أو السائق" autocomplete="off" enterkeyhint="next">
             <button class="plate-scan-btn" type="button" data-scan-target="visitPlate" aria-label="تصوير رقم الحافلة" title="تصوير رقم الحافلة"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></button>
           </div>
           <datalist id="visitPlateList"></datalist>
@@ -248,11 +248,11 @@
           <label for="visitDate">وقت الجولة <span class="hint-auto" id="visitDateHint">تلقائي</span></label>
           <input id="visitDate" type="datetime-local">
         </div>
-        <div class="field">
+        <div class="field visit-location-field">
           <label for="visitLocation">مكان الفحص</label>
           <input id="visitLocation" type="text" list="inspectionLocationList" maxlength="80" placeholder="اختر أو اكتب مكان الفحص" autocomplete="off">
         </div>
-        <div class="field">
+        <div class="field full">
           <label for="visitCurrentLocation">الموقع الحالي</label>
           <div class="location-input">
             <input id="visitCurrentLocation" dir="auto" type="text" maxlength="120" placeholder="الإحداثيات أو وصف الموقع" autocomplete="off">
@@ -304,7 +304,8 @@
     </div>
 
     <div class="step" id="visitStep2" hidden>
-      <p class="muted visit-hint">افحص الحافلة من الخارج. اضغط «ملاحظة» أو «تالف» عند وجود ضرر، ثم أضف صورة للجزء.</p>
+      <div class="visit-brief" id="visitBrief"></div>
+      <p class="muted visit-hint">بيانات الخطوة الأولى ظاهرة أعلاه — لا حاجة لإعادة إدخالها. أكمل الفحص الخارجي فقط.</p>
       <div class="vparts" id="visitParts"></div>
       <div class="field">
         <label for="visitInspNotes">ملاحظات عامة على الفحص</label>
@@ -344,8 +345,8 @@
       <div class="fleet-kpis" id="fleetKpis"></div>
       <div class="tools fleet-tools">
         <button class="btn ghost" id="fleetResetOrder" type="button" hidden title="إرجاع الترتيب الافتراضي: كوتش ثم سيتي ثم تويوتا ثم الفيات ثم الونش ثم الشاحنة">الترتيب الافتراضي</button>
-        <button class="btn ghost" id="fleetLocationSettings" type="button">إعدادات مشاركة الموقع</button>
         <button class="btn primary" id="fleetAdd" type="button">+ إضافة مركبة</button>
+        <button class="btn ghost" id="fleetLocationSettings" type="button">إعدادات مشاركة الموقع</button>
       </div>
       <div class="table-wrap">
         <table class="data-table" id="fleetTable">
@@ -390,14 +391,22 @@
 
     <form id="entryForm" novalidate>
       <div class="grid">
-        <div class="field">
-          <label for="plate">رقم الوحدة / اللوحة <span class="req">*</span></label>
+        <div class="field full">
+          <label for="plate">رقم الحافلة / اللوحة <span class="req">*</span></label>
           <div class="plate-scan-wrap">
             <input id="plate" name="plate" type="text" list="plateList" placeholder="مثال: ١٢٣٤ — أ ب ج" autocomplete="off" required>
             <button class="plate-scan-btn" type="button" data-scan-target="plate" aria-label="تصوير رقم الحافلة" title="تصوير رقم الحافلة"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></button>
           </div>
           <datalist id="plateList"></datalist>
           <p class="type-note" id="dieselTypeNote" hidden></p>
+        </div>
+
+        <div class="field full">
+          <label for="currentLocation">الموقع الحالي</label>
+          <div class="location-input">
+            <input id="currentLocation" dir="auto" name="currentLocation" type="text" maxlength="120" placeholder="الإحداثيات أو وصف الموقع" autocomplete="off">
+            <button class="btn ghost sm" type="button" data-geo-target="currentLocation">تحديد موقعي</button>
+          </div>
         </div>
 
         <div class="field">
@@ -418,11 +427,8 @@
         </div>
 
         <div class="field">
-          <label for="currentLocation">الموقع الحالي</label>
-          <div class="location-input">
-            <input id="currentLocation" dir="auto" name="currentLocation" type="text" maxlength="120" placeholder="الإحداثيات أو وصف الموقع" autocomplete="off">
-            <button class="btn ghost sm" type="button" data-geo-target="currentLocation">تحديد موقعي</button>
-          </div>
+          <label for="dieselLocation">مكان الفحص</label>
+          <input id="dieselLocation" name="dieselLocation" type="text" list="inspectionLocationList" maxlength="80" placeholder="اختر أو اكتب مكان الفحص" autocomplete="off">
         </div>
 
         <div class="field">
@@ -501,6 +507,7 @@
               <th>النوع</th>
               <th>الوحدة</th>
               <th>السائق</th>
+              <th>مكان الفحص</th>
               <th class="num">الكمية (ل)</th>
               <th class="num">الإجمالي</th>
               <th class="num hide-sm">العداد (كم)</th>
@@ -793,7 +800,7 @@
         <div class="wash-top">
           <div class="wash-col">
           <div class="field">
-            <label for="washPlate">رقم الحافلة <span class="req">*</span></label>
+            <label for="washPlate">رقم الحافلة / اللوحة <span class="req">*</span></label>
             <div class="plate-scan-wrap">
               <input id="washPlate" name="plate" type="text" list="plateList" placeholder="مثال: ١٢٣٤ — أ ب ج" autocomplete="off" required>
               <button class="plate-scan-btn" type="button" data-scan-target="washPlate" aria-label="تصوير رقم الحافلة" title="تصوير رقم الحافلة"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></button>
@@ -988,7 +995,7 @@
         <div class="field">
           <label for="vehPlate">رقم الحافلة / اللوحة <span class="req">*</span></label>
           <div class="plate-scan-wrap">
-            <input id="vehPlate" type="text" maxlength="40" required autocomplete="off">
+            <input id="vehPlate" type="text" maxlength="40" placeholder="مثال: ١٢٣٤ — أ ب ج" required autocomplete="off">
             <button class="plate-scan-btn" type="button" data-scan-target="vehPlate" aria-label="تصوير رقم الحافلة" title="تصوير رقم الحافلة"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></button>
           </div>
         </div>
@@ -1400,10 +1407,13 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/><path class="eye-slash" d="M4 20 20 4"/></svg>
       </button>
     </div>
-    <label class="lock-remember" id="lockRememberRow" for="lockRemember">
-      <input id="lockRemember" type="checkbox">
-      <span id="lockRememberText">تذكرني</span>
-    </label>
+    <div class="lock-options" id="lockLoginOptions">
+      <label class="lock-remember" id="lockRememberRow" for="lockRemember">
+        <input id="lockRemember" type="checkbox">
+        <span id="lockRememberText">تذكرني</span>
+      </label>
+      <button class="lock-link lock-forgot" type="button" id="lockForgot" hidden>نسيت كلمة المرور؟</button>
+    </div>
     <div class="lock-pass">
       <input id="lockPin2" type="password" maxlength="40" autocomplete="new-password" placeholder="تأكيد الرقم السري" aria-label="تأكيد الرقم السري" hidden>
       <button class="pin-eye lock-eye" type="button" id="lockPin2Eye" aria-label="إظهار تأكيد كلمة المرور" aria-pressed="false" title="إظهار تأكيد كلمة المرور">
@@ -1412,7 +1422,6 @@
     </div>
     <p class="lock-hint" id="lockHint" hidden>12 حرفًا على الأقل مع حروف وأرقام، أو 16 رقمًا. لا تستخدم رقمًا معروفًا.</p>
     <p class="lock-error" id="lockError" role="alert" hidden></p>
-    <button class="lock-link lock-forgot" type="button" id="lockForgot" hidden>نسيت كلمة المرور؟</button>
     <div class="lock-links">
       <button class="lock-link admin" type="button" id="lockAdmin" hidden>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.4-2.9 8.4-7 10-4.1-1.6-7-5.6-7-10V6l7-3z"/><path d="M9.5 12l1.8 1.8 3.4-3.6"/></svg>
@@ -1439,8 +1448,29 @@
       <button class="lock-link" type="button" id="lockTotpRecovery" hidden>استخدام رمز استرداد</button>
       <button class="lock-link" type="button" id="lockBack" hidden>رجوع</button>
     </div>
+    <p class="lock-credit" dir="ltr">Developed by _ Ahmed Alnajjar</p>
   </div>
-  <p class="lock-credit" dir="ltr">Developed by _ Ahmed Alnajjar</p>
+</div>
+
+<div class="public-locations" id="publicLocations" hidden>
+  <div class="public-shell">
+    <header class="public-head">
+      <div class="public-brand">
+        <img src="./icons/nogr-logo.png" alt="فحص المركبات">
+        <div>
+          <h1>إحداثيات الحافلات والمركبات</h1>
+          <p id="publicMeta"></p>
+        </div>
+      </div>
+      <div class="public-actions">
+        <button class="btn ghost sm" type="button" id="publicCopyAll">نسخ الإحداثيات</button>
+        <button class="btn primary sm" type="button" id="publicShareLink">مشاركة الرابط</button>
+      </div>
+    </header>
+    <p class="public-note">عرض عام للقراءة فقط — يعرض رقم كل حافلة أو مركبة وآخر إحداثيات محفوظة لها.</p>
+    <div class="public-list" id="publicList"></div>
+    <footer class="public-foot">فحص المركبات — البيانات المعروضة من رابط المشاركة فقط.</footer>
+  </div>
 </div>
 
 <dialog id="locationDialog" class="modal location-dialog">
@@ -1458,14 +1488,67 @@
       </label>
       <label class="location-option" for="locMaps">
         <input id="locMaps" type="checkbox">
-        <span><strong>إظهار رابط الخريطة</strong><small>تحويل الإحداثيات في الجداول إلى رابط يفتح خرائط Google.</small></span>
+        <span><strong>إظهار رابط الخريطة</strong><small>تحويل الإحداثيات في الجداول إلى رابط يفتح نافذة مشاركة الموقع مع خيار خرائط Google.</small></span>
       </label>
+    </div>
+    <div class="location-public">
+      <label for="locPublicLink">رابط عام لإحداثيات الحافلات والمركبات</label>
+      <div class="location-public-row">
+        <input id="locPublicLink" type="text" readonly dir="ltr" placeholder="لا توجد إحداثيات محفوظة بعد" autocomplete="off">
+        <button class="btn ghost sm" type="button" id="locCopyPublic">نسخ</button>
+        <button class="btn primary sm" type="button" id="locSharePublic">مشاركة</button>
+      </div>
+      <small>أي شخص لديه هذا الرابط يمكنه عرض أرقام الحافلات وإحداثياتها فقط، دون الوصول إلى بقية البيانات.</small>
     </div>
     <div class="modal-actions">
       <button class="btn ghost" type="button" id="locationClose">إغلاق</button>
       <button class="btn primary" type="submit">حفظ الإعدادات</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="locationShareDialog" class="modal location-share-dialog" aria-labelledby="locShareHeading">
+  <div class="loc-share-body">
+    <header class="loc-share-head">
+      <h2 id="locShareHeading">مشاركة</h2>
+      <button class="loc-share-close" type="button" id="locShareClose" aria-label="إغلاق">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </header>
+    <div class="loc-share-preview">
+      <div class="loc-share-map" aria-hidden="true">
+        <span class="loc-share-pin">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>
+        </span>
+        <span class="loc-share-map-badge" id="locShareMapBadge"></span>
+      </div>
+      <div class="loc-share-info">
+        <strong id="locShareTitle"></strong>
+        <span id="locShareCoords" dir="ltr"></span>
+        <a id="locSharePreviewLink" href="#" target="_blank" rel="noopener">خرائط Google</a>
+      </div>
+    </div>
+    <div class="loc-share-actions">
+      <button class="loc-share-action copy" type="button" id="locShareCopy">
+        <span class="loc-share-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></span>
+        <span>نسخ الرابط</span>
+      </button>
+      <a class="loc-share-action whatsapp" id="locShareWhatsapp" href="#" target="_blank" rel="noopener">
+        <span class="loc-share-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11.8a8 8 0 0 1-11.9 7L4 20l1.2-4A8 8 0 1 1 20 11.8z"/><path d="M8.5 8.8c.4-.1.8 0 1 .4l.7 1.2c.2.3.1.7-.2.9l-.5.4c.5 1 1.3 1.8 2.3 2.3l.4-.5c.2-.3.6-.4.9-.2l1.2.7c.4.2.5.6.4 1-.2.8-1 1.3-1.8 1.2-3-.5-5.4-2.9-5.9-5.9-.1-.8.4-1.6 1.2-1.8z"/></svg></span>
+        <span>WhatsApp</span>
+      </a>
+      <a class="loc-share-action gmail" id="locShareGmail" href="#" target="_blank" rel="noopener">
+        <span class="loc-share-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg></span>
+        <span>Gmail</span>
+      </a>
+      <a class="loc-share-action maps" id="locShareMaps" href="#" target="_blank" rel="noopener">
+        <span class="loc-share-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></svg></span>
+        <span>خرائط Google</span>
+      </a>
+    </div>
+    <button class="btn ghost sm loc-share-native" type="button" id="locShareNative" hidden>مشاركة عبر تطبيقات أخرى</button>
+    <p class="loc-share-note" id="locShareNote">سيُفتح رابط الموقع في التطبيق المناسب للمشاركة.</p>
+  </div>
 </dialog>
 
 <div id="pdfReport" class="pdf-report" aria-hidden="true"></div>
