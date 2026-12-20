@@ -193,6 +193,156 @@ async function shareLocation(value, plate = '') {
   toast(copied ? 'تم نسخ رابط الموقع — يمكنك مشاركته' : 'تعذر مشاركة الموقع');
 }
 
+let sharedPublicLocations = [];
+
+function base64UrlFromBytes(bytes) {
+  let binary = '';
+  bytes.forEach((byte) => { binary += String.fromCharCode(byte); });
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function bytesFromBase64Url(code) {
+  const base64 = String(code || '').replace(/-/g, '+').replace(/_/g, '/');
+  const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+  const binary = atob(padded);
+  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+}
+
+function parsePublicLocationRows(rows) {
+  if (!Array.isArray(rows)) return null;
+  return rows.map((row) => {
+    if (!Array.isArray(row) || row.length < 3) return null;
+    const lat = Number(row[1]);
+    const lng = Number(row[2]);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+    return { plate: String(row[0] || ''), lat, lng, at: String(row[3] || '') };
+  }).filter(Boolean);
+}
+
+async function encodePublicLocations(rows) {
+  const json = JSON.stringify(rows);
+  if (typeof CompressionStream === 'function') {
+    try {
+      const stream = new Blob([json]).stream().pipeThrough(new CompressionStream('gzip'));
+      const buffer = await new Response(stream).arrayBuffer();
+      return `g${base64UrlFromBytes(new Uint8Array(buffer))}`;
+    } catch {}
+  }
+  return `j${base64UrlFromBytes(new TextEncoder().encode(json))}`;
+}
+
+async function decodePublicLocations(code) {
+  try {
+    const value = String(code || '');
+    if (!value) return null;
+    const kind = value[0];
+    const payload = kind === 'g' || kind === 'j' ? value.slice(1) : value;
+    let json;
+    if (kind === 'g') {
+      if (typeof DecompressionStream !== 'function') return null;
+      const stream = new Blob([bytesFromBase64Url(payload)]).stream().pipeThrough(new DecompressionStream('gzip'));
+      json = await new Response(stream).text();
+    } else {
+      json = new TextDecoder().decode(bytesFromBase64Url(payload));
+    }
+    return parsePublicLocationRows(JSON.parse(json));
+  } catch {
+    return null;
+  }
+}
+
+function publicLocationRows() {
+  return state.vehicles
+    .filter((vehicle) => locationCoords(vehicle.currentLocation))
+    .map((vehicle) => {
+      const coords = locationCoords(vehicle.currentLocation);
+      return [vehicle.plate || '', coords.lat, coords.lng, vehicle.currentLocationAt || ''];
+    });
+}
+
+async function publicLocationsLink() {
+  const rows = publicLocationRows();
+  if (!rows.length) return '';
+  const url = new URL(location.href);
+  url.search = '';
+  url.hash = '';
+  url.searchParams.set('loc', await encodePublicLocations(rows));
+  return url.href;
+}
+
+async function refreshPublicLocationLink() {
+  const input = $('#locPublicLink');
+  if (!input) return;
+  let link = '';
+  try {
+    link = await publicLocationsLink();
+  } catch {}
+  input.value = link;
+  input.placeholder = link ? '' : 'لا توجد إحداثيات محفوظة بعد';
+  const copy = $('#locCopyPublic');
+  const share = $('#locSharePublic');
+  if (copy) copy.disabled = !link;
+  if (share) share.disabled = !link;
+}
+
+async function shareLink(link, title) {
+  if (!link) return;
+  if (navigator.share) {
+    try {
+      await navigator.share({ title, url: link });
+      return;
+    } catch (error) {
+      if (error?.name === 'AbortError') return;
+    }
+  }
+  const copied = await copyPlainText(link);
+  toast(copied ? 'تم نسخ الرابط' : 'تعذر نسخ الرابط');
+}
+
+async function copyPublicLocationLink() {
+  const link = $('#locPublicLink')?.value || '';
+  if (!link) return;
+  const copied = await copyPlainText(link);
+  toast(copied ? 'تم نسخ الرابط العام' : 'تعذر نسخ الرابط');
+}
+
+async function sharePublicLocationLink() {
+  const link = $('#locPublicLink')?.value || '';
+  if (!link) return;
+  await shareLink(link, 'إحداثيات الحافلات والمركبات');
+}
+
+async function copyPublicLocations() {
+  if (!sharedPublicLocations.length) return;
+  const text = sharedPublicLocations.map((row) => {
+    const href = `https://www.google.com/maps?q=${row.lat},${row.lng}`;
+    return `${row.plate}: ${row.lat}, ${row.lng}\n${href}`;
+  }).join('\n\n');
+  const copied = await copyPlainText(text);
+  toast(copied ? 'تم نسخ الإحداثيات' : 'تعذر نسخ الإحداثيات');
+}
+
+function renderPublicLocations(rows) {
+  sharedPublicLocations = rows.slice();
+  const view = $('#publicLocations');
+  const list = $('#publicList');
+  if (!view || !list) return;
+  const sorted = rows.slice().sort((a, b) => a.plate.localeCompare(b.plate, 'ar'));
+  list.innerHTML = sorted.map((row) => {
+    const coords = `${row.lat}, ${row.lng}`;
+    const href = `https://www.google.com/maps?q=${row.lat},${row.lng}`;
+    const at = row.at && !Number.isNaN(new Date(row.at).getTime()) ? formatDateTime(row.at) : '';
+    return `<a class="public-row" href="${href}" target="_blank" rel="noopener">
+      <span class="public-row-main"><strong>${esc(row.plate || 'بدون رقم')}</strong><span dir="ltr">${coords}</span></span>
+      <span class="public-row-side">${at ? `<span>${at}</span>` : ''}<span class="public-open">فتح الخريطة</span></span>
+    </a>`;
+  }).join('');
+  const meta = $('#publicMeta');
+  if (meta) meta.textContent = `${nf.format(sorted.length)} مركبة — ${formatDateTime(new Date())}`;
+  document.body.classList.add('public-mode');
+  view.hidden = false;
+}
+
 function formatCoordinates(coords) {
   return `${Number(coords.latitude).toFixed(6)}, ${Number(coords.longitude).toFixed(6)}`;
 }
@@ -278,8 +428,9 @@ function renderLocationSettings() {
   if ($('#locMaps')) $('#locMaps').checked = maps;
 }
 
-function openLocationSettings() {
+async function openLocationSettings() {
   renderLocationSettings();
+  await refreshPublicLocationLink();
   $('#locationDialog')?.showModal();
 }
 
@@ -303,6 +454,11 @@ function wireLocation() {
     fillCurrentLocation(button.dataset.geoTarget);
   });
   $('#fleetLocationSettings')?.addEventListener('click', openLocationSettings);
+  $('#locPublicLink')?.addEventListener('focus', (event) => event.target.select());
+  $('#locCopyPublic')?.addEventListener('click', copyPublicLocationLink);
+  $('#locSharePublic')?.addEventListener('click', sharePublicLocationLink);
+  $('#publicCopyAll')?.addEventListener('click', copyPublicLocations);
+  $('#publicShareLink')?.addEventListener('click', () => shareLink(location.href, 'إحداثيات الحافلات والمركبات'));
   $('#locationClose')?.addEventListener('click', () => $('#locationDialog')?.close());
   $('#locationDialog')?.addEventListener('click', (event) => {
     if (event.target === event.currentTarget) event.currentTarget.close();
@@ -316,6 +472,7 @@ function wireLocation() {
     };
     saveSettings();
     applySettings();
+    refreshPublicLocationLink();
     $('#locationDialog')?.close();
     maybeAutoFillLocation(document.body.dataset.view || 'fleet');
     toast('تم حفظ إعدادات مشاركة الموقع');
@@ -5669,6 +5826,7 @@ function syncRenderDialog() {
 }
 
 function openSyncGateIfNeeded() {
+  if (document.body.classList.contains('public-mode')) return;
   if (!sync.gatePending || sync.session || adminHasPin()) return;
   sync.gatePending = false;
   syncOpenDialog({ guest: true });
@@ -5776,6 +5934,11 @@ function wireSync() {
 
 /* ---------------- init ---------------- */
 async function init() {
+  const sharedCode = new URLSearchParams(location.search).get('loc');
+  if (sharedCode) {
+    const sharedRows = await decodePublicLocations(sharedCode);
+    if (sharedRows?.length) renderPublicLocations(sharedRows);
+  }
   loadSettings();
   applySettings();
   wireDrawer();
@@ -8005,6 +8168,7 @@ function lockApp() {
 }
 
 function restoreLock() {
+  if (document.body.classList.contains('public-mode')) return;
   const admin = ensureAdminUser();
   if (!admin.pinHash && !sync.session) {
     removeSessionValue(SESSION_KEY);

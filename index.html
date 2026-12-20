@@ -1445,6 +1445,27 @@
   </div>
 </div>
 
+<div class="public-locations" id="publicLocations" hidden>
+  <div class="public-shell">
+    <header class="public-head">
+      <div class="public-brand">
+        <img src="./icons/nogr-logo.png" alt="فحص المركبات">
+        <div>
+          <h1>إحداثيات الحافلات والمركبات</h1>
+          <p id="publicMeta"></p>
+        </div>
+      </div>
+      <div class="public-actions">
+        <button class="btn ghost sm" type="button" id="publicCopyAll">نسخ الإحداثيات</button>
+        <button class="btn primary sm" type="button" id="publicShareLink">مشاركة الرابط</button>
+      </div>
+    </header>
+    <p class="public-note">عرض عام للقراءة فقط — يعرض رقم كل حافلة أو مركبة وآخر إحداثيات محفوظة لها.</p>
+    <div class="public-list" id="publicList"></div>
+    <footer class="public-foot">فحص المركبات — البيانات المعروضة من رابط المشاركة فقط.</footer>
+  </div>
+</div>
+
 <dialog id="locationDialog" class="modal location-dialog">
   <form id="locationForm">
     <h2>إعدادات مشاركة الموقع</h2>
@@ -1462,6 +1483,15 @@
         <input id="locMaps" type="checkbox">
         <span><strong>إظهار رابط الخريطة</strong><small>تحويل الإحداثيات في الجداول إلى رابط يفتح خرائط Google.</small></span>
       </label>
+    </div>
+    <div class="location-public">
+      <label for="locPublicLink">رابط عام لإحداثيات الحافلات والمركبات</label>
+      <div class="location-public-row">
+        <input id="locPublicLink" type="text" readonly dir="ltr" placeholder="لا توجد إحداثيات محفوظة بعد" autocomplete="off">
+        <button class="btn ghost sm" type="button" id="locCopyPublic">نسخ</button>
+        <button class="btn primary sm" type="button" id="locSharePublic">مشاركة</button>
+      </div>
+      <small>أي شخص لديه هذا الرابط يمكنه عرض أرقام الحافلات وإحداثياتها فقط، دون الوصول إلى بقية البيانات.</small>
     </div>
     <div class="modal-actions">
       <button class="btn ghost" type="button" id="locationClose">إغلاق</button>
