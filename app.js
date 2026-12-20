@@ -858,8 +858,19 @@ function renderTypeChips() {
   paintTypeNote('#dieselTypeNote', $('#entryForm')?.plate?.value || '');
 }
 
+function inspWashReference() {
+  const value = $('#inspDate')?.value;
+  const date = value ? new Date(value) : new Date();
+  return Number.isNaN(date.getTime()) ? new Date() : date;
+}
+
+function renderInspWashStatus() {
+  paintWashStatus('#inspWashStatus', $('#inspectionForm')?.inspPlate?.value || '', inspWashReference());
+}
+
 function renderInspTypeChips() {
   paintTypeNote('#inspTypeNote', $('#inspectionForm')?.inspPlate?.value || '');
+  renderInspWashStatus();
 }
 
 function renderFilterOptions() {
@@ -1934,6 +1945,7 @@ function setInspEditing(record) {
     resetInspectionDraft(null);
     buildPartsGrid();
     paintTypeNote('#inspTypeNote', '');
+    paintWashStatus('#inspWashStatus', '');
     return;
   }
 
@@ -1942,6 +1954,7 @@ function setInspEditing(record) {
   form.inspDriver.value = record.driver || '';
   setLocationValue(form.inspLocation, record.location);
   form.inspDate.value = nowInputValue(new Date(record.date));
+  renderInspWashStatus();
   form.inspLiters.value = record.liters ?? '';
   form.inspOdometer.value = record.dieselOdometer ?? '';
   form.inspFormExpiry.value = dateInputValue(record.formExpiry);
@@ -2079,6 +2092,81 @@ function washWorkersOf(record) {
 
 function washWorkersText(record) {
   return washWorkersOf(record).join('، ');
+}
+
+function latestWashMap() {
+  const map = new Map();
+  state.wash.forEach((record) => {
+    const key = record.plateKey || plateKey(record.plate);
+    if (!key) return;
+    const current = map.get(key);
+    if (!current || new Date(record.washTime) > new Date(current.washTime)) map.set(key, record);
+  });
+  return map;
+}
+
+function latestWashFor(plate) {
+  const key = plateKey(plate);
+  if (!key) return null;
+  return state.wash.find((record) => (record.plateKey || plateKey(record.plate)) === key) || null;
+}
+
+function washStatusFor(plate, reference = new Date(), latest = null) {
+  const record = latest || latestWashFor(plate);
+  const ref = reference instanceof Date ? reference : new Date(reference);
+  const validRef = Number.isNaN(ref.getTime()) ? new Date() : ref;
+  const todayKey = localDateKey(new Date().toISOString());
+  if (!record) {
+    return {
+      tone: 'none', cls: 'st-muted', label: 'لا يوجد غسيل',
+      detail: 'لم يُسجّل غسيل لهذه الحافلة', record: null,
+    };
+  }
+  const refKey = localDateKey(validRef.toISOString());
+  const washKey = localDateKey(record.washTime);
+  const sameDay = refKey === washKey;
+  const isToday = refKey === todayKey;
+  const types = washTypesText(record);
+  const label = sameDay
+    ? (isToday ? 'مغسولة اليوم' : 'مغسولة يوم البيان')
+    : (isToday ? 'لم تُغسل اليوم' : 'لم تُغسل يوم البيان');
+  const detail = sameDay
+    ? `${formatTime(record.washTime)}${types ? ` — ${types}` : ''}`
+    : `آخر غسيل: ${formatDateTime(record.washTime)}${types ? ` — ${types}` : ''}`;
+  return {
+    tone: sameDay ? 'ok' : 'warn',
+    cls: sameDay ? 'st-ok' : 'st-note',
+    label, detail, record,
+  };
+}
+
+function washStatusBadge(plate, reference = new Date(), latest = null) {
+  const status = washStatusFor(plate, reference, latest);
+  return `<span class="st ${status.cls}" title="${esc(status.detail)}">${esc(status.label)}</span>`;
+}
+
+function washStatusInline(plate, reference = new Date(), latest = null) {
+  const status = washStatusFor(plate, reference, latest);
+  return `<span class="wash-inline" title="${esc(status.detail)}"><span class="st ${status.cls}">${esc(status.label)}</span><small>${esc(status.detail)}</small></span>`;
+}
+
+function washStatusCell(plate, reference = new Date(), latest = null) {
+  const status = washStatusFor(plate, reference, latest);
+  return `<div class="wash-cell" title="${esc(status.detail)}"><span class="st ${status.cls}">${esc(status.label)}</span><small>${esc(status.detail)}</small></div>`;
+}
+
+function paintWashStatus(selector, plate, reference = new Date()) {
+  const element = $(selector);
+  if (!element) return;
+  const value = String(plate || '').trim();
+  if (!value) {
+    element.hidden = true;
+    element.textContent = '';
+    return;
+  }
+  const status = washStatusFor(value, reference);
+  element.innerHTML = `<span class="st ${status.cls}" title="${esc(status.detail)}">${esc(status.label)}</span><span>${esc(status.detail)}</span>`;
+  element.hidden = false;
 }
 
 function cleanWashWorkerName(value) {
@@ -2386,16 +2474,17 @@ function buildInspectionsHead() {
   const cols = table.querySelector('colgroup');
   const head = table.querySelector('thead tr');
   if (!cols || !head) return;
-  cols.innerHTML = `<col style="width:88px"><col style="width:102px"><col style="width:82px"><col style="width:110px"><col style="width:120px"><col style="width:70px"><col style="width:70px"><col style="width:92px"><col style="width:100px">`
+  cols.innerHTML = `<col style="width:88px"><col style="width:102px"><col style="width:82px"><col style="width:110px"><col style="width:120px"><col style="width:112px"><col style="width:70px"><col style="width:70px"><col style="width:92px"><col style="width:100px">`
     + INSPECTION_ITEMS.map(() => '<col style="width:72px">').join('')
     + `<col style="width:104px"><col style="width:78px"><col style="width:78px">`;
-  head.innerHTML = `<th>التاريخ</th><th>النوع</th><th>الحافلة</th><th>مكان الفحص</th><th>الموقع الحالي</th><th class="num">كمية الديزل</th><th class="num">قراءة العداد</th><th class="num th-expiry">انتهاء الاستمارة</th><th class="num th-expiry">انتهاء الفحص الدوري</th>`
+  head.innerHTML = `<th>التاريخ</th><th>النوع</th><th>الحافلة</th><th>مكان الفحص</th><th>الموقع الحالي</th><th>حالة الغسيل</th><th class="num">كمية الديزل</th><th class="num">قراءة العداد</th><th class="num th-expiry">انتهاء الاستمارة</th><th class="num th-expiry">انتهاء الفحص الدوري</th>`
     + INSPECTION_ITEMS.map((item) => `<th class="num th-item">${esc(item.label)}</th>`).join('')
     + `<th class="hide-sm">ملاحظات</th><th>مرفقات</th><th></th>`;
 }
 
 function renderInspectionsAll() {
   const rows = filteredInspections();
+  const washMap = latestWashMap();
   const count = (value) => rows.filter((record) => overallStatus(record.items) === value).length;
 
   $('#kpiInspTotal').textContent = nf.format(rows.length);
@@ -2428,6 +2517,7 @@ function renderInspectionsAll() {
         <td class="plate" data-label="الحافلة" title="${esc(record.plate)}">${esc(record.plate)}</td>
         <td data-label="مكان الفحص">${record.location ? esc(record.location) : '—'}</td>
         <td data-label="الموقع الحالي">${locationCell(record.currentLocation, record.currentLocationAt, record.plate)}</td>
+        <td data-label="حالة الغسيل">${washStatusCell(record.plate, record.date, washMap.get(plateKey(record.plate)))}</td>
         <td class="num" data-label="كمية الديزل">${record.liters === null || record.liters === undefined ? '—' : nf.format(record.liters)}</td>
         <td class="num" data-label="قراءة العداد">${record.dieselOdometer === null || record.dieselOdometer === undefined ? '—' : nf.format(record.dieselOdometer)}</td>
         <td class="num expiry-cell" data-label="انتهاء الاستمارة">${expiryCell(record.formExpiry)}</td>
@@ -2867,13 +2957,14 @@ function inspectionSheet(rows) {
   const statusLabel = (value) => (ITEM_STATUS[value] || ITEM_STATUS.ok).label;
   return {
     name: 'بيان الحافلات',
-    widths: [6, 18, 16, 14, 14, 22, 16, 12, 12, 14, 14, ...INSPECTION_ITEMS.map(() => 11), 12, 12, 10, 34, 14],
-    header: ['م', 'التاريخ', 'نوع الحافلة', 'رقم الحافلة', 'مكان الفحص', 'الموقع الحالي', 'السائق', 'كمية الديزل (لتر)', 'قراءة العداد (كم)',
+    widths: [6, 18, 16, 14, 14, 22, 16, 18, 12, 12, 14, 14, ...INSPECTION_ITEMS.map(() => 11), 12, 12, 10, 34, 14],
+    header: ['م', 'التاريخ', 'نوع الحافلة', 'رقم الحافلة', 'مكان الفحص', 'الموقع الحالي', 'حالة الغسيل', 'السائق', 'كمية الديزل (لتر)', 'قراءة العداد (كم)',
       'انتهاء الاستمارة', 'انتهاء الفحص الدوري',
       ...INSPECTION_ITEMS.map((item) => item.label),
       'عدد الملاحظات', 'عدد الأعطال', 'عدد المرفقات', 'ملاحظات', 'المستخدم'],
     rows: rows.map((record, index) => {
       const values = INSPECTION_ITEMS.map((item) => record.items?.[item.key] || 'ok');
+      const wash = washStatusFor(record.plate, record.date);
       return [
         index + 1,
         xlsxDate(record.date),
@@ -2881,6 +2972,7 @@ function inspectionSheet(rows) {
         record.plate,
         record.location || '',
         record.currentLocation || '',
+        `${wash.label} — ${wash.detail}`,
         record.driver || '',
         record.liters ?? '',
         record.dieselOdometer ?? '',
@@ -3204,7 +3296,8 @@ function buildBusesReport(rows, meta) {
       record.inspectionExpiry ? `فحص دوري: ${formatDate(record.inspectionExpiry)}` : '',
     ].filter(Boolean).join(' · ');
     const location = record.location ? `مكان الفحص: ${record.location}` : '';
-    const notes = [location, expiry, inspectionNoteText(record)].filter(Boolean).join(' — ');
+    const wash = washStatusFor(record.plate, record.date);
+    const notes = [location, `الغسيل: ${wash.label}`, expiry, inspectionNoteText(record)].filter(Boolean).join(' — ');
     return `
     <tr>
       <td class="num">${index + 1}</td>
@@ -3708,6 +3801,8 @@ function wireEvents() {
   form.addEventListener('submit', saveRecord);
   $('#plate').addEventListener('input', renderTypeChips);
   $('#inspPlate').addEventListener('input', renderInspTypeChips);
+  $('#inspDate').addEventListener('input', renderInspWashStatus);
+  $('#inspDate').addEventListener('change', renderInspWashStatus);
   $('#liters').addEventListener('input', updateTotal);
   $('#visitLiters').addEventListener('input', () => {
     if (visit.step === 3) renderVisitSummary();
@@ -4078,10 +4173,17 @@ function resetVisitState(keepType) {
   setVisitStep(1, false);
 }
 
+function visitWashReference() {
+  const value = $('#visitDate')?.value;
+  const date = value ? new Date(value) : new Date();
+  return Number.isNaN(date.getTime()) ? new Date() : date;
+}
+
 function renderVisitTypeChips() {
   const plate = $('#visitPlate')?.value || '';
   visit.type = derivedType(plate);
   paintTypeNote('#visitTypeNote', plate);
+  paintWashStatus('#visitWashStatus', plate, visitWashReference());
 }
 
 function renderVisitParts() {
@@ -4276,6 +4378,7 @@ function renderVisitBrief() {
       <div><span>الوقت</span><strong dir="ltr">${formatDateTime(record?.date || dateValue.toISOString())}</strong></div>
       <div><span>مكان الفحص</span><strong>${esc($('#visitLocation').value || '—')}</strong></div>
       <div><span>الموقع الحالي</span><strong>${esc($('#visitCurrentLocation').value || '—')}</strong></div>
+      <div><span>حالة الغسيل</span><strong>${plate ? washStatusInline(plate, dateValue) : '—'}</strong></div>
     </div>
     ${warning}`;
   host.querySelector('#visitBriefEdit')?.addEventListener('click', () => setVisitStep(1));
@@ -4310,6 +4413,7 @@ function renderVisitSummary() {
       <div><span>العداد</span><strong>${odometerValue === '' ? '—' : nf.format(parseFloat(odometerValue))}</strong></div>
       <div><span>مكان الفحص</span><strong>${esc($('#visitLocation').value || '—')}</strong></div>
       <div><span>الموقع الحالي</span><strong>${esc($('#visitCurrentLocation').value || '—')}</strong></div>
+      <div><span>حالة الغسيل</span><strong>${$('#visitPlate').value.trim() ? washStatusInline($('#visitPlate').value.trim(), visitWashReference()) : '—'}</strong></div>
       <div><span>صورة العداد</span><strong>${visit.odometerPhoto ? 'مرفقة ✓' : 'غير مرفقة'}</strong></div>
     </div>
     <div class="summary-parts">
@@ -4434,6 +4538,7 @@ function renderTodayVisits() {
       ${categoryChip(inspection)}
       <span class="v-meta">${diesel ? `${nf.format(diesel.liters)} لتر` : '—'}</span>
       <span class="st ${status.cls}">${status.label}</span>
+      ${washStatusBadge(inspection.plate, inspection.date)}
       <span class="v-meta">${photoCount} صورة</span>
       <span class="v-spacer"></span>
       <button class="btn ghost sm" type="button" data-act="visit-view" data-id="${inspection.id}">تفاصيل</button>
@@ -4472,6 +4577,7 @@ function openVisitDetails(id) {
       <div><span>الديزل</span><strong>${diesel ? `${nf.format(diesel.liters)} لتر` : '—'}</strong></div>
       <div><span>التكلفة</span><strong>${diesel?.total ? `${money.format(diesel.total)} ${state.settings.currency}` : '—'}</strong></div>
       <div><span>العداد</span><strong>${inspection.dieselOdometer === null || inspection.dieselOdometer === undefined ? '—' : nf.format(inspection.dieselOdometer)}</strong></div>
+      <div><span>حالة الغسيل</span><strong>${washStatusInline(inspection.plate, inspection.date)}</strong></div>
       <div><span>الحالة</span><strong><span class="st ${status.cls}">${status.label}</span></strong></div>
     </div>
     <div class="summary-parts">${partRows}</div>
@@ -4487,6 +4593,7 @@ function wireVisit() {
       hint.textContent = 'معدّل يدويًا';
       hint.classList.add('manual');
     }
+    renderVisitTypeChips();
   });
   setInterval(() => {
     const input = $('#visitDate');
