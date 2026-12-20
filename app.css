@@ -283,6 +283,7 @@ body[data-can-export="0"] #viewExports{display:none}
 .pricebar.is-locked #globalPrice::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 .field{display:flex;flex-direction:column;gap:6px;min-width:0}
 .field.full{grid-column:1/-1}
+@media (max-width:1080px){.visit-location-field{grid-column:1/-1}}
 .field > label,.field > .label,legend{font-size:12.5px;font-weight:700;color:var(--ink-2)}
 .req{color:#d92d20}
 .hint-auto{font-weight:700;font-size:10.5px;color:#0e7490;background:#e0f2f7;border:1px solid #bfe3ea;border-radius:999px;padding:1px 7px;margin-inline-start:4px}

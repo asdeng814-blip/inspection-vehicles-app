@@ -230,7 +230,7 @@
 
     <div class="step" id="visitStep1">
       <div class="grid triple">
-        <div class="field">
+        <div class="field full">
           <label for="visitPlate">رقم الحافلة / اللوحة <span class="req">*</span></label>
           <div class="plate-scan-wrap">
             <input id="visitPlate" type="text" list="visitPlateList" placeholder="مثال: ١٢٣٤ — أ ب ج" title="ابحث برقم الحافلة أو السائق" autocomplete="off" enterkeyhint="next">
@@ -248,11 +248,11 @@
           <label for="visitDate">وقت الجولة <span class="hint-auto" id="visitDateHint">تلقائي</span></label>
           <input id="visitDate" type="datetime-local">
         </div>
-        <div class="field">
+        <div class="field visit-location-field">
           <label for="visitLocation">مكان الفحص</label>
           <input id="visitLocation" type="text" list="inspectionLocationList" maxlength="80" placeholder="اختر أو اكتب مكان الفحص" autocomplete="off">
         </div>
-        <div class="field">
+        <div class="field full">
           <label for="visitCurrentLocation">الموقع الحالي</label>
           <div class="location-input">
             <input id="visitCurrentLocation" dir="auto" type="text" maxlength="120" placeholder="الإحداثيات أو وصف الموقع" autocomplete="off">
@@ -391,7 +391,7 @@
 
     <form id="entryForm" novalidate>
       <div class="grid">
-        <div class="field">
+        <div class="field full">
           <label for="plate">رقم الحافلة / اللوحة <span class="req">*</span></label>
           <div class="plate-scan-wrap">
             <input id="plate" name="plate" type="text" list="plateList" placeholder="مثال: ١٢٣٤ — أ ب ج" autocomplete="off" required>
@@ -399,6 +399,14 @@
           </div>
           <datalist id="plateList"></datalist>
           <p class="type-note" id="dieselTypeNote" hidden></p>
+        </div>
+
+        <div class="field full">
+          <label for="currentLocation">الموقع الحالي</label>
+          <div class="location-input">
+            <input id="currentLocation" dir="auto" name="currentLocation" type="text" maxlength="120" placeholder="الإحداثيات أو وصف الموقع" autocomplete="off">
+            <button class="btn ghost sm" type="button" data-geo-target="currentLocation">تحديد موقعي</button>
+          </div>
         </div>
 
         <div class="field">
@@ -421,14 +429,6 @@
         <div class="field">
           <label for="dieselLocation">مكان الفحص</label>
           <input id="dieselLocation" name="dieselLocation" type="text" list="inspectionLocationList" maxlength="80" placeholder="اختر أو اكتب مكان الفحص" autocomplete="off">
-        </div>
-
-        <div class="field">
-          <label for="currentLocation">الموقع الحالي</label>
-          <div class="location-input">
-            <input id="currentLocation" dir="auto" name="currentLocation" type="text" maxlength="120" placeholder="الإحداثيات أو وصف الموقع" autocomplete="off">
-            <button class="btn ghost sm" type="button" data-geo-target="currentLocation">تحديد موقعي</button>
-          </div>
         </div>
 
         <div class="field">
