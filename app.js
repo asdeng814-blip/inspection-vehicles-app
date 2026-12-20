@@ -7201,6 +7201,7 @@ function askPin(user, mode, onSuccess, titleText = '', onCancel = null) {
 }
 
 const LOGIN_LANG_KEY = 'diesel.lang.v1';
+const REMEMBER_LOGIN_KEY = 'diesel.remember.username.v1';
 const LOGIN_LANGS = {
   ar: { dir: 'rtl', code: 'ع', label: 'العربية' },
   en: { dir: 'ltr', code: 'EN', label: 'English' },
@@ -7212,16 +7213,16 @@ const LOGIN_I18N = {
   ar: {
     titleLogin: 'تسجيل الدخول', titleAdmin: 'دخول مدير النظام', titleSetup: 'إعداد مدير النظام',
     titleTotp: 'رمز المصادقة الثنائية', titleRecovery: 'رمز الاسترداد', titleBio: 'الدخول بالبصمة',
-    labelLogin: 'أدخل اسم المستخدم والرقم السري', labelAdmin: 'الرقم السري الإداري فقط — الحساب محمي برقم سري خاص',
+    labelLogin: 'أدخل اسم المستخدم وكلمة المرور', labelAdmin: 'الرقم السري الإداري فقط — الحساب محمي برقم سري خاص',
     labelSetup: 'أول تشغيل — أنشئ رقمًا سريًا قويًا لمدير النظام',
     labelTotp: 'أدخل الرمز المكوّن من 6 أرقام من تطبيق المصادقة', labelRecovery: 'أدخل أحد رموز الاسترداد المحفوظة',
-    username: 'اسم المستخدم', password: 'الرقم السري', passwordAdmin: 'الرقم السري الإداري',
+    username: 'اسم المستخدم', password: 'الرقم السري', passwordField: 'كلمة المرور', passwordAdmin: 'الرقم السري الإداري',
     passwordSetup: 'الرقم السري الجديد', passwordTotp: '000000', passwordRecovery: 'رمز الاسترداد',
     login: 'تسجيل الدخول', save: 'حفظ وفتح', verify: 'تحقق', back: 'رجوع', switch: 'تبديل المستخدم',
-    cancel: 'إلغاء', bio: 'الدخول بالبصمة', recovery: 'استخدام رمز استرداد',
+    cancel: 'إلغاء', bio: 'الدخول بالبصمة', recovery: 'استخدام رمز استرداد', remember: 'تذكرني',
     showPassword: 'إظهار كلمة المرور', hidePassword: 'إخفاء كلمة المرور', showConfirm: 'إظهار تأكيد كلمة المرور', hideConfirm: 'إخفاء تأكيد كلمة المرور',
     sync: 'تفعيل المزامنة السحابية', forgot: 'نسيت كلمة المرور؟',
-    hintLogin: 'أدخل اسم المستخدم والرقم السري.',
+    hintLogin: 'أدخل اسم المستخدم وكلمة المرور.',
     hintSetup: '12 حرفًا على الأقل مع حروف وأرقام، أو 16 رقمًا. لا تستخدم رقمًا معروفًا.',
     hintTotp: 'الرمز يتغير كل 30 ثانية. تأكد من ضبط وقت الجهاز.',
     hintRecovery: 'كل رمز استرداد يعمل مرة واحدة فقط.',
@@ -7235,10 +7236,10 @@ const LOGIN_I18N = {
     labelLogin: 'Enter your username and password', labelAdmin: 'Administrator password only — this account is protected by its own password',
     labelSetup: 'First run — create a strong administrator password',
     labelTotp: 'Enter the 6-digit code from your authenticator app', labelRecovery: 'Enter one of your saved recovery codes',
-    username: 'Username', password: 'Password', passwordAdmin: 'Administrator password',
+    username: 'Username', password: 'Password', passwordField: 'Password', passwordAdmin: 'Administrator password',
     passwordSetup: 'New password', passwordTotp: '000000', passwordRecovery: 'Recovery code',
     login: 'Sign in', save: 'Save and open', verify: 'Verify', back: 'Back', switch: 'Switch user',
-    cancel: 'Cancel', bio: 'Sign in with fingerprint', recovery: 'Use a recovery code',
+    cancel: 'Cancel', bio: 'Sign in with fingerprint', recovery: 'Use a recovery code', remember: 'Remember me',
     showPassword: 'Show password', hidePassword: 'Hide password', showConfirm: 'Show password confirmation', hideConfirm: 'Hide password confirmation',
     sync: 'Enable cloud sync', forgot: 'Forgot password?',
     hintLogin: 'Enter your username and password.',
@@ -7255,10 +7256,10 @@ const LOGIN_I18N = {
     labelLogin: 'Saisissez votre nom d’utilisateur et votre mot de passe', labelAdmin: 'Mot de passe administrateur uniquement — ce compte est protégé par son propre mot de passe',
     labelSetup: 'Premier démarrage — créez un mot de passe administrateur fort',
     labelTotp: 'Saisissez le code à 6 chiffres de votre application d’authentification', labelRecovery: 'Saisissez l’un de vos codes de récupération enregistrés',
-    username: 'Nom d’utilisateur', password: 'Mot de passe', passwordAdmin: 'Mot de passe administrateur',
+    username: 'Nom d’utilisateur', password: 'Mot de passe', passwordField: 'Mot de passe', passwordAdmin: 'Mot de passe administrateur',
     passwordSetup: 'Nouveau mot de passe', passwordTotp: '000000', passwordRecovery: 'Code de récupération',
     login: 'Se connecter', save: 'Enregistrer et ouvrir', verify: 'Vérifier', back: 'Retour', switch: 'Changer d’utilisateur',
-    cancel: 'Annuler', bio: 'Connexion par empreinte', recovery: 'Utiliser un code de récupération',
+    cancel: 'Annuler', bio: 'Connexion par empreinte', recovery: 'Utiliser un code de récupération', remember: 'Se souvenir de moi',
     showPassword: 'Afficher le mot de passe', hidePassword: 'Masquer le mot de passe', showConfirm: 'Afficher la confirmation', hideConfirm: 'Masquer la confirmation',
     sync: 'Activer la synchronisation cloud', forgot: 'Mot de passe oublié ?',
     hintLogin: 'Saisissez votre nom d’utilisateur et votre mot de passe.',
@@ -7275,10 +7276,10 @@ const LOGIN_I18N = {
     labelLogin: 'Masukkan nama pengguna dan kata sandi', labelAdmin: 'Hanya kata sandi administrator — akun ini dilindungi kata sandi khusus',
     labelSetup: 'Pertama kali — buat kata sandi administrator yang kuat',
     labelTotp: 'Masukkan kode 6 digit dari aplikasi autentikator', labelRecovery: 'Masukkan salah satu kode pemulihan tersimpan',
-    username: 'Nama pengguna', password: 'Kata sandi', passwordAdmin: 'Kata sandi administrator',
+    username: 'Nama pengguna', password: 'Kata sandi', passwordField: 'Kata sandi', passwordAdmin: 'Kata sandi administrator',
     passwordSetup: 'Kata sandi baru', passwordTotp: '000000', passwordRecovery: 'Kode pemulihan',
     login: 'Masuk', save: 'Simpan dan buka', verify: 'Verifikasi', back: 'Kembali', switch: 'Ganti pengguna',
-    cancel: 'Batal', bio: 'Masuk dengan sidik jari', recovery: 'Gunakan kode pemulihan',
+    cancel: 'Batal', bio: 'Masuk dengan sidik jari', recovery: 'Gunakan kode pemulihan', remember: 'Ingat saya',
     showPassword: 'Tampilkan kata sandi', hidePassword: 'Sembunyikan kata sandi', showConfirm: 'Tampilkan konfirmasi kata sandi', hideConfirm: 'Sembunyikan konfirmasi kata sandi',
     sync: 'Aktifkan sinkronisasi cloud', forgot: 'Lupa kata sandi?',
     hintLogin: 'Masukkan nama pengguna dan kata sandi.',
@@ -7295,10 +7296,10 @@ const LOGIN_I18N = {
     labelLogin: 'اپنا صارف نام اور پاس ورڈ درج کریں', labelAdmin: 'صرف ایڈمن پاس ورڈ — یہ اکاؤنٹ اپنے مخصوص پاس ورڈ سے محفوظ ہے',
     labelSetup: 'پہلی بار — مضبوط ایڈمن پاس ورڈ بنائیں',
     labelTotp: 'اپنے تصدیقی ایپ سے 6 ہندسوں کا کوڈ درج کریں', labelRecovery: 'اپنے محفوظ ریکوری کوڈز میں سے ایک درج کریں',
-    username: 'صارف نام', password: 'پاس ورڈ', passwordAdmin: 'ایڈمن پاس ورڈ',
+    username: 'صارف نام', password: 'پاس ورڈ', passwordField: 'پاس ورڈ', passwordAdmin: 'ایڈمن پاس ورڈ',
     passwordSetup: 'نیا پاس ورڈ', passwordTotp: '000000', passwordRecovery: 'ریکوری کوڈ',
     login: 'لاگ ان', save: 'محفوظ کریں اور کھولیں', verify: 'تصدیق کریں', back: 'واپس', switch: 'صارف تبدیل کریں',
-    cancel: 'منسوخ', bio: 'فنگر پرنٹ سے لاگ ان', recovery: 'ریکوری کوڈ استعمال کریں',
+    cancel: 'منسوخ', bio: 'فنگر پرنٹ سے لاگ ان', recovery: 'ریکوری کوڈ استعمال کریں', remember: 'مجھے یاد رکھیں',
     showPassword: 'پاس ورڈ دکھائیں', hidePassword: 'پاس ورڈ چھپائیں', showConfirm: 'پاس ورڈ کی تصدیق دکھائیں', hideConfirm: 'پاس ورڈ کی تصدیق چھپائیں',
     sync: 'کلاؤڈ مطابقت پذیری فعال کریں', forgot: 'پاس ورڈ بھول گئے؟',
     hintLogin: 'اپنا صارف نام اور پاس ورڈ درج کریں۔',
@@ -7416,7 +7417,7 @@ function applyLoginLanguage() {
   document.documentElement.dir = meta.dir;
   const selector = $('#lockLang');
   const code = $('#lockLangCode');
-  if (code) code.textContent = meta.code;
+  if (code) code.textContent = meta.label;
   if (selector) {
     selector.setAttribute('aria-label', meta.label);
     selector.setAttribute('aria-expanded', 'false');
@@ -7437,6 +7438,8 @@ function applyLoginLanguage() {
   if (forgot) forgot.textContent = lt('forgot');
   const adminText = $('#lockAdminText');
   if (adminText) adminText.textContent = lt('titleAdmin');
+  const rememberText = $('#lockRememberText');
+  if (rememberText) rememberText.textContent = lt('remember');
   const bioText = $('#lockBioText');
   if (bioText) bioText.textContent = lt('bio');
   const back = $('#lockBack');
@@ -7482,6 +7485,23 @@ function applyLoginLanguage() {
   const forgotNewPin2 = $('#forgotNewPin2');
   if (forgotNewPin2) forgotNewPin2.placeholder = ft('confirmPlaceholder');
   syncLockPasswordEyes();
+}
+
+function rememberedLoginName() {
+  try {
+    return localStorage.getItem(REMEMBER_LOGIN_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function rememberLoginName(name) {
+  try {
+    if ($('#lockRemember')?.checked && name) localStorage.setItem(REMEMBER_LOGIN_KEY, name);
+    else localStorage.removeItem(REMEMBER_LOGIN_KEY);
+  } catch {
+    /* التخزين المحلي قد يكون معطلًا */
+  }
 }
 
 function resetAppLanguage() {
@@ -7541,7 +7561,12 @@ function renderLockScreen() {
   };
 
   const title = $('#lockTitle');
-  if (title) title.textContent = titles[mode] || titles.login;
+  if (title) {
+    title.hidden = isLogin && !user;
+    title.textContent = titles[mode] || titles.login;
+  }
+  const brand = $('#lockBrand');
+  if (brand) brand.hidden = !(isLogin && !user);
   const label = $('#lockUser');
   if (label) {
     label.textContent = lockNotice
@@ -7558,6 +7583,14 @@ function renderLockScreen() {
     username.placeholder = lt('username');
     username.setAttribute('aria-label', lt('username'));
   }
+  const rememberRow = $('#lockRememberRow');
+  const remember = $('#lockRemember');
+  if (rememberRow) rememberRow.hidden = !(isLogin && !user);
+  if (remember && isLogin && !user) {
+    const savedName = rememberedLoginName();
+    remember.checked = Boolean(savedName);
+    if (savedName && username) username.value = savedName;
+  }
   const langButton = $('#lockLang');
   if (langButton) langButton.hidden = !(isLogin && !user);
   const langMenu = $('#lockLangMenu');
@@ -7568,7 +7601,7 @@ function renderLockScreen() {
   const forgotButton = $('#lockForgot');
   if (forgotButton) forgotButton.hidden = !(isLogin && !user);
   const adminButton = $('#lockAdmin');
-  if (adminButton) adminButton.hidden = !(isLogin && !user);
+  if (adminButton) adminButton.hidden = true;
 
   const pin = $('#lockPin');
   if (pin) {
@@ -7580,15 +7613,10 @@ function renderLockScreen() {
     pin.autocomplete = isTotp ? 'one-time-code' : isSetup ? 'new-password' : 'off';
     pin.placeholder = isTotp
       ? (recovery ? lt('passwordRecovery') : lt('passwordTotp'))
-      : isSetup ? lt('passwordSetup') : '';
-    pin.setAttribute('aria-label', isTotp ? lt('passwordTotp') : lt('password'));
+      : isSetup ? lt('passwordSetup') : lt('passwordField');
+    pin.setAttribute('aria-label', isTotp ? lt('passwordTotp') : lt('passwordField'));
     const wrap = pin.closest('.lock-pass');
     if (wrap) wrap.hidden = !needsPin;
-    const pinLabel = $('#lockPinLabel');
-    if (pinLabel) {
-      pinLabel.hidden = !needsPin || isTotp;
-      pinLabel.textContent = isAdmin ? lt('passwordAdmin') : lt('password');
-    }
   }
 
   const confirm = $('#lockPin2');
@@ -7716,6 +7744,7 @@ async function loginNormalUser(username, pin) {
     }
     saveUsers();
     await startSession(remote);
+    rememberLoginName(username);
     return;
   }
   if (sync.session && sync.ready && !cloudError) {
@@ -7728,6 +7757,7 @@ async function loginNormalUser(username, pin) {
     return;
   }
   await startSession(local);
+  rememberLoginName(username);
 }
 
 async function submitPin() {
@@ -7810,6 +7840,7 @@ async function submitPin() {
         gateError(lt('errInvalid'));
         return;
       }
+      rememberLoginName(username);
       if (admin.totp?.secret) {
         openGate('totp', { user: admin, message: 'أدخل رمز المصادقة لإكمال الدخول' });
         return;

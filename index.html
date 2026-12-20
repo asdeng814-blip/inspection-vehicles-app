@@ -1387,16 +1387,23 @@
         <button type="button" data-lang="ur" role="option">اردو</button>
       </div>
     </div>
+    <div class="lock-brand" id="lockBrand">
+      <img src="./icons/nogr-logo.png" alt="فحص المركبات">
+      <strong>فحص المركبات</strong>
+    </div>
     <h2 id="lockTitle">تسجيل الدخول</h2>
     <p class="muted" id="lockUser"></p>
     <input id="lockUsername" type="text" maxlength="30" autocomplete="off" placeholder="اسم المستخدم" aria-label="اسم المستخدم">
-    <label class="lock-field-label" for="lockPin" id="lockPinLabel">الرقم السري</label>
     <div class="lock-pass">
-      <input id="lockPin" type="password" maxlength="40" autocomplete="off" aria-label="الرقم السري">
+      <input id="lockPin" type="password" maxlength="40" autocomplete="off" placeholder="كلمة المرور" aria-label="كلمة المرور">
       <button class="pin-eye lock-eye" type="button" id="lockPinEye" aria-label="إظهار كلمة المرور" aria-pressed="false" title="إظهار كلمة المرور">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/><path class="eye-slash" d="M4 20 20 4"/></svg>
       </button>
     </div>
+    <label class="lock-remember" id="lockRememberRow" for="lockRemember">
+      <input id="lockRemember" type="checkbox">
+      <span id="lockRememberText">تذكرني</span>
+    </label>
     <div class="lock-pass">
       <input id="lockPin2" type="password" maxlength="40" autocomplete="new-password" placeholder="تأكيد الرقم السري" aria-label="تأكيد الرقم السري" hidden>
       <button class="pin-eye lock-eye" type="button" id="lockPin2Eye" aria-label="إظهار تأكيد كلمة المرور" aria-pressed="false" title="إظهار تأكيد كلمة المرور">
@@ -1415,7 +1422,7 @@
     <div class="lock-actions">
       <button class="btn primary" type="button" id="lockUnlock">
         <span id="lockUnlockText">تسجيل الدخول</span>
-        <svg id="lockUnlockArrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>
+        <svg id="lockUnlockArrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
       </button>
       <button class="btn ghost" type="button" id="lockSwitch" hidden>تبديل المستخدم</button>
       <button class="btn ghost" type="button" id="lockCancel" hidden>إلغاء</button>
@@ -1433,6 +1440,7 @@
       <button class="lock-link" type="button" id="lockBack" hidden>رجوع</button>
     </div>
   </div>
+  <p class="lock-credit" dir="ltr">Developed by _ Ahmed Alnajjar</p>
 </div>
 
 <dialog id="locationDialog" class="modal location-dialog">
