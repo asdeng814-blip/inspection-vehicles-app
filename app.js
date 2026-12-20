@@ -221,14 +221,15 @@ function parsePublicLocationRows(rows) {
 
 async function encodePublicLocations(rows) {
   const json = JSON.stringify(rows);
-  if (typeof CompressionStream === 'function') {
-    try {
-      const stream = new Blob([json]).stream().pipeThrough(new CompressionStream('gzip'));
-      const buffer = await new Response(stream).arrayBuffer();
-      return `g${base64UrlFromBytes(new Uint8Array(buffer))}`;
-    } catch {}
+  const plain = `j${base64UrlFromBytes(new TextEncoder().encode(json))}`;
+  if (plain.length <= 4000 || typeof CompressionStream !== 'function') return plain;
+  try {
+    const stream = new Blob([json]).stream().pipeThrough(new CompressionStream('gzip'));
+    const buffer = await new Response(stream).arrayBuffer();
+    return `g${base64UrlFromBytes(new Uint8Array(buffer))}`;
+  } catch {
+    return plain;
   }
-  return `j${base64UrlFromBytes(new TextEncoder().encode(json))}`;
 }
 
 async function decodePublicLocations(code) {
