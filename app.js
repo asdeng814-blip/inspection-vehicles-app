@@ -7569,6 +7569,7 @@ function renderLockScreen() {
   if (brand) brand.hidden = !(isLogin && !user);
   const label = $('#lockUser');
   if (label) {
+    label.hidden = isLogin && !user && !lockNotice;
     label.textContent = lockNotice
       || labels[mode]
       || (user ? `${user.name} — ${roleOf(user.role).label}` : '');
@@ -7631,7 +7632,7 @@ function renderLockScreen() {
 
   const hint = $('#lockHint');
   if (hint) {
-    hint.hidden = !(isSetup || isTotp || (isLogin && !user));
+    hint.hidden = !(isSetup || isTotp);
     hint.textContent = isSetup
       ? lt('hintSetup')
       : isTotp
