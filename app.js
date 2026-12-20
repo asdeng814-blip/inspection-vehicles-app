@@ -131,14 +131,66 @@ function locationHref(value) {
   return coords ? `https://www.google.com/maps?q=${coords.lat},${coords.lng}` : '';
 }
 
-function locationCell(value, at) {
+function locationCell(value, at, plate = '') {
   const text = String(value || '').trim();
   if (!text) return '<span class="no-photos">—</span>';
+  const coords = locationCoords(text);
   const href = state.settings.location?.maps !== false ? locationHref(text) : '';
   const title = at ? ` title="آخر تحديث: ${esc(formatDateTime(at))}"` : '';
-  return href
+  const valueHtml = href
     ? `<a class="loc-link" href="${href}" target="_blank" rel="noopener" dir="ltr"${title}>${esc(text)}</a>`
     : `<span dir="ltr"${title}>${esc(text)}</span>`;
+  if (!coords) return valueHtml;
+  return `<span class="loc-cell">${valueHtml}<span class="loc-actions">
+    <button class="loc-btn" type="button" data-loc-copy="${esc(text)}" title="نسخ الإحداثيات" aria-label="نسخ الإحداثيات">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+    </button>
+    <button class="loc-btn" type="button" data-loc-share="${esc(text)}" data-loc-plate="${esc(plate)}" title="مشاركة الموقع" aria-label="مشاركة الموقع">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="m8.2 10.8 7.6-4.4M8.2 13.2l7.6 4.4"/></svg>
+    </button>
+  </span></span>`;
+}
+
+async function copyPlainText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {}
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', '');
+  area.style.cssText = 'position:fixed;top:-1000px;opacity:0';
+  document.body.appendChild(area);
+  area.select();
+  let copied = false;
+  try {
+    copied = document.execCommand('copy');
+  } catch {}
+  area.remove();
+  return copied;
+}
+
+async function copyLocation(value) {
+  const copied = await copyPlainText(String(value || '').trim());
+  toast(copied ? 'تم نسخ الإحداثيات' : 'تعذر نسخ الإحداثيات');
+}
+
+async function shareLocation(value, plate = '') {
+  const coords = String(value || '').trim();
+  if (!coords) return;
+  const href = locationHref(coords);
+  const label = plate ? `موقع الحافلة ${plate}` : 'الموقع الحالي';
+  const text = `${label}: ${coords}${href ? `\n${href}` : ''}`;
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: label, text });
+      return;
+    } catch (error) {
+      if (error?.name === 'AbortError') return;
+    }
+  }
+  const copied = await copyPlainText(text);
+  toast(copied ? 'تم نسخ رابط الموقع — يمكنك مشاركته' : 'تعذر مشاركة الموقع');
 }
 
 function formatCoordinates(coords) {
@@ -233,6 +285,18 @@ function openLocationSettings() {
 
 function wireLocation() {
   document.addEventListener('click', (event) => {
+    const copyButton = event.target.closest('[data-loc-copy]');
+    if (copyButton) {
+      event.preventDefault();
+      copyLocation(copyButton.dataset.locCopy);
+      return;
+    }
+    const shareButton = event.target.closest('[data-loc-share]');
+    if (shareButton) {
+      event.preventDefault();
+      shareLocation(shareButton.dataset.locShare, shareButton.dataset.locPlate);
+      return;
+    }
     const button = event.target.closest('[data-geo-target]');
     if (!button) return;
     event.preventDefault();
@@ -1403,7 +1467,7 @@ function renderTable(rows) {
         <td class="num hide-md" data-label="ل/100كم">${consumptionValue ? nf.format(consumptionValue) : '—'}</td>
         <td data-label="الصور"><div class="cell-photos">${thumbs}${more}${photos.length ? '' : '<span class="no-photos">لا يوجد</span>'}</div></td>
         <td class="notes" data-label="ملاحظات" title="${esc(record.notes)}">${record.notes ? esc(record.notes) : '—'}</td>
-        <td data-label="الموقع الحالي">${locationCell(record.currentLocation, record.currentLocationAt)}</td>
+        <td data-label="الموقع الحالي">${locationCell(record.currentLocation, record.currentLocationAt, record.plate)}</td>
         <td>
           <div class="row-actions">
             <button class="icon-btn" type="button" data-act="edit" data-id="${record.id}" title="تعديل" aria-label="تعديل">
@@ -2144,7 +2208,7 @@ function renderInspectionsAll() {
         <td data-label="النوع">${categoryChip(record)}</td>
         <td class="plate" data-label="الحافلة" title="${esc(record.plate)}">${esc(record.plate)}</td>
         <td data-label="مكان الفحص">${record.location ? esc(record.location) : '—'}</td>
-        <td data-label="الموقع الحالي">${locationCell(record.currentLocation, record.currentLocationAt)}</td>
+        <td data-label="الموقع الحالي">${locationCell(record.currentLocation, record.currentLocationAt, record.plate)}</td>
         <td class="num" data-label="كمية الديزل">${record.liters === null || record.liters === undefined ? '—' : nf.format(record.liters)}</td>
         <td class="num" data-label="قراءة العداد">${record.dieselOdometer === null || record.dieselOdometer === undefined ? '—' : nf.format(record.dieselOdometer)}</td>
         <td class="num expiry-cell" data-label="انتهاء الاستمارة">${expiryCell(record.formExpiry)}</td>
@@ -2191,7 +2255,7 @@ function renderWash() {
         <td data-label="إدارة التخزين">${esc(washMultiText(record, 'storage') || '—')}</td>
         <td data-label="القائم بالمهام">${esc(washWorkersText(record) || '—')}</td>
         <td class="notes" data-label="الملاحظات" title="${esc(notes)}">${notes ? esc(notes) : '—'}</td>
-        <td data-label="الموقع الحالي">${locationCell(record.currentLocation, record.currentLocationAt)}</td>
+        <td data-label="الموقع الحالي">${locationCell(record.currentLocation, record.currentLocationAt, record.plate)}</td>
         <td data-label="الصور"><div class="cell-photos">${thumbs}${more}${photos.length ? '' : '<span class="no-photos">لا يوجد</span>'}</div></td>
         <td class="date" data-label="وقت الغسيل" title="${time}${record.user ? ` — أدخله: ${esc(record.user)}` : ''}"><span dir="ltr">${time}</span></td>
         <td>
@@ -4094,7 +4158,7 @@ function openVisitDetails(id) {
       <div><span>الحافلة</span><strong>${esc(inspection.plate)}</strong></div>
       <div><span>الوقت</span><strong dir="ltr">${formatDateTime(inspection.date)}</strong></div>
       <div><span>مكان الفحص</span><strong>${esc(inspection.location || '—')}</strong></div>
-      <div><span>الموقع الحالي</span><strong>${locationCell(inspection.currentLocation || diesel?.currentLocation, inspection.currentLocationAt || diesel?.currentLocationAt)}</strong></div>
+      <div><span>الموقع الحالي</span><strong>${locationCell(inspection.currentLocation || diesel?.currentLocation, inspection.currentLocationAt || diesel?.currentLocationAt, inspection.plate || diesel?.plate || '')}</strong></div>
       <div><span>الديزل</span><strong>${diesel ? `${nf.format(diesel.liters)} لتر` : '—'}</strong></div>
       <div><span>التكلفة</span><strong>${diesel?.total ? `${money.format(diesel.total)} ${state.settings.currency}` : '—'}</strong></div>
       <div><span>العداد</span><strong>${inspection.dieselOdometer === null || inspection.dieselOdometer === undefined ? '—' : nf.format(inspection.dieselOdometer)}</strong></div>
@@ -4689,7 +4753,7 @@ function renderFleet() {
       <td class="hide-sm">${stat ? `<span dir="ltr">${formatDate(stat.date)}</span>` : '—'}</td>
       <td class="num">${stat ? nf.format(stat.count) : '0'}</td>
       <td class="hide-md">${vehicle.notes ? esc(vehicle.notes) : '—'}</td>
-      <td data-label="الموقع الحالي">${locationCell(vehicle.currentLocation, vehicle.currentLocationAt)}</td>
+      <td data-label="الموقع الحالي">${locationCell(vehicle.currentLocation, vehicle.currentLocationAt, vehicle.plate)}</td>
       <td>
         <div class="row-actions">
           <button class="icon-btn" type="button" data-act="veh-visit" data-id="${vehicle.id}" title="بدء جولة" aria-label="بدء جولة">

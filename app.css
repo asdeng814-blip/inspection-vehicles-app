@@ -952,6 +952,11 @@ input[type=number]{font-variant-numeric:tabular-nums}
 .location-input .btn{white-space:nowrap;flex:0 0 auto}
 .loc-link{color:#0e7490;text-decoration:none;font-weight:700;overflow-wrap:anywhere}
 .loc-link:hover{text-decoration:underline}
+.loc-cell{display:inline-flex;align-items:center;justify-content:center;gap:4px;flex-wrap:wrap}
+.loc-actions{display:inline-flex;align-items:center;gap:1px;flex:0 0 auto}
+.loc-btn{display:inline-grid;place-items:center;width:24px;height:24px;padding:0;border:0;border-radius:6px;background:transparent;color:#0f766e;cursor:pointer}
+.loc-btn:hover{background:#eef7f5;color:#0c6b62}
+.loc-btn svg{width:14px;height:14px}
 .location-dialog .location-options{display:grid;gap:10px;margin:14px 0}
 .location-option{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid #e2e8f0;border-radius:12px;background:#f8fafc;cursor:pointer}
 .location-option input{width:18px;height:18px;margin-top:2px;accent-color:#0f766e;flex:0 0 auto}
@@ -1546,6 +1551,7 @@ body.drawer-open{overflow:hidden}
 .expiry-date.red{border-color:#dc2626;background:#fef2f2;color:#991b1b}
 @media print{
   .expiry-date,.expiry-input{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .loc-actions{display:none!important}
 }
 
 /* المزامنة السحابية */
