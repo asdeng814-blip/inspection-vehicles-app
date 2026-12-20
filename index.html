@@ -233,7 +233,7 @@
         <div class="field">
           <label for="visitPlate">رقم الحافلة / اللوحة <span class="req">*</span></label>
           <div class="plate-scan-wrap">
-            <input id="visitPlate" type="text" list="visitPlateList" placeholder="ابحث برقم الحافلة أو السائق" autocomplete="off" enterkeyhint="next">
+            <input id="visitPlate" type="text" list="visitPlateList" placeholder="مثال: ١٢٣٤ — أ ب ج" title="ابحث برقم الحافلة أو السائق" autocomplete="off" enterkeyhint="next">
             <button class="plate-scan-btn" type="button" data-scan-target="visitPlate" aria-label="تصوير رقم الحافلة" title="تصوير رقم الحافلة"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></button>
           </div>
           <datalist id="visitPlateList"></datalist>
@@ -391,7 +391,7 @@
     <form id="entryForm" novalidate>
       <div class="grid">
         <div class="field">
-          <label for="plate">رقم الوحدة / اللوحة <span class="req">*</span></label>
+          <label for="plate">رقم الحافلة / اللوحة <span class="req">*</span></label>
           <div class="plate-scan-wrap">
             <input id="plate" name="plate" type="text" list="plateList" placeholder="مثال: ١٢٣٤ — أ ب ج" autocomplete="off" required>
             <button class="plate-scan-btn" type="button" data-scan-target="plate" aria-label="تصوير رقم الحافلة" title="تصوير رقم الحافلة"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></button>
@@ -793,7 +793,7 @@
         <div class="wash-top">
           <div class="wash-col">
           <div class="field">
-            <label for="washPlate">رقم الحافلة <span class="req">*</span></label>
+            <label for="washPlate">رقم الحافلة / اللوحة <span class="req">*</span></label>
             <div class="plate-scan-wrap">
               <input id="washPlate" name="plate" type="text" list="plateList" placeholder="مثال: ١٢٣٤ — أ ب ج" autocomplete="off" required>
               <button class="plate-scan-btn" type="button" data-scan-target="washPlate" aria-label="تصوير رقم الحافلة" title="تصوير رقم الحافلة"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></button>
@@ -988,7 +988,7 @@
         <div class="field">
           <label for="vehPlate">رقم الحافلة / اللوحة <span class="req">*</span></label>
           <div class="plate-scan-wrap">
-            <input id="vehPlate" type="text" maxlength="40" required autocomplete="off">
+            <input id="vehPlate" type="text" maxlength="40" placeholder="مثال: ١٢٣٤ — أ ب ج" required autocomplete="off">
             <button class="plate-scan-btn" type="button" data-scan-target="vehPlate" aria-label="تصوير رقم الحافلة" title="تصوير رقم الحافلة"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></button>
           </div>
         </div>

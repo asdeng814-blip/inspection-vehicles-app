@@ -183,6 +183,7 @@ cd /workspace/project && python3 -m http.server 12000 --bind 0.0.0.0 &
 - على الجوال `.topbar` غير مثبّت (position:static) ويبقى `.topline` (التبويبات + السعر + الفلتر) مثبتًا أعلى الشاشة؛ `syncStickyTop()` يضبط `--sticky-top` على 0 تحت 760px.
 - `env(safe-area-inset-*)` مضاف إلى `.topbar` و`.wrap` لشاشات iPhone ذات الحافة (viewport-fit=cover).
 - `.modal` بحد أقصى `92dvh` مع تمرير داخلي؛ `.data-table` تتحول إلى كروت تعرض `data-label` قبل كل قيمة.
+- حقول اللوحة في الشاشات الأربع (ونافذة إضافة/تعديل المركبة) موحّدة: تسمية «رقم الحافلة / اللوحة» وplaceholder «مثال: ١٢٣٤ — أ ب ج»، و`.plate-scan-wrap` يضع زر الكاميرا داخل الحقل. حقول الموقع تستخدم `.location-input`: الزر «تحديد موقعي» يبقى بجانب الحقل بنفس ارتفاعه (40px) على كل العروض، ولا يُرجع إلى سطر مستقل على الجوال.
 
 ## الطباعة
 `@media print` على A4 أفقية. جدول «بيان الحافلات» يتحول إلى `table-layout:fixed` بعرض 100% مع `col{width:auto}` وخط 8px حتى تدخل البنود الـ21 في الصفحة بدل أن تُقص. `.filter-chip` و`.filterbar` و`.pricebar` و`.topline` و`#welcomeBar` مخفية في الطباعة، و`[data-print-filter]` يظهر سطر «تصفية: …» فقط عند وجود فلتر.
