@@ -1400,10 +1400,13 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/><path class="eye-slash" d="M4 20 20 4"/></svg>
       </button>
     </div>
-    <label class="lock-remember" id="lockRememberRow" for="lockRemember">
-      <input id="lockRemember" type="checkbox">
-      <span id="lockRememberText">تذكرني</span>
-    </label>
+    <div class="lock-options" id="lockLoginOptions">
+      <label class="lock-remember" id="lockRememberRow" for="lockRemember">
+        <input id="lockRemember" type="checkbox">
+        <span id="lockRememberText">تذكرني</span>
+      </label>
+      <button class="lock-link lock-forgot" type="button" id="lockForgot" hidden>نسيت كلمة المرور؟</button>
+    </div>
     <div class="lock-pass">
       <input id="lockPin2" type="password" maxlength="40" autocomplete="new-password" placeholder="تأكيد الرقم السري" aria-label="تأكيد الرقم السري" hidden>
       <button class="pin-eye lock-eye" type="button" id="lockPin2Eye" aria-label="إظهار تأكيد كلمة المرور" aria-pressed="false" title="إظهار تأكيد كلمة المرور">
@@ -1412,7 +1415,6 @@
     </div>
     <p class="lock-hint" id="lockHint" hidden>12 حرفًا على الأقل مع حروف وأرقام، أو 16 رقمًا. لا تستخدم رقمًا معروفًا.</p>
     <p class="lock-error" id="lockError" role="alert" hidden></p>
-    <button class="lock-link lock-forgot" type="button" id="lockForgot" hidden>نسيت كلمة المرور؟</button>
     <div class="lock-links">
       <button class="lock-link admin" type="button" id="lockAdmin" hidden>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.4-2.9 8.4-7 10-4.1-1.6-7-5.6-7-10V6l7-3z"/><path d="M9.5 12l1.8 1.8 3.4-3.6"/></svg>

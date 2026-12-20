@@ -7584,6 +7584,8 @@ function renderLockScreen() {
     username.placeholder = lt('username');
     username.setAttribute('aria-label', lt('username'));
   }
+  const loginOptions = $('#lockLoginOptions');
+  if (loginOptions) loginOptions.hidden = !(isLogin && !user);
   const rememberRow = $('#lockRememberRow');
   const remember = $('#lockRemember');
   if (rememberRow) rememberRow.hidden = !(isLogin && !user);
