@@ -137,8 +137,8 @@ function locationCell(value, at, plate = '') {
   const coords = locationCoords(text);
   const href = state.settings.location?.maps !== false ? locationHref(text) : '';
   const title = at ? ` title="آخر تحديث: ${esc(formatDateTime(at))}"` : '';
-  const valueHtml = href
-    ? `<a class="loc-link" href="${href}" target="_blank" rel="noopener" dir="ltr"${title}>${esc(text)}</a>`
+  const valueHtml = coords
+    ? `<a class="loc-link" href="${href || '#'}" data-loc-open="${esc(text)}" data-loc-plate="${esc(plate)}" aria-haspopup="dialog" target="_blank" rel="noopener" dir="ltr"${title}>${esc(text)}</a>`
     : `<span dir="ltr"${title}>${esc(text)}</span>`;
   if (!coords) return valueHtml;
   return `<span class="loc-cell">${valueHtml}<span class="loc-actions">
@@ -175,22 +175,49 @@ async function copyLocation(value) {
   toast(copied ? 'تم نسخ الإحداثيات' : 'تعذر نسخ الإحداثيات');
 }
 
-async function shareLocation(value, plate = '') {
-  const coords = String(value || '').trim();
-  if (!coords) return;
-  const href = locationHref(coords);
+function locationSharePayload(value, plate = '') {
+  const coordsText = String(value || '').trim();
+  const coords = locationCoords(coordsText);
+  const href = coords ? locationHref(coordsText) : '';
   const label = plate ? `موقع الحافلة ${plate}` : 'الموقع الحالي';
-  const text = `${label}: ${coords}${href ? `\n${href}` : ''}`;
-  if (navigator.share) {
-    try {
-      await navigator.share({ title: label, text });
-      return;
-    } catch (error) {
-      if (error?.name === 'AbortError') return;
-    }
+  const text = `${label}: ${coordsText}`;
+  const message = href ? `${text}\n${href}` : text;
+  return { coordsText, coords, href, label, text, message };
+}
+
+function openLocationShare(value, plate = '') {
+  const data = locationSharePayload(value, plate);
+  if (!data.coordsText) return;
+  const dialog = $('#locationShareDialog');
+  if (!dialog) {
+    copyLocation(data.coordsText);
+    return;
   }
-  const copied = await copyPlainText(text);
-  toast(copied ? 'تم نسخ رابط الموقع — يمكنك مشاركته' : 'تعذر مشاركة الموقع');
+  $('#locShareTitle').textContent = plate || 'الموقع الحالي';
+  $('#locShareCoords').textContent = data.coordsText;
+  $('#locShareMapBadge').textContent = plate || 'الموقع';
+  const previewLink = $('#locSharePreviewLink');
+  previewLink.href = data.href || '#';
+  previewLink.hidden = !data.href;
+  const maps = $('#locShareMaps');
+  maps.href = data.href || '#';
+  maps.hidden = !data.href;
+  $('#locShareGmail').href = `https://mail.google.com/mail/?view=cm&fs=1&su=${encodeURIComponent(data.label)}&body=${encodeURIComponent(data.message)}`;
+  $('#locShareWhatsapp').href = `https://wa.me/?text=${encodeURIComponent(data.message)}`;
+  dialog.dataset.locShareHref = data.href;
+  dialog.dataset.locShareText = data.text;
+  dialog.dataset.locShareMessage = data.message;
+  dialog.dataset.locShareLabel = data.label;
+  $('#locShareNative').hidden = !navigator.share;
+  $('#locShareNote').textContent = data.href
+    ? 'رابط خرائط Google — شاركه عبر التطبيق المناسب.'
+    : 'لا توجد إحداثيات، سيُشارك وصف الموقع كنص.';
+  if (dialog.open) dialog.close();
+  dialog.showModal();
+}
+
+async function shareLocation(value, plate = '') {
+  openLocationShare(value, plate);
 }
 
 let sharedPublicLocations = [];
@@ -333,9 +360,9 @@ function renderPublicLocations(rows) {
     const coords = `${row.lat}, ${row.lng}`;
     const href = `https://www.google.com/maps?q=${row.lat},${row.lng}`;
     const at = row.at && !Number.isNaN(new Date(row.at).getTime()) ? formatDateTime(row.at) : '';
-    return `<a class="public-row" href="${href}" target="_blank" rel="noopener">
+    return `<a class="public-row" href="${href}" data-loc-open="${esc(coords)}" data-loc-plate="${esc(row.plate || '')}" aria-haspopup="dialog" target="_blank" rel="noopener">
       <span class="public-row-main"><strong>${esc(row.plate || 'بدون رقم')}</strong><span dir="ltr">${coords}</span></span>
-      <span class="public-row-side">${at ? `<span>${at}</span>` : ''}<span class="public-open">فتح الخريطة</span></span>
+      <span class="public-row-side">${at ? `<span>${at}</span>` : ''}<span class="public-open">مشاركة الموقع</span></span>
     </a>`;
   }).join('');
   const meta = $('#publicMeta');
@@ -437,6 +464,12 @@ async function openLocationSettings() {
 
 function wireLocation() {
   document.addEventListener('click', (event) => {
+    const openLink = event.target.closest('[data-loc-open]');
+    if (openLink) {
+      event.preventDefault();
+      openLocationShare(openLink.dataset.locOpen, openLink.dataset.locPlate);
+      return;
+    }
     const copyButton = event.target.closest('[data-loc-copy]');
     if (copyButton) {
       event.preventDefault();
@@ -453,6 +486,30 @@ function wireLocation() {
     if (!button) return;
     event.preventDefault();
     fillCurrentLocation(button.dataset.geoTarget);
+  });
+  const shareDialog = $('#locationShareDialog');
+  $('#locShareClose')?.addEventListener('click', () => shareDialog?.close());
+  shareDialog?.addEventListener('click', (event) => {
+    if (event.target === shareDialog) shareDialog.close();
+  });
+  $('#locShareCopy')?.addEventListener('click', async () => {
+    const value = shareDialog?.dataset.locShareHref || shareDialog?.dataset.locShareMessage || '';
+    if (!value) return;
+    const copied = await copyPlainText(value);
+    toast(copied ? 'تم نسخ رابط الموقع' : 'تعذر نسخ الرابط');
+  });
+  $('#locShareNative')?.addEventListener('click', async () => {
+    if (!navigator.share) return;
+    const href = shareDialog?.dataset.locShareHref || '';
+    try {
+      await navigator.share({
+        title: shareDialog?.dataset.locShareLabel || 'الموقع الحالي',
+        text: shareDialog?.dataset.locShareText || '',
+        ...(href ? { url: href } : {}),
+      });
+    } catch (error) {
+      if (error?.name !== 'AbortError') toast('تعذر مشاركة الموقع');
+    }
   });
   $('#fleetLocationSettings')?.addEventListener('click', openLocationSettings);
   $('#locPublicLink')?.addEventListener('focus', (event) => event.target.select());

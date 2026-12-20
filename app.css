@@ -994,6 +994,53 @@ input[type=number]{font-variant-numeric:tabular-nums}
 .location-public small{display:block;font-size:11px;line-height:1.6;color:#64748b;text-align:start}
 .location-public .btn[disabled]{opacity:.45;cursor:not-allowed}
 
+/* مشاركة موقع المركبة */
+.location-share-dialog{width:min(94vw,560px);border-radius:22px;background:#f1f5f9}
+.loc-share-body{padding:18px;display:grid;gap:14px}
+.loc-share-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.loc-share-head h2{font-size:18px;margin:0}
+.loc-share-close{display:grid;place-items:center;width:34px;height:34px;padding:0;border:0;border-radius:50%;background:#fff;color:#0f172a;cursor:pointer;box-shadow:0 1px 2px #0f172a14}
+.loc-share-close:hover{background:#e2e8f0}
+.loc-share-close svg{width:18px;height:18px}
+.loc-share-preview{display:grid;grid-template-columns:1.1fr .9fr;min-height:156px;border-radius:16px;overflow:hidden;background:#fff;box-shadow:0 12px 26px -20px rgba(16,24,40,.5)}
+.loc-share-map{position:relative;min-height:156px;background:
+  radial-gradient(circle at 18% 72%, #bfe7d9 0 8%, transparent 8.5%),
+  radial-gradient(circle at 82% 22%, #cfe3f7 0 10%, transparent 10.5%),
+  linear-gradient(116deg, transparent 0 44%, #ffffff 44% 46%, transparent 46% 100%),
+  linear-gradient(28deg, transparent 0 58%, #ffffff 58% 60%, transparent 60% 100%),
+  repeating-linear-gradient(90deg, transparent 0 34px, #ffffff88 34px 36px),
+  #dbeafe}
+.loc-share-map::after{content:"";position:absolute;inset:0;background:linear-gradient(135deg,#0f766e12,transparent 55%)}
+.loc-share-pin{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:1;display:grid;place-items:center;width:40px;height:40px;border-radius:50% 50% 50% 8px;background:#0f766e;color:#fff;box-shadow:0 8px 18px -6px #0f766eaa;rotate:-45deg}
+.loc-share-pin svg{width:21px;height:21px;rotate:45deg}
+.loc-share-map-badge{position:absolute;left:12px;bottom:12px;z-index:1;max-width:calc(100% - 24px);padding:4px 8px;border-radius:999px;background:#ffffffd9;color:#0f172a;font-size:10.5px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;backdrop-filter:blur(4px)}
+.loc-share-info{display:flex;flex-direction:column;justify-content:center;gap:4px;min-width:0;padding:16px;background:#fff;text-align:start}
+.loc-share-info strong{font-size:15px;color:#0f172a;overflow-wrap:anywhere}
+.loc-share-info span{font-size:12px;color:#0e7490;font-weight:700;overflow-wrap:anywhere}
+.loc-share-info a{font-size:11.5px;color:#64748b;text-decoration:none;font-weight:700}
+.loc-share-info a:hover{text-decoration:underline}
+.loc-share-actions{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.loc-share-action{display:grid;place-items:center;gap:6px;min-width:0;padding:4px 2px;border:0;border-radius:12px;background:transparent;color:#0f172a;text-decoration:none;font:inherit;font-size:11px;font-weight:800;cursor:pointer}
+.loc-share-action:hover{background:#e2e8f066}
+.loc-share-ico{display:grid;place-items:center;width:48px;height:48px;border-radius:50%;background:#fff;color:#0f766e;box-shadow:0 4px 12px -6px #0f172a55;transition:transform .15s}
+.loc-share-action:hover .loc-share-ico{transform:translateY(-1px)}
+.loc-share-ico svg{width:22px;height:22px}
+.loc-share-action.maps .loc-share-ico{background:#0f766e;color:#fff}
+.loc-share-action.gmail .loc-share-ico{color:#d93025}
+.loc-share-action.whatsapp .loc-share-ico{color:#25d366}
+.loc-share-action.copy .loc-share-ico{background:#0e7490;color:#fff}
+.loc-share-native{justify-self:center;width:auto}
+.loc-share-note{margin:0;text-align:center;font-size:11px;color:var(--muted);line-height:1.6}
+@media (max-width:520px){
+  .loc-share-body{padding:14px;gap:11px}
+  .loc-share-preview{grid-template-columns:1fr .85fr;min-height:138px}
+  .loc-share-map{min-height:138px}
+  .loc-share-info{padding:12px}
+  .loc-share-actions{gap:4px}
+  .loc-share-ico{width:44px;height:44px}
+  .loc-share-action{font-size:10px}
+}
+
 body.public-mode .topbar,
 body.public-mode .wrap,
 body.public-mode .drawer,

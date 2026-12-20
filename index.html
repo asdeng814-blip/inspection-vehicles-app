@@ -1488,7 +1488,7 @@
       </label>
       <label class="location-option" for="locMaps">
         <input id="locMaps" type="checkbox">
-        <span><strong>إظهار رابط الخريطة</strong><small>تحويل الإحداثيات في الجداول إلى رابط يفتح خرائط Google.</small></span>
+        <span><strong>إظهار رابط الخريطة</strong><small>تحويل الإحداثيات في الجداول إلى رابط يفتح نافذة مشاركة الموقع مع خيار خرائط Google.</small></span>
       </label>
     </div>
     <div class="location-public">
@@ -1505,6 +1505,50 @@
       <button class="btn primary" type="submit">حفظ الإعدادات</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="locationShareDialog" class="modal location-share-dialog" aria-labelledby="locShareHeading">
+  <div class="loc-share-body">
+    <header class="loc-share-head">
+      <h2 id="locShareHeading">مشاركة</h2>
+      <button class="loc-share-close" type="button" id="locShareClose" aria-label="إغلاق">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </header>
+    <div class="loc-share-preview">
+      <div class="loc-share-map" aria-hidden="true">
+        <span class="loc-share-pin">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>
+        </span>
+        <span class="loc-share-map-badge" id="locShareMapBadge"></span>
+      </div>
+      <div class="loc-share-info">
+        <strong id="locShareTitle"></strong>
+        <span id="locShareCoords" dir="ltr"></span>
+        <a id="locSharePreviewLink" href="#" target="_blank" rel="noopener">خرائط Google</a>
+      </div>
+    </div>
+    <div class="loc-share-actions">
+      <button class="loc-share-action copy" type="button" id="locShareCopy">
+        <span class="loc-share-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></span>
+        <span>نسخ الرابط</span>
+      </button>
+      <a class="loc-share-action whatsapp" id="locShareWhatsapp" href="#" target="_blank" rel="noopener">
+        <span class="loc-share-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11.8a8 8 0 0 1-11.9 7L4 20l1.2-4A8 8 0 1 1 20 11.8z"/><path d="M8.5 8.8c.4-.1.8 0 1 .4l.7 1.2c.2.3.1.7-.2.9l-.5.4c.5 1 1.3 1.8 2.3 2.3l.4-.5c.2-.3.6-.4.9-.2l1.2.7c.4.2.5.6.4 1-.2.8-1 1.3-1.8 1.2-3-.5-5.4-2.9-5.9-5.9-.1-.8.4-1.6 1.2-1.8z"/></svg></span>
+        <span>WhatsApp</span>
+      </a>
+      <a class="loc-share-action gmail" id="locShareGmail" href="#" target="_blank" rel="noopener">
+        <span class="loc-share-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg></span>
+        <span>Gmail</span>
+      </a>
+      <a class="loc-share-action maps" id="locShareMaps" href="#" target="_blank" rel="noopener">
+        <span class="loc-share-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></svg></span>
+        <span>خرائط Google</span>
+      </a>
+    </div>
+    <button class="btn ghost sm loc-share-native" type="button" id="locShareNative" hidden>مشاركة عبر تطبيقات أخرى</button>
+    <p class="loc-share-note" id="locShareNote">سيُفتح رابط الموقع في التطبيق المناسب للمشاركة.</p>
+  </div>
 </dialog>
 
 <div id="pdfReport" class="pdf-report" aria-hidden="true"></div>
