@@ -24,7 +24,7 @@ cd /workspace/project && python3 -m http.server 12000 --bind 0.0.0.0 &
 - لا أسرار في الشيفرة: لا `service_role` ولا كلمات مرور ولا رموز وصول. مفتاح Supabase `publishable` عام ومقصود للعميل، والحماية عبر Auth + RLS. التطبيق ثابت (بلا سيرفر وبلا خطوة بناء) ولا يقرأ `process.env`، ولا يوجد أي `fetch` خارجي إلا طلبات Supabase عند تفعيل المزامنة (الخطوط فقط من Google Fonts قبل ذلك). لا تُضِف `.env` إلى مجلد النشر لأنه يُخدَّم علنًا؛ `.gitignore` يستثني `.env` و`node_modules/` و`venv/`، و`.env.example` نموذج توثيقي بلا قيم.
 
 ## النموذج البياني
-- `records` (الديزل): `{id, visitId?, type, typeName, plate, driver, station, date, liters, price, total, odometer, notes, currentLocation, currentLocationAt, photos[]}`.
+- `records` (الديزل): `{id, visitId?, type, typeName, plate, driver, station, location, date, liters, price, total, odometer, notes, currentLocation, currentLocationAt, photos[]}`.
 - `inspections` (بيان الحافلات): `{id, visitId?, type, typeName, plate, driver, location, date, liters, dieselOdometer, formExpiry?, inspectionExpiry?, items{key:ok|note|bad}, itemNotes{key}, itemPhotos{key:[photo]}, notes, currentLocation, currentLocationAt, photos[]}`. `location` من `INSPECTION_LOCATIONS` = «موقع الشميسى» / «موقع العكيشية» / «المدينة المنورة»، لكن الحقل نصي `input[list=inspectionLocationList]` يقبل كتابة مكان مخصص أيضًا.
 - `photos`: `{id, blob, name, createdAt}` — الصور تُشار إليها بالمعرّف مع `thumb` (dataURL) داخل السجل.
 - `vehicles` (المركبات): `{id, plate, plateKey, type, typeName, driver, notes, currentLocation, currentLocationAt, order?, createdAt, updatedAt}`.
@@ -40,6 +40,7 @@ cd /workspace/project && python3 -m http.server 12000 --bind 0.0.0.0 &
 - الأجزاء: `.vpart[data-vpart="<key>"]` — لا تستخدم `.part` (محجوز لنموذج بيان الحافلات).
 - دوال أساسية: `resetVisitState`, `renderVisitParts`, `setVisitStep`, `saveVisit`, `renderTodayVisits`, `openVisitDetails`.
 - `inspectionPhotosOf(record)` تجمع صور البيان + صور الأجزاء؛ استخدمها في الجداول والتصدير والنسخ الاحتياطي والحذف.
+- «جرد الديزل» فيه حقل «مكان الفحص» (`#dieselLocation`) بنفس تصميم الجولة/البيان، يُحفظ في `record.location` ويظهر في جدول السجلات وعمود تصدير Excel وتقرير PDF، وتُنسخ قيمته من «مكان الفحص» في الجولة إلى سجل الديزل المرتبط.
 - `inspectionNoteText(record)` تدمج الملاحظات العامة مع ملاحظات الأجزاء.
 - الحقلان المشتركان في الشاشات الثلاث (`#visitLiters`/`#liters`/`#inspLiters` و`#visitOdometer`/`#odometer`/`#inspOdometer`) بنفس التسمية «كمية الديزل (لتر)» و«قراءة العداد (كم)». بيان الحافلات يحفظ `liters`، والجولات تنسخ كمية الديزل والعداد إلى سجل البيان (`saveVisit`)، ويُعرضان في جدول البيان وعمودي التصدير و`buildBusesReport`. كمية الديزل في بيان الحافلات لا تُضاف تلقائيًا إلى جرد الديزل (تبقى لقطة البيان فقط).
 - حقلان اختياريان في «بيان الحافلات»: `#inspFormExpiry` «موعد انتهاء الاستمارة» و`#inspInspectionExpiry` «موعد انتهاء الفحص الدوري» (`type=date`). يُخزَّنان ISO عند منتصف النهار المحلي في `formExpiry`/`inspectionExpiry` (أو `null`) عبر `dateOnlyIso`، ويُعاد تحميلهما في التعديل عبر `dateInputValue`، ويظهران في جدول البيان بعمودين بعد «قراءة العداد» وفي تصدير Excel بعمودين بنمط تاريخ `dd/mm/yyyy` بلا وقت (`xlsxDateOnly` + `cellXfs` رقم 4)، ويُضافان إلى خلية «ملاحظات» في `buildBusesReport`. السجلات القديمة بلا الحقلين تعرض «—». الجولة التي تنشئ بيانًا لا تملأهما.

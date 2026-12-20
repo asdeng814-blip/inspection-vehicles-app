@@ -1331,6 +1331,7 @@ function setEditing(record) {
   form.plate.value = record.plate || '';
   form.driver.value = record.driver || '';
   form.station.value = record.station || '';
+  if (form.dieselLocation) form.dieselLocation.value = record.location || '';
   form.date.value = nowInputValue(new Date(record.date));
   form.liters.value = record.liters ?? '';
   form.odometer.value = record.odometer ?? '';
@@ -1408,6 +1409,7 @@ async function saveRecord(event) {
     plate: form.plate.value.trim(),
     driver: form.driver.value.trim(),
     station: form.station.value.trim(),
+    location: form.dieselLocation ? form.dieselLocation.value.trim() : previous?.location || '',
     date: new Date(form.date.value).toISOString(),
     liters,
     price,
@@ -1471,7 +1473,7 @@ function filteredRecords() {
     if (from && key < from) return false;
     if (to && key > to) return false;
     if (!term) return true;
-    return [record.plate, record.driver, record.station, record.notes, record.currentLocation, categoryName(record)]
+    return [record.plate, record.driver, record.station, record.location, record.notes, record.currentLocation, categoryName(record)]
       .some((value) => String(value || '').toLowerCase().includes(term));
   });
 }
@@ -1619,6 +1621,7 @@ function renderTable(rows) {
         <td data-label="النوع">${categoryChip(record)}</td>
         <td class="plate" data-label="الوحدة" title="${esc(record.plate)}">${esc(record.plate)}</td>
         <td data-label="السائق">${record.driver ? esc(record.driver) : '<span class="no-photos">—</span>'}</td>
+        <td data-label="مكان الفحص">${record.location ? esc(record.location) : '<span class="no-photos">—</span>'}</td>
         <td class="num strong" data-label="الكمية (لتر)">${nf.format(record.liters)}</td>
         <td class="num" data-label="الإجمالي">${record.total === null || record.total === undefined ? '—' : money.format(record.total)}</td>
         <td class="num hide-sm" data-label="العداد (كم)">${record.odometer === null || record.odometer === undefined ? '—' : nf.format(record.odometer)}</td>
@@ -1646,10 +1649,10 @@ function renderTable(rows) {
   if (rows.length) {
     foot.innerHTML = `
       <tr>
-        <td colspan="4">الإجمالي (${nf.format(rows.length)} عملية)</td>
+        <td colspan="5">الإجمالي (${nf.format(rows.length)} عملية)</td>
         <td class="num">${nf.format(sum(rows, (r) => r.liters))}</td>
-        <td class="hide-sm"></td>
         <td class="num">${money.format(sum(rows, (r) => r.total))}</td>
+        <td></td>
         <td colspan="5"></td>
       </tr>`;
   } else {
@@ -2737,8 +2740,8 @@ function dieselDetailSheet(rows, name = 'جرد الديزل') {
   const consumption = consumptionMap();
   return {
     name,
-    widths: [6, 18, 16, 14, 14, 16, 12, 10, 12, 12, 12, 10, 34, 24, 14],
-    header: ['م', 'التاريخ', 'نوع الوحدة', 'رقم الوحدة', 'السائق', 'المحطة', 'كمية الديزل (لتر)',
+    widths: [6, 18, 16, 14, 14, 16, 16, 12, 10, 12, 12, 12, 10, 34, 24, 14],
+    header: ['م', 'التاريخ', 'نوع الوحدة', 'رقم الوحدة', 'السائق', 'المحطة', 'مكان الفحص', 'كمية الديزل (لتر)',
       'سعر اللتر', 'الإجمالي', 'قراءة العداد', 'الاستهلاك (ل/100كم)', 'عدد الصور', 'ملاحظات', 'الموقع الحالي', 'المستخدم'],
     rows: rows.map((record, index) => [
       index + 1,
@@ -2747,6 +2750,7 @@ function dieselDetailSheet(rows, name = 'جرد الديزل') {
       record.plate,
       record.driver || '',
       record.station || '',
+      record.location || '',
       record.liters,
       record.price ?? '',
       record.total ?? '',
@@ -2757,7 +2761,7 @@ function dieselDetailSheet(rows, name = 'جرد الديزل') {
       record.currentLocation || '',
       record.user || '',
     ]),
-    total: ['', 'الإجمالي', '', `${rows.length} عملية`, '', '',
+    total: ['', 'الإجمالي', '', `${rows.length} عملية`, '', '', '',
       Number(sum(rows, (r) => r.liters).toFixed(2)), '',
       Number(sum(rows, (r) => r.total).toFixed(2)), '', '', '', '', '', ''],
   };
@@ -3067,6 +3071,7 @@ function buildDieselReport(rows, meta) {
       <td><span class="rpt-type">${esc(categoryName(record))}</span></td>
       <td class="plate">${esc(record.plate)}</td>
       <td>${esc(record.driver || '—')}</td>
+      <td>${esc(record.location || '—')}</td>
       <td class="num">${nf.format(record.liters)}</td>
       <td class="num">${record.price === null || record.price === undefined ? '—' : nf.format(record.price)}</td>
       <td class="num">${record.total === null || record.total === undefined ? '—' : money.format(record.total)}</td>
@@ -3083,6 +3088,7 @@ function buildDieselReport(rows, meta) {
       <th style="width:70px">النوع</th>
       <th style="width:112px">الوحدة</th>
       <th style="width:100px">السائق</th>
+      <th style="width:64px">مكان الفحص</th>
       <th style="width:62px">الكمية (ل)</th>
       <th style="width:44px">السعر</th>
       <th style="width:58px">الإجمالي</th>
@@ -3093,7 +3099,7 @@ function buildDieselReport(rows, meta) {
     </tr></thead>
     <tbody>${body}</tbody>
     <tfoot><tr>
-      <td colspan="5">الإجمالي (${nf.format(rows.length)} عملية)</td>
+      <td colspan="6">الإجمالي (${nf.format(rows.length)} عملية)</td>
       <td class="num">${nf.format(sum(rows, (r) => r.liters))}</td>
       <td></td>
       <td class="num">${money.format(sum(rows, (r) => r.total))}</td>
@@ -4186,6 +4192,7 @@ async function saveVisit() {
       plate,
       driver: $('#visitDriver').value.trim(),
       station: '',
+      location: $('#visitLocation').value.trim(),
       date: dateISO,
       liters,
       price,
