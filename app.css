@@ -1174,7 +1174,7 @@ body[data-can-import="0"] .import-steps{display:none}
 
 .lock-screen{
   position:fixed;inset:0;z-index:9000;display:flex;align-items:center;justify-content:center;
-  padding:20px 20px 48px;background:rgba(9,32,38,.72);backdrop-filter:blur(4px);
+  padding:20px;background:rgba(9,32,38,.72);backdrop-filter:blur(4px);
 }
 .lock-screen[hidden]{display:none}
 .lock-card{
@@ -1193,7 +1193,7 @@ body[data-can-import="0"] .import-steps{display:none}
 .lock-remember[hidden]{display:none}
 .lock-card .lock-remember input{width:15px;height:15px;min-width:15px;margin:0;padding:0;accent-color:#C89914}
 .lock-card input::placeholder{letter-spacing:normal;font-size:13px;font-weight:500;color:#94a3b8}
-.lock-credit{position:absolute;inset-inline:0;bottom:14px;text-align:center;font-size:11.5px;color:#e2e8f0;opacity:.9;pointer-events:none}
+.lock-credit{width:100%;margin:2px 0 0;text-align:center;font-size:11px;color:#64748b}
 .lock-card input{
   width:100%;padding:11px 12px;border-radius:12px;border:1px solid var(--line);
   font:inherit;font-size:17px;text-align:center;letter-spacing:.4em;
@@ -1238,8 +1238,9 @@ body[data-can-import="0"] .import-steps{display:none}
 .lock-link.admin{display:flex;align-items:center;justify-content:center;gap:7px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a}
 .lock-link.admin:hover{background:#eef2f6}
 .lock-link.admin svg{width:16px;height:16px;color:#0f766e}
-.lock-actions{display:flex;gap:8px;width:100%}
-#lockUnlock{width:100%}
+.lock-actions{display:flex;justify-content:center;gap:8px;width:100%}
+#lockUnlock{width:50%;flex:0 0 50%}
+html[dir="rtl"] #lockPin{text-align:right}
 .lock-actions .btn{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:8px}
 .lock-actions .btn svg{width:17px;height:17px;flex:0 0 auto}
 .lock-actions .btn svg[hidden]{display:none}
