@@ -1404,6 +1404,7 @@ async function saveRecord(event) {
 
   const record = {
     id: previous?.id || uid(),
+    visitId: previous?.visitId || undefined,
     type,
     typeName: categoryOf(type)?.name || '',
     plate: form.plate.value.trim(),
@@ -3957,10 +3958,13 @@ function wireEvents() {
 const MAX_PART_PHOTOS = 3;
 
 const visit = {
+  id: '',
   step: 1,
   type: '',
   odometerPhoto: null,
   parts: {},
+  missing: [],
+  headerSaving: false,
 };
 
 function itemPhotosOf(record) {
@@ -3984,10 +3988,13 @@ function inspectionNoteText(record) {
 
 function resetVisitState(keepType) {
   const list = state.settings.categories;
+  visit.id = uid();
   visit.step = 1;
   visit.type = list.some((category) => category.id === keepType) ? keepType : list[0]?.id || '';
   visit.keepType = keepType || '';
   visit.odometerPhoto = null;
+  visit.missing = [];
+  visit.headerSaving = false;
   visit.parts = Object.fromEntries(
     INSPECTION_ITEMS.map((item) => [item.key, { status: 'ok', note: '', photos: [] }]),
   );
@@ -4102,6 +4109,7 @@ function setVisitStep(step, scroll = true) {
     li.classList.toggle('on', index === step);
     li.classList.toggle('done', index < step);
   });
+  if (step === 2) renderVisitBrief();
   if (step === 3) renderVisitSummary();
   if (scroll) {
     const card = $('#viewVisit .visit');
@@ -4123,6 +4131,99 @@ function visitTotals() {
   };
 }
 
+async function saveVisitHeader() {
+  const plate = $('#visitPlate').value.trim();
+  const driver = $('#visitDriver').value.trim();
+  const currentLocation = $('#visitCurrentLocation').value.trim();
+  const { liters, price, total } = visitTotals();
+  const existing = state.records.find((record) => record.visitId === visit.id) || null;
+
+  if (plate) await upsertVehicle(plate, visit.type, driver, currentLocation);
+
+  if (!plate || !(liters > 0)) {
+    if (existing) {
+      await deletePhotos(existing.photos);
+      await idb.del('records', existing.id);
+      const index = state.records.findIndex((record) => record.id === existing.id);
+      if (index >= 0) state.records.splice(index, 1);
+      if (visit.odometerPhoto?.id) {
+        visit.odometerPhoto = null;
+        renderOdoPreview();
+      }
+    }
+    return null;
+  }
+
+  const odometerValue = $('#visitOdometer').value;
+  const odometer = odometerValue === '' ? null : parseFloat(odometerValue);
+  const photos = await persistPhotos(visit.odometerPhoto ? [visit.odometerPhoto] : [], existing?.photos || []);
+  visit.odometerPhoto = photos[0] || null;
+  const now = new Date().toISOString();
+  const locationChanged = Boolean(currentLocation && currentLocation !== (existing?.currentLocation || ''));
+  const record = {
+    id: existing?.id || uid(),
+    visitId: visit.id,
+    type: visit.type,
+    typeName: categoryOf(visit.type)?.name || '',
+    plate,
+    driver,
+    station: '',
+    location: $('#visitLocation').value.trim(),
+    date: new Date(visit.dateManual && $('#visitDate').value ? $('#visitDate').value : Date.now()).toISOString(),
+    liters,
+    price,
+    total,
+    odometer: Number.isFinite(odometer) ? odometer : null,
+    notes: $('#visitNotes').value.trim(),
+    currentLocation,
+    currentLocationAt: currentLocation ? (locationChanged ? now : existing?.currentLocationAt || '') : '',
+    photos,
+    user: existing?.user || currentUserName(),
+    createdAt: existing?.createdAt || now,
+    updatedAt: now,
+  };
+  if (existing) record.updatedBy = currentUserName();
+  await idb.put('records', record);
+  const index = state.records.findIndex((item) => item.id === record.id);
+  if (index >= 0) state.records[index] = record;
+  else state.records.push(record);
+  return record;
+}
+
+function renderVisitBrief() {
+  const host = $('#visitBrief');
+  if (!host) return;
+  const plate = $('#visitPlate').value.trim();
+  const driver = $('#visitDriver').value.trim();
+  const { liters } = visitTotals();
+  const record = state.records.find((item) => item.visitId === visit.id) || null;
+  const dateValue = visit.dateManual && $('#visitDate').value ? new Date($('#visitDate').value) : new Date();
+  let status;
+  if (!plate) status = ['warn', 'بانتظار رقم الحافلة'];
+  else if (record) status = ['ok', 'بيانات الحافلة والديزل محفوظة'];
+  else if (liters > 0) status = ['warn', 'لم تُحفظ بيانات الديزل بعد'];
+  else status = ['note', 'بيانات الحافلة محفوظة — بدون كمية ديزل'];
+  const warning = visit.missing?.length
+    ? `<p class="visit-brief-warn">ناقص: ${esc(visit.missing.join('، '))} — يمكنك إكماله لاحقًا قبل الحفظ.</p>`
+    : '';
+  host.innerHTML = `
+    <div class="visit-brief-head">
+      <strong>بيانات الجولة</strong>
+      <span class="visit-brief-state ${status[0]}">${status[1]}</span>
+      <button class="btn ghost sm" type="button" id="visitBriefEdit">تعديل البيانات</button>
+    </div>
+    <div class="visit-brief-grid">
+      <div><span>الحافلة</span><strong>${esc(plate || '—')}</strong></div>
+      <div><span>السائق</span><strong>${esc(driver || '—')}</strong></div>
+      <div><span>الديزل</span><strong>${liters > 0 ? `${nf.format(liters)} لتر` : 'لم يُسجل'}</strong></div>
+      <div><span>الوقت</span><strong dir="ltr">${formatDateTime(record?.date || dateValue.toISOString())}</strong></div>
+      <div><span>مكان الفحص</span><strong>${esc($('#visitLocation').value || '—')}</strong></div>
+      <div><span>الموقع الحالي</span><strong>${esc($('#visitCurrentLocation').value || '—')}</strong></div>
+    </div>
+    ${warning}`;
+  host.querySelector('#visitBriefEdit')?.addEventListener('click', () => setVisitStep(1));
+}
+
 function renderVisitSummary() {
   const host = $('#visitSummary');
   if (!host) return;
@@ -4141,6 +4242,9 @@ function renderVisitSummary() {
   }).join('');
 
   host.innerHTML = `
+    ${$('#visitPlate').value.trim()
+      ? '<p class="v-meta">بيانات الخطوة الأولى محفوظة — حفظ الجولة يكمل الفحص فقط.</p>'
+      : '<p class="v-meta">رقم الحافلة غير مُدخل — ارجع للخطوة الأولى وأكمله قبل الحفظ.</p>'}
     <div class="summary-grid">
       <div><span>الحافلة</span><strong>${esc($('#visitPlate').value.trim() || '—')}</strong></div>
       <div><span>النوع</span><strong>${esc(categoryOf(visit.type)?.name || '—')}</strong></div>
@@ -4165,8 +4269,6 @@ async function saveVisit() {
     return;
   }
   const plate = $('#visitPlate').value.trim();
-  const { liters, price, total } = visitTotals();
-  const hasDiesel = liters > 0;
   if (!plate) {
     setVisitStep(1);
     $('#visitPlate').focus();
@@ -4178,34 +4280,18 @@ async function saveVisit() {
   button.disabled = true;
   button.textContent = 'جارٍ الحفظ…';
   try {
-    const visitId = uid();
-    const dateISO = new Date(visit.dateManual && $('#visitDate').value ? $('#visitDate').value : Date.now()).toISOString();
+    const diesel = await saveVisitHeader();
+    const liters = diesel?.liters ?? (parseFloat($('#visitLiters').value) || 0);
     const odometerValue = $('#visitOdometer').value;
-    const odometer = odometerValue === '' ? null : parseFloat(odometerValue);
-    const photos = await persistPhotos(visit.odometerPhoto ? [visit.odometerPhoto] : [], []);
-
-    const record = {
-      id: uid(),
-      visitId,
-      type: visit.type,
-      typeName: categoryOf(visit.type)?.name || '',
-      plate,
-      driver: $('#visitDriver').value.trim(),
-      station: '',
-      location: $('#visitLocation').value.trim(),
-      date: dateISO,
-      liters,
-      price,
-      total,
-      odometer: Number.isFinite(odometer) ? odometer : null,
-      notes: $('#visitNotes').value.trim(),
-      currentLocation: $('#visitCurrentLocation').value.trim(),
-      currentLocationAt: $('#visitCurrentLocation').value.trim() ? new Date().toISOString() : '',
-      photos,
-      user: currentUserName(),
-      createdAt: new Date().toISOString(),
-    };
-    if (hasDiesel) await idb.put('records', record);
+    const odometer = diesel?.odometer ?? (odometerValue === '' ? null : parseFloat(odometerValue));
+    const dateISO = diesel?.date || new Date(visit.dateManual && $('#visitDate').value ? $('#visitDate').value : Date.now()).toISOString();
+    const currentLocation = diesel?.currentLocation ?? $('#visitCurrentLocation').value.trim();
+    const currentLocationAt = diesel?.currentLocationAt || (currentLocation ? new Date().toISOString() : '');
+    const type = diesel?.type || visit.type;
+    const typeName = diesel?.typeName || categoryOf(type)?.name || '';
+    const driver = diesel?.driver || $('#visitDriver').value.trim();
+    const location = diesel?.location || $('#visitLocation').value.trim();
+    const hasDiesel = Boolean(diesel && diesel.liters > 0);
 
     const items = {};
     const itemNotes = {};
@@ -4218,30 +4304,32 @@ async function saveVisit() {
       if (part.photos.length) itemPhotos[item.key] = await persistPhotos(part.photos, []);
     }
 
-    await idb.put('inspections', {
-      id: uid(),
-      visitId,
-      type: visit.type,
-      typeName: record.typeName,
+    const existingInspection = state.inspections.find((record) => record.visitId === visit.id) || null;
+    const inspection = {
+      id: existingInspection?.id || uid(),
+      visitId: visit.id,
+      type,
+      typeName,
       plate,
-      driver: record.driver,
-      location: $('#visitLocation').value.trim(),
+      driver,
+      location,
       date: dateISO,
-      liters: record.liters,
-      dieselOdometer: record.odometer,
+      liters,
+      dieselOdometer: odometer,
       items,
       itemNotes,
       itemPhotos,
       notes: $('#visitInspNotes').value.trim(),
-      currentLocation: record.currentLocation,
-      currentLocationAt: record.currentLocationAt,
+      currentLocation,
+      currentLocationAt,
       photos: [],
-      user: currentUserName(),
-      createdAt: new Date().toISOString(),
+      user: existingInspection?.user || currentUserName(),
+      createdAt: existingInspection?.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
-    });
+    };
+    if (existingInspection) inspection.updatedBy = currentUserName();
+    await idb.put('inspections', inspection);
 
-    await upsertVehicle(plate, visit.type, record.driver, record.currentLocation);
     const keptType = visit.type;
     await refresh();
     scheduleSync();
@@ -4348,20 +4436,25 @@ function wireVisit() {
     if (!input || visit.dateManual || document.hidden || !$('#viewVisit')?.offsetParent) return;
     input.value = nowInputValue();
   }, 30000);
-  $('#visitNext1').addEventListener('click', () => {
+  $('#visitNext1').addEventListener('click', async () => {
+    if (visit.headerSaving) return;
     $('#visitSaved').hidden = true;
     visit.type = derivedType($('#visitPlate').value);
     const plate = $('#visitPlate').value.trim();
-    const missing = [];
-    if (!plate) missing.push('رقم الحافلة غير مُدخل');
-    if (!(parseFloat($('#visitLiters').value) > 0)) missing.push('كمية الديزل غير مُدخلة');
-    if (missing.length) {
-      const proceed = confirm(`${missing.join('\n')}\n\nهل تريد المتابعة للفحص بدون تسجيلها؟`);
-      if (!proceed) {
-        (plate ? $('#visitLiters') : $('#visitPlate')).focus();
-        return;
-      }
-      toast('تم التجاوز بدون تسجيل — يمكنك إكمال الفحص');
+    visit.missing = [];
+    if (!plate) visit.missing.push('رقم الحافلة');
+    visit.headerSaving = true;
+    try {
+      const record = await saveVisitHeader();
+      await refresh();
+      if (record) toast('تم حفظ بيانات الحافلة والديزل — أكمل الفحص');
+      else if (plate) toast('حُفظت بيانات الحافلة — بدون كمية ديزل');
+      else toast('أدخل رقم الحافلة لإكمال حفظ الجولة');
+    } catch (error) {
+      console.error(error);
+      toast('تعذر حفظ بيانات الجولة — يمكنك المحاولة عند الحفظ النهائي');
+    } finally {
+      visit.headerSaving = false;
     }
     setVisitStep(2);
   });
