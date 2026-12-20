@@ -252,6 +252,13 @@
           <label for="visitLocation">مكان الفحص</label>
           <input id="visitLocation" type="text" list="inspectionLocationList" maxlength="80" placeholder="اختر أو اكتب مكان الفحص" autocomplete="off">
         </div>
+        <div class="field">
+          <label for="visitCurrentLocation">الموقع الحالي</label>
+          <div class="location-input">
+            <input id="visitCurrentLocation" dir="auto" type="text" maxlength="120" placeholder="الإحداثيات أو وصف الموقع" autocomplete="off">
+            <button class="btn ghost sm" type="button" data-geo-target="visitCurrentLocation">تحديد موقعي</button>
+          </div>
+        </div>
       </div>
 
       <div class="step-divider"><span>الديزل</span></div>
@@ -337,6 +344,7 @@
       <div class="fleet-kpis" id="fleetKpis"></div>
       <div class="tools fleet-tools">
         <button class="btn ghost" id="fleetResetOrder" type="button" hidden title="إرجاع الترتيب الافتراضي: كوتش ثم سيتي ثم تويوتا ثم الفيات ثم الونش ثم الشاحنة">الترتيب الافتراضي</button>
+        <button class="btn ghost" id="fleetLocationSettings" type="button">إعدادات مشاركة الموقع</button>
         <button class="btn primary" id="fleetAdd" type="button">+ إضافة مركبة</button>
       </div>
       <div class="table-wrap">
@@ -350,6 +358,7 @@
               <th class="hide-sm">آخر جولة</th>
               <th class="num">الجولات</th>
               <th class="hide-md">ملاحظات</th>
+              <th>الموقع الحالي</th>
               <th></th>
             </tr>
           </thead>
@@ -406,6 +415,14 @@
           <label for="station">المحطة / المصدر</label>
           <input id="station" name="station" type="text" list="stationList" placeholder="اسم محطة الوقود" autocomplete="off">
           <datalist id="stationList"></datalist>
+        </div>
+
+        <div class="field">
+          <label for="currentLocation">الموقع الحالي</label>
+          <div class="location-input">
+            <input id="currentLocation" dir="auto" name="currentLocation" type="text" maxlength="120" placeholder="الإحداثيات أو وصف الموقع" autocomplete="off">
+            <button class="btn ghost sm" type="button" data-geo-target="currentLocation">تحديد موقعي</button>
+          </div>
         </div>
 
         <div class="field">
@@ -490,6 +507,7 @@
               <th class="num hide-md">ل/100كم</th>
               <th>الصور</th>
               <th class="hide-sm">ملاحظات</th>
+              <th>الموقع الحالي</th>
               <th></th>
             </tr>
           </thead>
@@ -611,6 +629,14 @@
           <div class="field">
             <label for="inspLocation">مكان الفحص</label>
             <input id="inspLocation" name="inspLocation" type="text" list="inspectionLocationList" maxlength="80" placeholder="اختر أو اكتب مكان الفحص" autocomplete="off">
+          </div>
+
+          <div class="field">
+            <label for="inspCurrentLocation">الموقع الحالي</label>
+            <div class="location-input">
+              <input id="inspCurrentLocation" dir="auto" name="inspCurrentLocation" type="text" maxlength="120" placeholder="الإحداثيات أو وصف الموقع" autocomplete="off">
+              <button class="btn ghost sm" type="button" data-geo-target="inspCurrentLocation">تحديد موقعي</button>
+            </div>
           </div>
 
           <div class="field">
@@ -817,6 +843,14 @@
             </div>
           </div>
 
+          <div class="field">
+            <label for="washCurrentLocation">الموقع الحالي</label>
+            <div class="location-input">
+              <input id="washCurrentLocation" dir="auto" name="washCurrentLocation" type="text" maxlength="120" placeholder="الإحداثيات أو وصف الموقع" autocomplete="off">
+              <button class="btn ghost sm" type="button" data-geo-target="washCurrentLocation">تحديد موقعي</button>
+            </div>
+          </div>
+
           <div class="field wash-type-field">
             <span class="label wash-type-label">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="13" r="4"/><path d="M8 7h.01M11 7h.01"/></svg>
@@ -907,6 +941,7 @@
             <col style="width:140px">
             <col>
             <col style="width:64px">
+            <col style="width:150px">
             <col style="width:135px">
             <col style="width:78px">
           </colgroup>
@@ -919,6 +954,7 @@
               <th>إدارة التخزين</th>
               <th>القائم بالمهام</th>
               <th>الملاحظات</th>
+              <th>الموقع الحالي</th>
               <th>الصور</th>
               <th>وقت الغسيل</th>
               <th></th>
@@ -968,6 +1004,13 @@
       <div class="field">
         <label for="vehNotes">ملاحظات</label>
         <input id="vehNotes" type="text" maxlength="80" autocomplete="off">
+      </div>
+      <div class="field">
+        <label for="vehCurrentLocation">الموقع الحالي</label>
+        <div class="location-input">
+          <input id="vehCurrentLocation" dir="auto" type="text" maxlength="120" placeholder="الإحداثيات أو وصف الموقع" autocomplete="off">
+          <button class="btn ghost sm" type="button" data-geo-target="vehCurrentLocation">تحديد موقعي</button>
+        </div>
       </div>
       <div class="modal-actions">
         <button class="btn ghost" type="button" id="vehicleCancel">إلغاء</button>
@@ -1068,6 +1111,11 @@
     <div id="syncConnected" hidden>
       <p class="sync-status" id="syncStatus"></p>
       <p class="sync-note" id="syncLast"></p>
+      <label class="sync-auto" for="syncAuto">
+        <input id="syncAuto" type="checkbox" checked>
+        <span>المزامنة التلقائية</span>
+      </label>
+      <p class="sync-note sync-auto-note" id="syncAutoNote"></p>
       <div class="modal-actions">
         <button class="btn primary" type="button" id="syncNow">مزامنة الآن</button>
         <button class="btn ghost danger-text" type="button" id="syncDisconnect">قطع الاتصال</button>
@@ -1386,6 +1434,31 @@
     </div>
   </div>
 </div>
+
+<dialog id="locationDialog" class="modal location-dialog">
+  <form id="locationForm">
+    <h2>إعدادات مشاركة الموقع</h2>
+    <p class="muted">اختر كيف تلتقط «الموقع الحالي» في الشاشات وتُظهره في الجداول. لا يُرسل الموقع إلى أي خدمة خارجية؛ يُحفظ داخل سجلات التطبيق فقط.</p>
+    <div class="location-options">
+      <label class="location-option" for="locEnabled">
+        <input id="locEnabled" type="checkbox">
+        <span><strong>تفعيل خانة الموقع الحالي</strong><small>إظهار زر «تحديد موقعي» في جميع الشاشات.</small></span>
+      </label>
+      <label class="location-option" for="locAuto">
+        <input id="locAuto" type="checkbox">
+        <span><strong>التقاط الموقع تلقائيًا</strong><small>محاولة تعبئة الموقع عند فتح كل شاشة (يطلب إذن المتصفح مرة واحدة).</small></span>
+      </label>
+      <label class="location-option" for="locMaps">
+        <input id="locMaps" type="checkbox">
+        <span><strong>إظهار رابط الخريطة</strong><small>تحويل الإحداثيات في الجداول إلى رابط يفتح خرائط Google.</small></span>
+      </label>
+    </div>
+    <div class="modal-actions">
+      <button class="btn ghost" type="button" id="locationClose">إغلاق</button>
+      <button class="btn primary" type="submit">حفظ الإعدادات</button>
+    </div>
+  </form>
+</dialog>
 
 <div id="pdfReport" class="pdf-report" aria-hidden="true"></div>
 
