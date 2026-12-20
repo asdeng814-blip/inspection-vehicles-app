@@ -946,6 +946,22 @@ input[type=number]{font-variant-numeric:tabular-nums}
 .fleet-kpis .fchip strong{font-size:16px}
 .fleet-tools{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px;padding:0 18px}
 .fleet-tools .search{flex:1;min-width:180px}
+
+.location-input{display:flex;gap:8px;align-items:center}
+.location-input input{flex:1;min-width:0}
+.location-input .btn{white-space:nowrap;flex:0 0 auto}
+.loc-link{color:#0e7490;text-decoration:none;font-weight:700;overflow-wrap:anywhere}
+.loc-link:hover{text-decoration:underline}
+.location-dialog .location-options{display:grid;gap:10px;margin:14px 0}
+.location-option{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid #e2e8f0;border-radius:12px;background:#f8fafc;cursor:pointer}
+.location-option input{width:18px;height:18px;margin-top:2px;accent-color:#0f766e;flex:0 0 auto}
+.location-option span{display:flex;flex-direction:column;gap:2px}
+.location-option strong{font-size:13px;color:#0f172a}
+.location-option small{font-size:11px;line-height:1.6;color:#64748b}
+@media (max-width:520px){
+  .location-input{flex-wrap:wrap}
+  .location-input .btn{width:100%}
+}
 #fleetMore{margin:12px 18px 18px;align-self:center}
 .empty-state{color:var(--muted);font-size:13px;padding:14px 2px;margin:0 18px;text-align:center}
 .suggest{
@@ -1158,7 +1174,7 @@ body[data-can-import="0"] .import-steps{display:none}
 
 .lock-screen{
   position:fixed;inset:0;z-index:9000;display:flex;align-items:center;justify-content:center;
-  padding:20px;background:rgba(9,32,38,.72);backdrop-filter:blur(4px);
+  padding:20px 20px 48px;background:rgba(9,32,38,.72);backdrop-filter:blur(4px);
 }
 .lock-screen[hidden]{display:none}
 .lock-card{
@@ -1169,6 +1185,15 @@ body[data-can-import="0"] .import-steps{display:none}
 }
 .lock-card h2{font-size:17px;margin:0}
 .lock-card p{margin:0;font-size:12.5px}
+.lock-brand{display:flex;flex-direction:column;align-items:center;gap:4px;width:100%}
+.lock-brand[hidden]{display:none}
+.lock-brand img{height:44px;width:auto;max-width:100%}
+.lock-brand strong{font-size:17px;font-weight:800;color:#0f172a}
+.lock-remember{display:flex;align-items:center;justify-content:flex-start;gap:6px;width:100%;margin:-2px 0 0;font-size:12.5px;color:#475569;cursor:pointer}
+.lock-remember[hidden]{display:none}
+.lock-card .lock-remember input{width:15px;height:15px;min-width:15px;margin:0;padding:0;accent-color:#C89914}
+.lock-card input::placeholder{letter-spacing:normal;font-size:13px;font-weight:500;color:#94a3b8}
+.lock-credit{position:absolute;inset-inline:0;bottom:14px;text-align:center;font-size:11.5px;color:#e2e8f0;opacity:.9;pointer-events:none}
 .lock-card input{
   width:100%;padding:11px 12px;border-radius:12px;border:1px solid var(--line);
   font:inherit;font-size:17px;text-align:center;letter-spacing:.4em;
@@ -1214,6 +1239,7 @@ body[data-can-import="0"] .import-steps{display:none}
 .lock-link.admin:hover{background:#eef2f6}
 .lock-link.admin svg{width:16px;height:16px;color:#0f766e}
 .lock-actions{display:flex;gap:8px;width:100%}
+#lockUnlock{width:100%}
 .lock-actions .btn{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:8px}
 .lock-actions .btn svg{width:17px;height:17px;flex:0 0 auto}
 .lock-actions .btn svg[hidden]{display:none}
@@ -1553,6 +1579,27 @@ body[data-can-users="0"] #btnSync {
   text-align: left;
 }
 
+.sync-auto {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.sync-auto input {
+  width: 18px;
+  height: 18px;
+  accent-color: #0f766e;
+}
+
+.sync-auto-note {
+  margin: 4px 0 10px;
+  font-size: 12px;
+}
+
 .sync-dialog .modal-actions {
   flex-wrap: wrap;
 }
@@ -1581,7 +1628,7 @@ body[data-can-users="0"] #btnSync {
 }
 .lock-lang:hover{background:#eef7f5;border-color:#b9e0d8}
 .lock-lang svg{width:17px;height:17px;flex:0 0 auto}
-.lock-lang #lockLangCode{font-size:10px;font-weight:800;letter-spacing:0;color:#0c6b62}
+.lock-lang #lockLangCode{font-size:11px;font-weight:800;letter-spacing:0;color:#0c6b62;white-space:nowrap}
 .lock-lang:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .lock-lang[hidden]{display:none}
 .lock-lang-menu{

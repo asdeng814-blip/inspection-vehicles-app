@@ -15,8 +15,12 @@ const SUPABASE_URL = 'https://kgtrsgvngfwczoyhkxdu.supabase.co';
 const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_6thByMA0ByVdK6DqPsYFwg_W_2OAc9M';
 const SUPABASE_USERS_TABLE = 'app_user_accounts';
 const SUPABASE_INSPECTIONS_TABLE = 'app_inspections';
+const SUPABASE_VEHICLES_TABLE = 'app_vehicles';
 const SYNC_STORAGE_KEY = 'diesel.sync.v1';
 const SYNC_DELETES_KEY = 'diesel.sync.deletes.v1';
+const SYNC_AUTO_KEY = 'diesel.sync.auto.v1';
+const SYNC_AUTO_EMAIL = 'inspectionvehicles@gmail.com';
+const SYNC_AUTO_INTERVAL = 5 * 60 * 1000;
 
 const DEFAULT_CATEGORIES = [
   { id: 'A', name: 'كوتش', bus: true },
@@ -39,7 +43,13 @@ const state = {
   wash: [],
   fleetPage: 120,
   editingVehicleId: null,
-  settings: { categories: DEFAULT_CATEGORIES.map((category) => ({ ...category })), currency: 'ر.س', price: null, workers: [] },
+  settings: {
+    categories: DEFAULT_CATEGORIES.map((category) => ({ ...category })),
+    currency: 'ر.س',
+    price: null,
+    workers: [],
+    location: { enabled: true, auto: false, maps: true },
+  },
   editingId: null,
   editingPrice: null,
   editingInspId: null,
@@ -97,6 +107,155 @@ function formatTime(value) {
 function formatDate(value) {
   const d = new Date(value);
   return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
+}
+
+function normalizeLocationSettings(value) {
+  return {
+    enabled: value?.enabled !== false,
+    auto: value?.auto === true,
+    maps: value?.maps !== false,
+  };
+}
+
+function locationCoords(value) {
+  const match = String(value || '').trim().match(/^(-?\d{1,3}(?:\.\d+)?)\s*[,،]\s*(-?\d{1,3}(?:\.\d+)?)$/);
+  if (!match) return null;
+  const lat = Number(match[1]);
+  const lng = Number(match[2]);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  return { lat, lng };
+}
+
+function locationHref(value) {
+  const coords = locationCoords(value);
+  return coords ? `https://www.google.com/maps?q=${coords.lat},${coords.lng}` : '';
+}
+
+function locationCell(value, at) {
+  const text = String(value || '').trim();
+  if (!text) return '<span class="no-photos">—</span>';
+  const href = state.settings.location?.maps !== false ? locationHref(text) : '';
+  const title = at ? ` title="آخر تحديث: ${esc(formatDateTime(at))}"` : '';
+  return href
+    ? `<a class="loc-link" href="${href}" target="_blank" rel="noopener" dir="ltr"${title}>${esc(text)}</a>`
+    : `<span dir="ltr"${title}>${esc(text)}</span>`;
+}
+
+function formatCoordinates(coords) {
+  return `${Number(coords.latitude).toFixed(6)}, ${Number(coords.longitude).toFixed(6)}`;
+}
+
+function geoErrorMessage(error) {
+  if (error?.code === 1) return 'تم رفض إذن الموقع — اسمح بالوصول من إعدادات المتصفح';
+  if (error?.code === 2) return 'تعذر تحديد الموقع — تحقق من تشغيل GPS';
+  if (error?.code === 3) return 'انتهت مهلة تحديد الموقع — حاول مرة أخرى';
+  return 'تعذر تحديد الموقع الحالي';
+}
+
+function fillCurrentLocation(target, options = {}) {
+  const input = typeof target === 'string' ? $(target) : target;
+  if (!input) return;
+  if (!state.settings.location?.enabled) {
+    toast('الموقع الحالي معطّل من إعدادات مشاركة الموقع');
+    return;
+  }
+  if (!navigator.geolocation) {
+    toast('هذا المتصفح لا يدعم تحديد الموقع');
+    return;
+  }
+  if (!window.isSecureContext) {
+    toast('تحديد الموقع يعمل على HTTPS أو localhost فقط');
+    return;
+  }
+  const button = input.closest('.location-input')?.querySelector('[data-geo-target]');
+  const original = button?.textContent || 'تحديد موقعي';
+  if (button) {
+    button.disabled = true;
+    button.textContent = 'جارٍ التحديد…';
+  }
+  const finish = () => {
+    if (!button) return;
+    button.disabled = !state.settings.location?.enabled;
+    button.textContent = original;
+  };
+  navigator.geolocation.getCurrentPosition(
+    (position) => {
+      input.value = formatCoordinates(position.coords);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      finish();
+      if (!options.silent) toast('تم تحديد الموقع الحالي');
+    },
+    (error) => {
+      finish();
+      if (!options.silent) toast(geoErrorMessage(error));
+    },
+    { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 },
+  );
+}
+
+function maybeAutoFillLocation(view) {
+  if (!state.settings.location?.enabled || !state.settings.location.auto) return;
+  const selector = {
+    visit: '#visitCurrentLocation',
+    diesel: '#currentLocation',
+    buses: '#inspCurrentLocation',
+    wash: '#washCurrentLocation',
+  }[view];
+  if (!selector) return;
+  const input = $(selector);
+  if (!input || input.value.trim()) return;
+  state.locationAutoTried ||= new Set();
+  if (state.locationAutoTried.has(selector)) return;
+  state.locationAutoTried.add(selector);
+  fillCurrentLocation(input, { silent: true });
+}
+
+function applyLocationSettings() {
+  const enabled = state.settings.location?.enabled !== false;
+  document.body.dataset.locationEnabled = enabled ? '1' : '0';
+  $$('[data-geo-target]').forEach((button) => {
+    button.disabled = !enabled;
+    button.title = enabled ? 'تحديد الموقع الحالي' : 'الموقع الحالي معطّل من إعدادات المشاركة';
+  });
+}
+
+function renderLocationSettings() {
+  const { enabled, auto, maps } = state.settings.location || normalizeLocationSettings();
+  if ($('#locEnabled')) $('#locEnabled').checked = enabled;
+  if ($('#locAuto')) $('#locAuto').checked = auto;
+  if ($('#locMaps')) $('#locMaps').checked = maps;
+}
+
+function openLocationSettings() {
+  renderLocationSettings();
+  $('#locationDialog')?.showModal();
+}
+
+function wireLocation() {
+  document.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-geo-target]');
+    if (!button) return;
+    event.preventDefault();
+    fillCurrentLocation(button.dataset.geoTarget);
+  });
+  $('#fleetLocationSettings')?.addEventListener('click', openLocationSettings);
+  $('#locationClose')?.addEventListener('click', () => $('#locationDialog')?.close());
+  $('#locationDialog')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) event.currentTarget.close();
+  });
+  $('#locationForm')?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    state.settings.location = {
+      enabled: Boolean($('#locEnabled')?.checked),
+      auto: Boolean($('#locAuto')?.checked),
+      maps: Boolean($('#locMaps')?.checked),
+    };
+    saveSettings();
+    applySettings();
+    $('#locationDialog')?.close();
+    maybeAutoFillLocation(document.body.dataset.view || 'fleet');
+    toast('تم حفظ إعدادات مشاركة الموقع');
+  });
 }
 
 const compareRecords = (a, b) =>
@@ -335,10 +494,12 @@ function loadSettings() {
         currency: saved.currency || 'ر.س',
         price: Number.isFinite(saved.price) && saved.price > 0 ? saved.price : null,
         workers: savedWorkers,
+        location: normalizeLocationSettings(saved.location),
       };
       return;
     }
     state.settings.workers = savedWorkers;
+    state.settings.location = normalizeLocationSettings(saved?.location);
     const legacy = JSON.parse(localStorage.getItem(LEGACY_SETTINGS_KEY) || 'null');
     if (legacy) {
       state.settings.categories = state.settings.categories.map((category) => {
@@ -444,6 +605,7 @@ function renderFilterOptions() {
 
 function applySettings() {
   renderPriceBar();
+  applyLocationSettings();
   renderFleetOptions();
   renderTypeChips();
   renderInspTypeChips();
@@ -951,6 +1113,7 @@ function setEditing(record) {
   form.liters.value = record.liters ?? '';
   form.odometer.value = record.odometer ?? '';
   form.notes.value = record.notes || '';
+  if (form.currentLocation) form.currentLocation.value = record.currentLocation || '';
   dieselPhotos.set(record.photos || []);
   updateTotal();
   renderTypeChips();
@@ -1029,6 +1192,10 @@ async function saveRecord(event) {
     total: price === null ? null : Number((liters * price).toFixed(2)),
     odometer: Number.isFinite(odometer) ? odometer : null,
     notes: form.notes.value.trim(),
+    currentLocation: form.currentLocation ? form.currentLocation.value.trim() : previous?.currentLocation || '',
+    currentLocationAt: form.currentLocation
+      ? (form.currentLocation.value.trim() ? new Date().toISOString() : '')
+      : previous?.currentLocationAt || '',
     photos: [],
     user: previous?.user || currentUserName(),
     createdAt: previous?.createdAt || new Date().toISOString(),
@@ -1039,6 +1206,7 @@ async function saveRecord(event) {
   try {
     record.photos = await persistPhotos(dieselPhotos.photos, previous?.photos);
     await idb.put('records', record);
+    await updateVehicleLocation(record.plate, record.currentLocation);
     resetForm();
     await refresh();
     toast(previous ? 'تم حفظ التعديلات' : 'تم حفظ عملية التعبئة');
@@ -1081,7 +1249,7 @@ function filteredRecords() {
     if (from && key < from) return false;
     if (to && key > to) return false;
     if (!term) return true;
-    return [record.plate, record.driver, record.station, record.notes, categoryName(record)]
+    return [record.plate, record.driver, record.station, record.notes, record.currentLocation, categoryName(record)]
       .some((value) => String(value || '').toLowerCase().includes(term));
   });
 }
@@ -1235,6 +1403,7 @@ function renderTable(rows) {
         <td class="num hide-md" data-label="ل/100كم">${consumptionValue ? nf.format(consumptionValue) : '—'}</td>
         <td data-label="الصور"><div class="cell-photos">${thumbs}${more}${photos.length ? '' : '<span class="no-photos">لا يوجد</span>'}</div></td>
         <td class="notes" data-label="ملاحظات" title="${esc(record.notes)}">${record.notes ? esc(record.notes) : '—'}</td>
+        <td data-label="الموقع الحالي">${locationCell(record.currentLocation, record.currentLocationAt)}</td>
         <td>
           <div class="row-actions">
             <button class="icon-btn" type="button" data-act="edit" data-id="${record.id}" title="تعديل" aria-label="تعديل">
@@ -1496,6 +1665,7 @@ function setInspEditing(record) {
   form.inspInspectionExpiry.value = dateInputValue(record.inspectionExpiry);
   paintExpiryInputs();
   form.inspNotes.value = record.notes || '';
+  if (form.inspCurrentLocation) form.inspCurrentLocation.value = record.currentLocation || '';
   resetInspectionDraft(record);
   buildPartsGrid();
   inspectionPhotos.set(record.photos || []);
@@ -1558,6 +1728,10 @@ async function saveInspection(event) {
     items,
     itemNotes,
     notes: form.inspNotes.value.trim(),
+    currentLocation: form.inspCurrentLocation ? form.inspCurrentLocation.value.trim() : previous?.currentLocation || '',
+    currentLocationAt: form.inspCurrentLocation
+      ? (form.inspCurrentLocation.value.trim() ? new Date().toISOString() : '')
+      : previous?.currentLocationAt || '',
     photos: [],
     user: previous?.user || currentUserName(),
     createdAt: previous?.createdAt || new Date().toISOString(),
@@ -1584,6 +1758,7 @@ async function saveInspection(event) {
     }
     record.photos = await persistPhotos(inspectionPhotos.photos, previous?.photos);
     await idb.put('inspections', record);
+    await updateVehicleLocation(record.plate, record.currentLocation);
     resetInspectionForm();
     await refresh();
     scheduleSync();
@@ -1802,6 +1977,7 @@ function setWashEditing(record) {
   const time = new Date(record.washTime);
   form.washTime.value = Number.isNaN(time.getTime()) ? nowInputValue() : nowInputValue(time);
   form.notes.value = record.notes || '';
+  if (form.washCurrentLocation) form.washCurrentLocation.value = record.currentLocation || '';
   washPhotos?.set(record.photos || []);
   setWashTypeDraft(washTypesOf(record));
   setWashTimeMode(true);
@@ -1849,6 +2025,10 @@ async function saveWash(event) {
     storage: $('#washDeptCheck')?.checked ? ['إدارة التخزين'] : [],
     workers,
     notes: form.notes.value.trim(),
+    currentLocation: form.washCurrentLocation ? form.washCurrentLocation.value.trim() : previous?.currentLocation || '',
+    currentLocationAt: form.washCurrentLocation
+      ? (form.washCurrentLocation.value.trim() ? new Date().toISOString() : '')
+      : previous?.currentLocationAt || '',
     washTime: time.toISOString(),
     user: previous?.user || currentUserName(),
     createdAt: previous?.createdAt || new Date().toISOString(),
@@ -1859,7 +2039,7 @@ async function saveWash(event) {
   try {
     record.photos = await persistPhotos(washPhotos?.photos || [], previous?.photos);
     await idb.put('wash', record);
-    await upsertVehicle(plate, type, '');
+    await upsertVehicle(plate, type, '', record.currentLocation);
     resetWashForm();
     await refresh();
     toast(previous ? 'تم حفظ التعديلات' : 'تم حفظ سجل الغسيل');
@@ -1899,7 +2079,7 @@ function filteredInspections() {
       if (want !== 'issue' && want !== 'all' && value !== want) return false;
     }
     if (!term) return true;
-    return [record.plate, record.driver, record.location, record.notes, categoryName(record)]
+    return [record.plate, record.driver, record.location, record.currentLocation, record.notes, categoryName(record)]
       .some((value) => String(value || '').toLowerCase().includes(term));
   });
 }
@@ -1912,7 +2092,7 @@ function filteredWash() {
     if (from && key < from) return false;
     if (to && key > to) return false;
     if (!term) return true;
-    return [record.plate, washMultiText(record, 'operations'), washMultiText(record, 'storage'), washWorkersText(record), record.notes, washTypesText(record), categoryName(record)]
+    return [record.plate, washMultiText(record, 'operations'), washMultiText(record, 'storage'), washWorkersText(record), record.notes, record.currentLocation, washTypesText(record), categoryName(record)]
       .some((value) => String(value || '').toLowerCase().includes(term));
   });
 }
@@ -1923,10 +2103,10 @@ function buildInspectionsHead() {
   const cols = table.querySelector('colgroup');
   const head = table.querySelector('thead tr');
   if (!cols || !head) return;
-  cols.innerHTML = `<col style="width:88px"><col style="width:102px"><col style="width:82px"><col style="width:110px"><col style="width:70px"><col style="width:70px"><col style="width:92px"><col style="width:100px">`
+  cols.innerHTML = `<col style="width:88px"><col style="width:102px"><col style="width:82px"><col style="width:110px"><col style="width:120px"><col style="width:70px"><col style="width:70px"><col style="width:92px"><col style="width:100px">`
     + INSPECTION_ITEMS.map(() => '<col style="width:72px">').join('')
     + `<col style="width:104px"><col style="width:78px"><col style="width:78px">`;
-  head.innerHTML = `<th>التاريخ</th><th>النوع</th><th>الحافلة</th><th>مكان الفحص</th><th class="num">كمية الديزل</th><th class="num">قراءة العداد</th><th class="num th-expiry">انتهاء الاستمارة</th><th class="num th-expiry">انتهاء الفحص الدوري</th>`
+  head.innerHTML = `<th>التاريخ</th><th>النوع</th><th>الحافلة</th><th>مكان الفحص</th><th>الموقع الحالي</th><th class="num">كمية الديزل</th><th class="num">قراءة العداد</th><th class="num th-expiry">انتهاء الاستمارة</th><th class="num th-expiry">انتهاء الفحص الدوري</th>`
     + INSPECTION_ITEMS.map((item) => `<th class="num th-item">${esc(item.label)}</th>`).join('')
     + `<th class="hide-sm">ملاحظات</th><th>مرفقات</th><th></th>`;
 }
@@ -1964,6 +2144,7 @@ function renderInspectionsAll() {
         <td data-label="النوع">${categoryChip(record)}</td>
         <td class="plate" data-label="الحافلة" title="${esc(record.plate)}">${esc(record.plate)}</td>
         <td data-label="مكان الفحص">${record.location ? esc(record.location) : '—'}</td>
+        <td data-label="الموقع الحالي">${locationCell(record.currentLocation, record.currentLocationAt)}</td>
         <td class="num" data-label="كمية الديزل">${record.liters === null || record.liters === undefined ? '—' : nf.format(record.liters)}</td>
         <td class="num" data-label="قراءة العداد">${record.dieselOdometer === null || record.dieselOdometer === undefined ? '—' : nf.format(record.dieselOdometer)}</td>
         <td class="num expiry-cell" data-label="انتهاء الاستمارة">${expiryCell(record.formExpiry)}</td>
@@ -2010,6 +2191,7 @@ function renderWash() {
         <td data-label="إدارة التخزين">${esc(washMultiText(record, 'storage') || '—')}</td>
         <td data-label="القائم بالمهام">${esc(washWorkersText(record) || '—')}</td>
         <td class="notes" data-label="الملاحظات" title="${esc(notes)}">${notes ? esc(notes) : '—'}</td>
+        <td data-label="الموقع الحالي">${locationCell(record.currentLocation, record.currentLocationAt)}</td>
         <td data-label="الصور"><div class="cell-photos">${thumbs}${more}${photos.length ? '' : '<span class="no-photos">لا يوجد</span>'}</div></td>
         <td class="date" data-label="وقت الغسيل" title="${time}${record.user ? ` — أدخله: ${esc(record.user)}` : ''}"><span dir="ltr">${time}</span></td>
         <td>
@@ -2058,6 +2240,7 @@ function setView(view) {
   localStorage.setItem('diesel.view', target);
   syncFilterUI();
   renderViewExport();
+  maybeAutoFillLocation(target);
 }
 
 /* ---------------- lightbox ---------------- */
@@ -2332,9 +2515,9 @@ function dieselDetailSheet(rows, name = 'جرد الديزل') {
   const consumption = consumptionMap();
   return {
     name,
-    widths: [6, 18, 16, 14, 14, 16, 12, 10, 12, 12, 12, 10, 34, 14],
+    widths: [6, 18, 16, 14, 14, 16, 12, 10, 12, 12, 12, 10, 34, 24, 14],
     header: ['م', 'التاريخ', 'نوع الوحدة', 'رقم الوحدة', 'السائق', 'المحطة', 'كمية الديزل (لتر)',
-      'سعر اللتر', 'الإجمالي', 'قراءة العداد', 'الاستهلاك (ل/100كم)', 'عدد الصور', 'ملاحظات', 'المستخدم'],
+      'سعر اللتر', 'الإجمالي', 'قراءة العداد', 'الاستهلاك (ل/100كم)', 'عدد الصور', 'ملاحظات', 'الموقع الحالي', 'المستخدم'],
     rows: rows.map((record, index) => [
       index + 1,
       xlsxDate(record.date),
@@ -2349,11 +2532,12 @@ function dieselDetailSheet(rows, name = 'جرد الديزل') {
       consumption.get(record.id) ? Number(consumption.get(record.id).toFixed(2)) : '',
       (record.photos || []).length,
       record.notes || '',
+      record.currentLocation || '',
       record.user || '',
     ]),
     total: ['', 'الإجمالي', '', `${rows.length} عملية`, '', '',
       Number(sum(rows, (r) => r.liters).toFixed(2)), '',
-      Number(sum(rows, (r) => r.total).toFixed(2)), '', '', '', '', ''],
+      Number(sum(rows, (r) => r.total).toFixed(2)), '', '', '', '', '', ''],
   };
 }
 
@@ -2399,8 +2583,8 @@ function inspectionSheet(rows) {
   const statusLabel = (value) => (ITEM_STATUS[value] || ITEM_STATUS.ok).label;
   return {
     name: 'بيان الحافلات',
-    widths: [6, 18, 16, 14, 14, 16, 12, 12, 14, 14, ...INSPECTION_ITEMS.map(() => 11), 12, 12, 10, 34, 14],
-    header: ['م', 'التاريخ', 'نوع الحافلة', 'رقم الحافلة', 'مكان الفحص', 'السائق', 'كمية الديزل (لتر)', 'قراءة العداد (كم)',
+    widths: [6, 18, 16, 14, 14, 22, 16, 12, 12, 14, 14, ...INSPECTION_ITEMS.map(() => 11), 12, 12, 10, 34, 14],
+    header: ['م', 'التاريخ', 'نوع الحافلة', 'رقم الحافلة', 'مكان الفحص', 'الموقع الحالي', 'السائق', 'كمية الديزل (لتر)', 'قراءة العداد (كم)',
       'انتهاء الاستمارة', 'انتهاء الفحص الدوري',
       ...INSPECTION_ITEMS.map((item) => item.label),
       'عدد الملاحظات', 'عدد الأعطال', 'عدد المرفقات', 'ملاحظات', 'المستخدم'],
@@ -2412,6 +2596,7 @@ function inspectionSheet(rows) {
         categoryName(record),
         record.plate,
         record.location || '',
+        record.currentLocation || '',
         record.driver || '',
         record.liters ?? '',
         record.dieselOdometer ?? '',
@@ -2432,8 +2617,8 @@ function vehicleSheet(rows) {
   const stats = visitStatsByPlate();
   return {
     name: 'المركبات',
-    widths: [6, 20, 18, 18, 14, 12, 26],
-    header: ['م', 'رقم الحافلة', 'النوع', 'السائق', 'آخر جولة', 'عدد الجولات', 'ملاحظات'],
+    widths: [6, 20, 18, 18, 14, 12, 26, 24],
+    header: ['م', 'رقم الحافلة', 'النوع', 'السائق', 'آخر جولة', 'عدد الجولات', 'ملاحظات', 'الموقع الحالي'],
     rows: [...rows].sort(compareVehicles).map((vehicle, index) => {
       const stat = stats.get(vehicle.plateKey);
       return [
@@ -2444,6 +2629,7 @@ function vehicleSheet(rows) {
         stat ? xlsxDate(stat.date) : '',
         stat ? stat.count : 0,
         vehicle.notes || '',
+        vehicle.currentLocation || '',
       ];
     }),
   };
@@ -2452,8 +2638,8 @@ function vehicleSheet(rows) {
 function washSheet(rows) {
   return {
     name: 'متابعة الغسيل',
-    widths: [6, 20, 22, 22, 22, 22, 10, 34, 18, 16],
-    header: ['م', 'رقم الحافلة', 'نوع الغسيل', 'إدارة التشغيل', 'إدارة التخزين', 'القائم بالمهام', 'عدد الصور', 'الملاحظات', 'وقت الغسيل', 'المستخدم'],
+    widths: [6, 20, 22, 22, 22, 22, 10, 34, 24, 18, 16],
+    header: ['م', 'رقم الحافلة', 'نوع الغسيل', 'إدارة التشغيل', 'إدارة التخزين', 'القائم بالمهام', 'عدد الصور', 'الملاحظات', 'الموقع الحالي', 'وقت الغسيل', 'المستخدم'],
     rows: rows.map((record, index) => [
       index + 1,
       record.plate,
@@ -2463,6 +2649,7 @@ function washSheet(rows) {
       washWorkersText(record),
       (record.photos || []).length,
       record.notes || '',
+      record.currentLocation || '',
       xlsxDate(record.washTime),
       record.user || '',
     ]),
@@ -3121,6 +3308,7 @@ async function importBackup(file) {
           workers: Array.isArray(incoming.workers)
             ? [...new Set(incoming.workers.map((name) => cleanWashWorkerName(name)).filter(Boolean))]
             : state.settings.workers,
+          location: normalizeLocationSettings(incoming.location || state.settings.location),
         };
       } else {
         state.settings.categories = state.settings.categories.map((category) => {
@@ -3129,6 +3317,7 @@ async function importBackup(file) {
           return category;
         });
         state.settings.currency = incoming.currency || state.settings.currency;
+        state.settings.location = normalizeLocationSettings(incoming.location || state.settings.location);
         if (Array.isArray(incoming.workers)) {
           state.settings.workers = [...new Set(incoming.workers.map((name) => cleanWashWorkerName(name)).filter(Boolean))];
         }
@@ -3140,6 +3329,7 @@ async function importBackup(file) {
     resetForm();
     resetInspectionForm();
     await refresh();
+    scheduleSync();
     toast('تمت استعادة النسخة الاحتياطية');
   } catch (error) {
     console.error(error);
@@ -3402,6 +3592,7 @@ function wireEvents() {
       currency: $('#currency').value.trim() || 'ر.س',
       price: state.settings.price,
       workers: state.settings.workers,
+      location: state.settings.location,
     };
     saveSettings();
     applySettings();
@@ -3575,6 +3766,7 @@ function resetVisitState(keepType) {
   $('#visitPlate').value = '';
   $('#visitDriver').value = '';
   $('#visitLocation').value = '';
+  $('#visitCurrentLocation').value = '';
   $('#visitLiters').value = '';
   $('#visitOdometer').value = '';
   $('#visitNotes').value = '';
@@ -3728,6 +3920,7 @@ function renderVisitSummary() {
       <div><span>الإجمالي</span><strong>${total === null ? '—' : `${money.format(total)} ${state.settings.currency}`}</strong></div>
       <div><span>العداد</span><strong>${odometerValue === '' ? '—' : nf.format(parseFloat(odometerValue))}</strong></div>
       <div><span>مكان الفحص</span><strong>${esc($('#visitLocation').value || '—')}</strong></div>
+      <div><span>الموقع الحالي</span><strong>${esc($('#visitCurrentLocation').value || '—')}</strong></div>
       <div><span>صورة العداد</span><strong>${visit.odometerPhoto ? 'مرفقة ✓' : 'غير مرفقة'}</strong></div>
     </div>
     <div class="summary-parts">
@@ -3777,6 +3970,8 @@ async function saveVisit() {
       total,
       odometer: Number.isFinite(odometer) ? odometer : null,
       notes: $('#visitNotes').value.trim(),
+      currentLocation: $('#visitCurrentLocation').value.trim(),
+      currentLocationAt: $('#visitCurrentLocation').value.trim() ? new Date().toISOString() : '',
       photos,
       user: currentUserName(),
       createdAt: new Date().toISOString(),
@@ -3809,13 +4004,15 @@ async function saveVisit() {
       itemNotes,
       itemPhotos,
       notes: $('#visitInspNotes').value.trim(),
+      currentLocation: record.currentLocation,
+      currentLocationAt: record.currentLocationAt,
       photos: [],
       user: currentUserName(),
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     });
 
-    await upsertVehicle(plate, visit.type, record.driver);
+    await upsertVehicle(plate, visit.type, record.driver, record.currentLocation);
     const keptType = visit.type;
     await refresh();
     scheduleSync();
@@ -3897,6 +4094,7 @@ function openVisitDetails(id) {
       <div><span>الحافلة</span><strong>${esc(inspection.plate)}</strong></div>
       <div><span>الوقت</span><strong dir="ltr">${formatDateTime(inspection.date)}</strong></div>
       <div><span>مكان الفحص</span><strong>${esc(inspection.location || '—')}</strong></div>
+      <div><span>الموقع الحالي</span><strong>${locationCell(inspection.currentLocation || diesel?.currentLocation, inspection.currentLocationAt || diesel?.currentLocationAt)}</strong></div>
       <div><span>الديزل</span><strong>${diesel ? `${nf.format(diesel.liters)} لتر` : '—'}</strong></div>
       <div><span>التكلفة</span><strong>${diesel?.total ? `${money.format(diesel.total)} ${state.settings.currency}` : '—'}</strong></div>
       <div><span>العداد</span><strong>${inspection.dieselOdometer === null || inspection.dieselOdometer === undefined ? '—' : nf.format(inspection.dieselOdometer)}</strong></div>
@@ -4293,6 +4491,7 @@ async function importFleetFile(file) {
     });
     await idb.putMany('vehicles', batch);
     await refresh();
+    scheduleSync();
     showFleetResult(summary, false);
     toast(`تم استيراد ${nf.format(summary.added + summary.updated)} مركبة`);
   } catch (error) {
@@ -4327,7 +4526,7 @@ function exportFleet() {
     return;
   }
   const stats = visitStatsByPlate();
-  const rows = [['م', 'رقم الحافلة', 'النوع', 'السائق', 'آخر جولة', 'عدد الجولات', 'ملاحظات']];
+  const rows = [['م', 'رقم الحافلة', 'النوع', 'السائق', 'آخر جولة', 'عدد الجولات', 'ملاحظات', 'الموقع الحالي']];
   [...state.vehicles]
     .sort(compareVehicles)
     .forEach((vehicle, index) => {
@@ -4340,10 +4539,11 @@ function exportFleet() {
         stat ? formatDate(stat.date) : '',
         stat ? stat.count : 0,
         vehicle.notes || '',
+        vehicle.currentLocation || '',
       ]);
     });
   const sheet = XLSX.utils.aoa_to_sheet(rows);
-  sheet['!cols'] = [{ wch: 6 }, { wch: 20 }, { wch: 18 }, { wch: 18 }, { wch: 14 }, { wch: 12 }, { wch: 26 }];
+  sheet['!cols'] = [{ wch: 6 }, { wch: 20 }, { wch: 18 }, { wch: 18 }, { wch: 14 }, { wch: 12 }, { wch: 26 }, { wch: 24 }];
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, sheet, 'المركبات');
   XLSX.writeFile(workbook, `المركبات-${localDateKey(new Date())}.xlsx`);
@@ -4365,20 +4565,41 @@ function visitStatsByPlate() {
   return stats;
 }
 
-async function upsertVehicle(plate, type, driver) {
+async function updateVehicleLocation(plate, location) {
+  const key = plateKey(plate);
+  const value = String(location || '').trim();
+  if (!key || !value) return;
+  const existing = state.vehicles.find((vehicle) => vehicle.plateKey === key);
+  if (!existing || existing.currentLocation === value) return;
+  const now = new Date().toISOString();
+  await idb.put('vehicles', {
+    ...existing,
+    currentLocation: value,
+    currentLocationAt: now,
+    updatedAt: now,
+  });
+  scheduleSync();
+}
+
+async function upsertVehicle(plate, type, driver, location = '') {
   const key = plateKey(plate);
   if (!key) return;
   const existing = state.vehicles.find((vehicle) => vehicle.plateKey === key);
   const now = new Date().toISOString();
+  const currentLocation = String(location || '').trim();
   if (existing) {
-    if ((type && type !== existing.type) || (driver && driver !== existing.driver)) {
+    const locationChanged = currentLocation && currentLocation !== existing.currentLocation;
+    if ((type && type !== existing.type) || (driver && driver !== existing.driver) || locationChanged) {
       await idb.put('vehicles', {
         ...existing,
         type: type || existing.type,
         typeName: categoryOf(type || existing.type)?.name || existing.typeName || '',
         driver: driver || existing.driver || '',
+        currentLocation: currentLocation || existing.currentLocation || '',
+        currentLocationAt: locationChanged ? now : existing.currentLocationAt || '',
         updatedAt: now,
       });
+      scheduleSync();
     }
     return;
   }
@@ -4391,9 +4612,12 @@ async function upsertVehicle(plate, type, driver) {
     typeName: categoryOf(type || fallback)?.name || '',
     driver: driver || '',
     notes: '',
+    currentLocation,
+    currentLocationAt: currentLocation ? now : '',
     createdAt: now,
     updatedAt: now,
   });
+  scheduleSync();
 }
 
 const FLEET_TYPE_RANK = [
@@ -4420,6 +4644,7 @@ async function resetFleetOrder() {
   if (!changed.length) return;
   await idb.putMany('vehicles', changed.map((vehicle) => ({ ...vehicle, order: 0 })));
   await refresh();
+  scheduleSync();
   toast('تم إرجاع الترتيب الأبجدي');
 }
 
@@ -4428,7 +4653,7 @@ function filteredVehicles() {
   return [...state.vehicles].sort(compareVehicles).filter((vehicle) => {
     if (state.filters.type && vehicle.type !== state.filters.type) return false;
     if (!query) return true;
-    return normalizeArabic(vehicle.plate).includes(query) || normalizeArabic(vehicle.driver).includes(query);
+    return normalizeArabic(vehicle.plate).includes(query) || normalizeArabic(vehicle.driver).includes(query) || normalizeArabic(vehicle.currentLocation).includes(query);
   });
 }
 
@@ -4464,6 +4689,7 @@ function renderFleet() {
       <td class="hide-sm">${stat ? `<span dir="ltr">${formatDate(stat.date)}</span>` : '—'}</td>
       <td class="num">${stat ? nf.format(stat.count) : '0'}</td>
       <td class="hide-md">${vehicle.notes ? esc(vehicle.notes) : '—'}</td>
+      <td data-label="الموقع الحالي">${locationCell(vehicle.currentLocation, vehicle.currentLocationAt)}</td>
       <td>
         <div class="row-actions">
           <button class="icon-btn" type="button" data-act="veh-visit" data-id="${vehicle.id}" title="بدء جولة" aria-label="بدء جولة">
@@ -4519,6 +4745,7 @@ function openVehicleDialog(vehicle) {
   $('#vehType').value = vehicle?.type || busCategories()[0]?.id || '';
   $('#vehDriver').value = vehicle?.driver || '';
   $('#vehNotes').value = vehicle?.notes || '';
+  $('#vehCurrentLocation').value = vehicle?.currentLocation || '';
   $('#vehicleDialog').showModal();
   $('#vehPlate').focus();
 }
@@ -4544,6 +4771,8 @@ async function saveVehicle(event) {
   const previous = state.vehicles.find((vehicle) => vehicle.id === state.editingVehicleId);
   const type = $('#vehType').value || busCategories()[0]?.id || '';
   const now = new Date().toISOString();
+  const currentLocation = $('#vehCurrentLocation').value.trim();
+  const locationChanged = currentLocation !== (previous?.currentLocation || '');
   try {
     await idb.put('vehicles', {
       id: previous?.id || uid(),
@@ -4553,11 +4782,14 @@ async function saveVehicle(event) {
       typeName: categoryOf(type)?.name || '',
       driver: $('#vehDriver').value.trim(),
       notes: $('#vehNotes').value.trim(),
+      currentLocation,
+      currentLocationAt: locationChanged && currentLocation ? now : previous?.currentLocationAt || '',
       createdAt: previous?.createdAt || now,
       updatedAt: now,
     });
     $('#vehicleDialog').close();
     await refresh();
+    scheduleSync();
     toast(previous ? 'تم حفظ التعديلات' : 'تمت إضافة المركبة');
   } catch (error) {
     console.error(error);
@@ -4608,7 +4840,9 @@ function wireFleet() {
       }
       if (!confirm(`حذف المركبة ${vehicle.plate} من القائمة؟`)) return;
       await idb.del('vehicles', vehicle.id);
+      queueSyncDelete(SUPABASE_VEHICLES_TABLE, vehicle.id);
       await refresh();
+      scheduleSync();
       toast('تم حذف المركبة');
     }
   });
@@ -4743,6 +4977,58 @@ function syncTime(value) {
   return Number.isFinite(time) ? time : 0;
 }
 
+function loadAutoSyncSetting() {
+  try {
+    const saved = localStorage.getItem(SYNC_AUTO_KEY);
+    if (saved !== null) sync.auto = saved !== '0';
+  } catch {
+    sync.auto = true;
+  }
+}
+
+function saveAutoSyncSetting() {
+  try {
+    localStorage.setItem(SYNC_AUTO_KEY, sync.auto ? '1' : '0');
+  } catch {
+    /* التخزين ممتلئ أو محظور */
+  }
+}
+
+function autoSyncEligible() {
+  return String(sync.session?.email || '').trim().toLowerCase() === SYNC_AUTO_EMAIL;
+}
+
+function autoSyncActive() {
+  return sync.auto && autoSyncEligible();
+}
+
+function autoSyncNow() {
+  if (!autoSyncActive() || !sync.ready || !navigator.onLine) return;
+  if (sync.busy) {
+    sync.pending = true;
+    return;
+  }
+  syncNow({ silent: true }).catch(() => {});
+}
+
+function stopAutoSyncTimer() {
+  if (sync.autoTimer) clearInterval(sync.autoTimer);
+  sync.autoTimer = null;
+}
+
+function startAutoSyncTimer() {
+  stopAutoSyncTimer();
+  if (!autoSyncActive() || !sync.ready) return;
+  sync.autoTimer = setInterval(() => {
+    if (navigator.onLine) autoSyncNow();
+  }, SYNC_AUTO_INTERVAL);
+}
+
+function refreshAutoSync() {
+  startAutoSyncTimer();
+  syncRenderDialog();
+}
+
 function syncApiHeaders(token) {
   return {
     apikey: SUPABASE_PUBLISHABLE_KEY,
@@ -4841,6 +5127,26 @@ async function syncUpsert(table, rows) {
   if (!response.ok) {
     const detail = await response.text().catch(() => '');
     throw new Error(`كتابة ${table} فشلت (${response.status})${detail ? ` — ${detail.slice(0, 120)}` : ''}`);
+  }
+}
+
+function missingLocationColumns(error) {
+  const text = syncErrorMessage(error);
+  return /current_location/i.test(text)
+    && /PGRST204|column|schema cache|does not exist/i.test(text);
+}
+
+function withoutLocationColumns(rows) {
+  return rows.map(({ current_location, current_location_at, ...row }) => row);
+}
+
+async function syncUpsertLocationSafe(table, rows) {
+  try {
+    await syncUpsert(table, rows);
+  } catch (error) {
+    if (!missingLocationColumns(error)) throw error;
+    sync.lastWarning = 'أعمدة الموقع غير مفعّلة — نفّذ supabase-location-migration.sql';
+    await syncUpsert(table, withoutLocationColumns(rows));
   }
 }
 
@@ -4955,6 +5261,8 @@ function syncInspectionRow(record) {
     plate: record.plate,
     driver: record.driver || null,
     location: record.location || null,
+    current_location: record.currentLocation || null,
+    current_location_at: record.currentLocationAt || null,
     date: record.date,
     liters: record.liters ?? null,
     diesel_odometer: record.dieselOdometer ?? null,
@@ -4981,6 +5289,8 @@ function syncInspectionFromRow(row) {
     plate: row.plate,
     driver: row.driver || '',
     location: row.location || '',
+    currentLocation: row.current_location || '',
+    currentLocationAt: row.current_location_at || '',
     date: row.date,
     liters: row.liters,
     dieselOdometer: row.diesel_odometer,
@@ -4995,6 +5305,40 @@ function syncInspectionFromRow(row) {
     createdAt: row.created_at || '',
     updatedAt: row.updated_at || '',
     updatedBy: row.updated_by || undefined,
+  };
+}
+
+function syncVehicleRow(vehicle) {
+  return {
+    id: vehicle.id,
+    plate: vehicle.plate,
+    plate_key: vehicle.plateKey || plateKey(vehicle.plate),
+    type: vehicle.type || null,
+    type_name: vehicle.typeName || categoryName(vehicle),
+    driver: vehicle.driver || null,
+    notes: vehicle.notes || null,
+    current_location: vehicle.currentLocation || null,
+    current_location_at: vehicle.currentLocationAt || null,
+    vehicle_order: Number(vehicle.order) || 0,
+    created_at: vehicle.createdAt || vehicle.updatedAt || new Date().toISOString(),
+    updated_at: vehicle.updatedAt || new Date().toISOString(),
+  };
+}
+
+function syncVehicleFromRow(row) {
+  return {
+    id: row.id,
+    plate: row.plate,
+    plateKey: row.plate_key || plateKey(row.plate),
+    type: row.type || '',
+    typeName: row.type_name || '',
+    driver: row.driver || '',
+    notes: row.notes || '',
+    currentLocation: row.current_location || '',
+    currentLocationAt: row.current_location_at || '',
+    order: Number(row.vehicle_order) || 0,
+    createdAt: row.created_at || '',
+    updatedAt: row.updated_at || '',
   };
 }
 
@@ -5111,32 +5455,91 @@ async function syncPushUsers() {
 async function syncPushInspections() {
   const rows = state.inspections.map(syncInspectionRow);
   for (let index = 0; index < rows.length; index += 100) {
-    await syncUpsert(SUPABASE_INSPECTIONS_TABLE, rows.slice(index, index + 100));
+    await syncUpsertLocationSafe(SUPABASE_INSPECTIONS_TABLE, rows.slice(index, index + 100));
+  }
+}
+
+function missingVehiclesTable(error) {
+  const text = syncErrorMessage(error);
+  return /app_vehicles/.test(text)
+    && /404|PGRST205|42P01|does not exist|could not find/i.test(text);
+}
+
+async function syncPullVehicles() {
+  let rows;
+  try {
+    rows = await syncSelect(SUPABASE_VEHICLES_TABLE);
+  } catch (error) {
+    if (missingVehiclesTable(error)) {
+      sync.vehiclesReady = false;
+      sync.lastWarning = 'جدول المركبات غير مفعّل — نفّذ supabase-vehicles-migration.sql';
+      return;
+    }
+    throw error;
+  }
+  sync.vehiclesReady = true;
+  let changed = false;
+  for (const row of rows) {
+    if (!row.id) continue;
+    if (row.deleted_at) {
+      if (state.vehicles.some((vehicle) => vehicle.id === row.id)) {
+        await idb.del('vehicles', row.id);
+        changed = true;
+      }
+      continue;
+    }
+    if (!row.plate) continue;
+    const remote = syncVehicleFromRow(row);
+    const local = state.vehicles.find((vehicle) => vehicle.id === remote.id);
+    if (!local || !local.updatedAt || syncTime(remote.updatedAt) > syncTime(local.updatedAt)) {
+      await idb.put('vehicles', remote);
+      changed = true;
+    }
+  }
+  if (changed) await refresh();
+}
+
+async function syncPushVehicles() {
+  if (sync.vehiclesReady === false) return;
+  const rows = state.vehicles.map(syncVehicleRow);
+  for (let index = 0; index < rows.length; index += 100) {
+    await syncUpsertLocationSafe(SUPABASE_VEHICLES_TABLE, rows.slice(index, index + 100));
   }
 }
 
 function scheduleSync(delay = 1200) {
-  if (!sync.session || !sync.ready || sync.pulling || sync.busy) return;
+  if (!autoSyncActive() || !sync.ready || sync.pulling) return;
+  if (sync.busy) {
+    sync.pending = true;
+    return;
+  }
   clearTimeout(sync.timer);
   sync.timer = setTimeout(() => {
-    syncNow({ silent: true }).catch(() => {});
+    autoSyncNow();
   }, delay);
 }
 
 async function syncNow(options = {}) {
   if (!sync.session) throw new Error('المزامنة غير مفعّلة');
   if (!sync.ready) throw new Error('جارٍ تهيئة التطبيق — أعد المحاولة بعد لحظات');
-  if (sync.busy) return;
+  if (sync.busy) {
+    sync.pending = true;
+    return;
+  }
   sync.busy = true;
+  sync.pending = false;
   sync.lastError = '';
+  sync.lastWarning = '';
   syncRenderDialog();
   try {
     await syncAccessToken();
     await flushSyncDeletes();
     await syncPullUsers();
     await syncPullInspections();
+    await syncPullVehicles();
     await syncPushUsers();
     await syncPushInspections();
+    await syncPushVehicles();
     sync.lastSync = new Date().toISOString();
     saveSyncSession();
     if (!options.silent) toast('تمت المزامنة');
@@ -5146,6 +5549,10 @@ async function syncNow(options = {}) {
   } finally {
     sync.busy = false;
     syncRenderDialog();
+    if (sync.pending) {
+      sync.pending = false;
+      if (autoSyncActive()) scheduleSync(0);
+    }
   }
 }
 
@@ -5158,13 +5565,31 @@ function syncRenderDialog() {
   const error = $('#syncError');
   if (error && !connected) error.hidden = !error.textContent;
   if (!connected) return;
+  const autoToggle = $('#syncAuto');
+  if (autoToggle) {
+    autoToggle.checked = sync.auto;
+    autoToggle.disabled = !autoSyncEligible();
+  }
+  const autoNote = $('#syncAutoNote');
+  if (autoNote) {
+    autoNote.textContent = !autoSyncEligible()
+      ? `المزامنة التلقائية تعمل فقط مع حساب ${SYNC_AUTO_EMAIL}.`
+      : sync.auto
+        ? 'تتم المزامنة عند فتح التطبيق، بعد كل تغيير، وكل 5 دقائق أثناء فتح التبويب.'
+        : 'المزامنة التلقائية متوقفة — يبقى زر «مزامنة الآن» متاحًا.';
+  }
   const status = $('#syncStatus');
   if (status) {
+    const autoText = autoSyncEligible()
+      ? (sync.auto ? 'المزامنة التلقائية مفعّلة' : 'المزامنة التلقائية متوقفة')
+      : 'المزامنة التلقائية غير متاحة لهذا الحساب';
     status.textContent = sync.busy
-      ? 'جارٍ المزامنة…'
+      ? 'تتم المزامنة…'
       : sync.lastError
         ? `تعذرت المزامنة: ${sync.lastError}`
-        : `متصل بحساب ${sync.session.email || 'المزامنة'}`;
+        : sync.lastWarning
+          ? `متصل بحساب ${sync.session.email || 'المزامنة'} — ${sync.lastWarning}`
+          : `متصل بحساب ${sync.session.email || 'المزامنة'} — ${autoText}`;
     status.classList.toggle('error', Boolean(sync.lastError));
   }
   const last = $('#syncLast');
@@ -5235,6 +5660,7 @@ function wireSync() {
       await syncLogin(email, password);
       $('#syncPassword').value = '';
       await syncNow({ silent: true });
+      refreshAutoSync();
       toast('تم تفعيل المزامنة');
       if (guestSetup) {
         sync.gatePending = false;
@@ -5256,16 +5682,31 @@ function wireSync() {
       toast(syncErrorMessage(error));
     }
   });
+  $('#syncAuto')?.addEventListener('change', (event) => {
+    sync.auto = event.target.checked;
+    saveAutoSyncSetting();
+    refreshAutoSync();
+    if (sync.auto) autoSyncNow();
+  });
   $('#syncDisconnect')?.addEventListener('click', () => {
     if (!confirm('قطع اتصال المزامنة على هذا الجهاز؟\nلن تُحذف البيانات المحلية أو السحابية.')) return;
     sync.session = null;
     sync.lastSync = '';
     sync.lastError = '';
+    sync.lastWarning = '';
+    sync.vehiclesReady = null;
+    stopAutoSyncTimer();
     saveSyncSession();
     syncShowError('');
     syncRenderDialog();
     if (lockRequest?.mode === 'login' && !lockRequest.user) renderLockScreen();
     toast('تم قطع اتصال المزامنة');
+  });
+  window.addEventListener('online', () => {
+    if (autoSyncActive()) autoSyncNow();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && autoSyncActive()) autoSyncNow();
   });
 }
 
@@ -5278,6 +5719,7 @@ async function init() {
   wireSupport();
   wireFleetImport();
   loadSyncSession();
+  loadAutoSyncSetting();
   await setupUsers();
   wireSync();
   buildPartsGrid();
@@ -5287,6 +5729,7 @@ async function init() {
   wireVisit();
   wireVisitVehicles();
   wireFleet();
+  wireLocation();
   wireWash();
   wirePlateScan();
   wireExpiryTones();
@@ -5324,7 +5767,8 @@ async function init() {
     inferPriceFromRecords();
     sync.ready = true;
     openSyncGateIfNeeded();
-    if (sync.session) setTimeout(() => syncNow({ silent: true }).catch(() => {}), 800);
+    startAutoSyncTimer();
+    if (autoSyncActive()) setTimeout(() => autoSyncNow(), 800);
   } catch (error) {
     console.error(error);
     toast('تعذر فتح التخزين المحلي — قد يكون المتصفح في وضع خاص');
@@ -5629,9 +6073,14 @@ const usersState = { currentId: '', users: [] };
 const sync = {
   session: null,
   busy: false,
+  pending: false,
   timer: null,
+  autoTimer: null,
+  auto: true,
   pulling: false,
+  vehiclesReady: null,
   lastError: '',
+  lastWarning: '',
   lastSync: '',
   gatePending: false,
   ready: false,
@@ -6752,6 +7201,7 @@ function askPin(user, mode, onSuccess, titleText = '', onCancel = null) {
 }
 
 const LOGIN_LANG_KEY = 'diesel.lang.v1';
+const REMEMBER_LOGIN_KEY = 'diesel.remember.username.v1';
 const LOGIN_LANGS = {
   ar: { dir: 'rtl', code: 'ع', label: 'العربية' },
   en: { dir: 'ltr', code: 'EN', label: 'English' },
@@ -6763,16 +7213,16 @@ const LOGIN_I18N = {
   ar: {
     titleLogin: 'تسجيل الدخول', titleAdmin: 'دخول مدير النظام', titleSetup: 'إعداد مدير النظام',
     titleTotp: 'رمز المصادقة الثنائية', titleRecovery: 'رمز الاسترداد', titleBio: 'الدخول بالبصمة',
-    labelLogin: 'أدخل اسم المستخدم والرقم السري', labelAdmin: 'الرقم السري الإداري فقط — الحساب محمي برقم سري خاص',
+    labelLogin: 'أدخل اسم المستخدم وكلمة المرور', labelAdmin: 'الرقم السري الإداري فقط — الحساب محمي برقم سري خاص',
     labelSetup: 'أول تشغيل — أنشئ رقمًا سريًا قويًا لمدير النظام',
     labelTotp: 'أدخل الرمز المكوّن من 6 أرقام من تطبيق المصادقة', labelRecovery: 'أدخل أحد رموز الاسترداد المحفوظة',
-    username: 'اسم المستخدم', password: 'الرقم السري', passwordAdmin: 'الرقم السري الإداري',
+    username: 'اسم المستخدم', password: 'الرقم السري', passwordField: 'كلمة المرور', passwordAdmin: 'الرقم السري الإداري',
     passwordSetup: 'الرقم السري الجديد', passwordTotp: '000000', passwordRecovery: 'رمز الاسترداد',
     login: 'تسجيل الدخول', save: 'حفظ وفتح', verify: 'تحقق', back: 'رجوع', switch: 'تبديل المستخدم',
-    cancel: 'إلغاء', bio: 'الدخول بالبصمة', recovery: 'استخدام رمز استرداد',
+    cancel: 'إلغاء', bio: 'الدخول بالبصمة', recovery: 'استخدام رمز استرداد', remember: 'تذكرني',
     showPassword: 'إظهار كلمة المرور', hidePassword: 'إخفاء كلمة المرور', showConfirm: 'إظهار تأكيد كلمة المرور', hideConfirm: 'إخفاء تأكيد كلمة المرور',
     sync: 'تفعيل المزامنة السحابية', forgot: 'نسيت كلمة المرور؟',
-    hintLogin: 'أدخل اسم المستخدم والرقم السري.',
+    hintLogin: 'أدخل اسم المستخدم وكلمة المرور.',
     hintSetup: '12 حرفًا على الأقل مع حروف وأرقام، أو 16 رقمًا. لا تستخدم رقمًا معروفًا.',
     hintTotp: 'الرمز يتغير كل 30 ثانية. تأكد من ضبط وقت الجهاز.',
     hintRecovery: 'كل رمز استرداد يعمل مرة واحدة فقط.',
@@ -6786,10 +7236,10 @@ const LOGIN_I18N = {
     labelLogin: 'Enter your username and password', labelAdmin: 'Administrator password only — this account is protected by its own password',
     labelSetup: 'First run — create a strong administrator password',
     labelTotp: 'Enter the 6-digit code from your authenticator app', labelRecovery: 'Enter one of your saved recovery codes',
-    username: 'Username', password: 'Password', passwordAdmin: 'Administrator password',
+    username: 'Username', password: 'Password', passwordField: 'Password', passwordAdmin: 'Administrator password',
     passwordSetup: 'New password', passwordTotp: '000000', passwordRecovery: 'Recovery code',
     login: 'Sign in', save: 'Save and open', verify: 'Verify', back: 'Back', switch: 'Switch user',
-    cancel: 'Cancel', bio: 'Sign in with fingerprint', recovery: 'Use a recovery code',
+    cancel: 'Cancel', bio: 'Sign in with fingerprint', recovery: 'Use a recovery code', remember: 'Remember me',
     showPassword: 'Show password', hidePassword: 'Hide password', showConfirm: 'Show password confirmation', hideConfirm: 'Hide password confirmation',
     sync: 'Enable cloud sync', forgot: 'Forgot password?',
     hintLogin: 'Enter your username and password.',
@@ -6806,10 +7256,10 @@ const LOGIN_I18N = {
     labelLogin: 'Saisissez votre nom d’utilisateur et votre mot de passe', labelAdmin: 'Mot de passe administrateur uniquement — ce compte est protégé par son propre mot de passe',
     labelSetup: 'Premier démarrage — créez un mot de passe administrateur fort',
     labelTotp: 'Saisissez le code à 6 chiffres de votre application d’authentification', labelRecovery: 'Saisissez l’un de vos codes de récupération enregistrés',
-    username: 'Nom d’utilisateur', password: 'Mot de passe', passwordAdmin: 'Mot de passe administrateur',
+    username: 'Nom d’utilisateur', password: 'Mot de passe', passwordField: 'Mot de passe', passwordAdmin: 'Mot de passe administrateur',
     passwordSetup: 'Nouveau mot de passe', passwordTotp: '000000', passwordRecovery: 'Code de récupération',
     login: 'Se connecter', save: 'Enregistrer et ouvrir', verify: 'Vérifier', back: 'Retour', switch: 'Changer d’utilisateur',
-    cancel: 'Annuler', bio: 'Connexion par empreinte', recovery: 'Utiliser un code de récupération',
+    cancel: 'Annuler', bio: 'Connexion par empreinte', recovery: 'Utiliser un code de récupération', remember: 'Se souvenir de moi',
     showPassword: 'Afficher le mot de passe', hidePassword: 'Masquer le mot de passe', showConfirm: 'Afficher la confirmation', hideConfirm: 'Masquer la confirmation',
     sync: 'Activer la synchronisation cloud', forgot: 'Mot de passe oublié ?',
     hintLogin: 'Saisissez votre nom d’utilisateur et votre mot de passe.',
@@ -6826,10 +7276,10 @@ const LOGIN_I18N = {
     labelLogin: 'Masukkan nama pengguna dan kata sandi', labelAdmin: 'Hanya kata sandi administrator — akun ini dilindungi kata sandi khusus',
     labelSetup: 'Pertama kali — buat kata sandi administrator yang kuat',
     labelTotp: 'Masukkan kode 6 digit dari aplikasi autentikator', labelRecovery: 'Masukkan salah satu kode pemulihan tersimpan',
-    username: 'Nama pengguna', password: 'Kata sandi', passwordAdmin: 'Kata sandi administrator',
+    username: 'Nama pengguna', password: 'Kata sandi', passwordField: 'Kata sandi', passwordAdmin: 'Kata sandi administrator',
     passwordSetup: 'Kata sandi baru', passwordTotp: '000000', passwordRecovery: 'Kode pemulihan',
     login: 'Masuk', save: 'Simpan dan buka', verify: 'Verifikasi', back: 'Kembali', switch: 'Ganti pengguna',
-    cancel: 'Batal', bio: 'Masuk dengan sidik jari', recovery: 'Gunakan kode pemulihan',
+    cancel: 'Batal', bio: 'Masuk dengan sidik jari', recovery: 'Gunakan kode pemulihan', remember: 'Ingat saya',
     showPassword: 'Tampilkan kata sandi', hidePassword: 'Sembunyikan kata sandi', showConfirm: 'Tampilkan konfirmasi kata sandi', hideConfirm: 'Sembunyikan konfirmasi kata sandi',
     sync: 'Aktifkan sinkronisasi cloud', forgot: 'Lupa kata sandi?',
     hintLogin: 'Masukkan nama pengguna dan kata sandi.',
@@ -6846,10 +7296,10 @@ const LOGIN_I18N = {
     labelLogin: 'اپنا صارف نام اور پاس ورڈ درج کریں', labelAdmin: 'صرف ایڈمن پاس ورڈ — یہ اکاؤنٹ اپنے مخصوص پاس ورڈ سے محفوظ ہے',
     labelSetup: 'پہلی بار — مضبوط ایڈمن پاس ورڈ بنائیں',
     labelTotp: 'اپنے تصدیقی ایپ سے 6 ہندسوں کا کوڈ درج کریں', labelRecovery: 'اپنے محفوظ ریکوری کوڈز میں سے ایک درج کریں',
-    username: 'صارف نام', password: 'پاس ورڈ', passwordAdmin: 'ایڈمن پاس ورڈ',
+    username: 'صارف نام', password: 'پاس ورڈ', passwordField: 'پاس ورڈ', passwordAdmin: 'ایڈمن پاس ورڈ',
     passwordSetup: 'نیا پاس ورڈ', passwordTotp: '000000', passwordRecovery: 'ریکوری کوڈ',
     login: 'لاگ ان', save: 'محفوظ کریں اور کھولیں', verify: 'تصدیق کریں', back: 'واپس', switch: 'صارف تبدیل کریں',
-    cancel: 'منسوخ', bio: 'فنگر پرنٹ سے لاگ ان', recovery: 'ریکوری کوڈ استعمال کریں',
+    cancel: 'منسوخ', bio: 'فنگر پرنٹ سے لاگ ان', recovery: 'ریکوری کوڈ استعمال کریں', remember: 'مجھے یاد رکھیں',
     showPassword: 'پاس ورڈ دکھائیں', hidePassword: 'پاس ورڈ چھپائیں', showConfirm: 'پاس ورڈ کی تصدیق دکھائیں', hideConfirm: 'پاس ورڈ کی تصدیق چھپائیں',
     sync: 'کلاؤڈ مطابقت پذیری فعال کریں', forgot: 'پاس ورڈ بھول گئے؟',
     hintLogin: 'اپنا صارف نام اور پاس ورڈ درج کریں۔',
@@ -6967,7 +7417,7 @@ function applyLoginLanguage() {
   document.documentElement.dir = meta.dir;
   const selector = $('#lockLang');
   const code = $('#lockLangCode');
-  if (code) code.textContent = meta.code;
+  if (code) code.textContent = meta.label;
   if (selector) {
     selector.setAttribute('aria-label', meta.label);
     selector.setAttribute('aria-expanded', 'false');
@@ -6988,6 +7438,8 @@ function applyLoginLanguage() {
   if (forgot) forgot.textContent = lt('forgot');
   const adminText = $('#lockAdminText');
   if (adminText) adminText.textContent = lt('titleAdmin');
+  const rememberText = $('#lockRememberText');
+  if (rememberText) rememberText.textContent = lt('remember');
   const bioText = $('#lockBioText');
   if (bioText) bioText.textContent = lt('bio');
   const back = $('#lockBack');
@@ -7033,6 +7485,23 @@ function applyLoginLanguage() {
   const forgotNewPin2 = $('#forgotNewPin2');
   if (forgotNewPin2) forgotNewPin2.placeholder = ft('confirmPlaceholder');
   syncLockPasswordEyes();
+}
+
+function rememberedLoginName() {
+  try {
+    return localStorage.getItem(REMEMBER_LOGIN_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function rememberLoginName(name) {
+  try {
+    if ($('#lockRemember')?.checked && name) localStorage.setItem(REMEMBER_LOGIN_KEY, name);
+    else localStorage.removeItem(REMEMBER_LOGIN_KEY);
+  } catch {
+    /* التخزين المحلي قد يكون معطلًا */
+  }
 }
 
 function resetAppLanguage() {
@@ -7092,7 +7561,12 @@ function renderLockScreen() {
   };
 
   const title = $('#lockTitle');
-  if (title) title.textContent = titles[mode] || titles.login;
+  if (title) {
+    title.hidden = isLogin && !user;
+    title.textContent = titles[mode] || titles.login;
+  }
+  const brand = $('#lockBrand');
+  if (brand) brand.hidden = !(isLogin && !user);
   const label = $('#lockUser');
   if (label) {
     label.textContent = lockNotice
@@ -7109,6 +7583,14 @@ function renderLockScreen() {
     username.placeholder = lt('username');
     username.setAttribute('aria-label', lt('username'));
   }
+  const rememberRow = $('#lockRememberRow');
+  const remember = $('#lockRemember');
+  if (rememberRow) rememberRow.hidden = !(isLogin && !user);
+  if (remember && isLogin && !user) {
+    const savedName = rememberedLoginName();
+    remember.checked = Boolean(savedName);
+    if (savedName && username) username.value = savedName;
+  }
   const langButton = $('#lockLang');
   if (langButton) langButton.hidden = !(isLogin && !user);
   const langMenu = $('#lockLangMenu');
@@ -7119,7 +7601,7 @@ function renderLockScreen() {
   const forgotButton = $('#lockForgot');
   if (forgotButton) forgotButton.hidden = !(isLogin && !user);
   const adminButton = $('#lockAdmin');
-  if (adminButton) adminButton.hidden = !(isLogin && !user);
+  if (adminButton) adminButton.hidden = true;
 
   const pin = $('#lockPin');
   if (pin) {
@@ -7131,15 +7613,10 @@ function renderLockScreen() {
     pin.autocomplete = isTotp ? 'one-time-code' : isSetup ? 'new-password' : 'off';
     pin.placeholder = isTotp
       ? (recovery ? lt('passwordRecovery') : lt('passwordTotp'))
-      : isSetup ? lt('passwordSetup') : '';
-    pin.setAttribute('aria-label', isTotp ? lt('passwordTotp') : lt('password'));
+      : isSetup ? lt('passwordSetup') : lt('passwordField');
+    pin.setAttribute('aria-label', isTotp ? lt('passwordTotp') : lt('passwordField'));
     const wrap = pin.closest('.lock-pass');
     if (wrap) wrap.hidden = !needsPin;
-    const pinLabel = $('#lockPinLabel');
-    if (pinLabel) {
-      pinLabel.hidden = !needsPin || isTotp;
-      pinLabel.textContent = isAdmin ? lt('passwordAdmin') : lt('password');
-    }
   }
 
   const confirm = $('#lockPin2');
@@ -7267,6 +7744,7 @@ async function loginNormalUser(username, pin) {
     }
     saveUsers();
     await startSession(remote);
+    rememberLoginName(username);
     return;
   }
   if (sync.session && sync.ready && !cloudError) {
@@ -7279,6 +7757,7 @@ async function loginNormalUser(username, pin) {
     return;
   }
   await startSession(local);
+  rememberLoginName(username);
 }
 
 async function submitPin() {
@@ -7361,6 +7840,7 @@ async function submitPin() {
         gateError(lt('errInvalid'));
         return;
       }
+      rememberLoginName(username);
       if (admin.totp?.secret) {
         openGate('totp', { user: admin, message: 'أدخل رمز المصادقة لإكمال الدخول' });
         return;
