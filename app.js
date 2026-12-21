@@ -1420,7 +1420,7 @@ function scanVehicleMatches(text) {
   const letters = key.replace(/\d/g, '');
   if (!key) return [];
   return state.vehicles.map((vehicle) => {
-    const vehicleKey = vehicle.plateKey || scanKey(vehicle.plate);
+    const vehicleKey = scanKey(vehicle.plate);
     if (!vehicleKey) return { vehicle, score: 0 };
     let score = 0;
     if (vehicleKey === key) score += 100;
@@ -1430,6 +1430,7 @@ function scanVehicleMatches(text) {
       if (vehicleDigits.includes(digit)) score += 30;
       else if (vehicleDigits.some((value) => value.includes(digit) || digit.includes(value))) score += 8;
     });
+    if (digits.length && digits.every((digit) => vehicleDigits.includes(digit))) score += 40;
     const vehicleLetters = vehicleKey.replace(/\d/g, '');
     if (letters && vehicleLetters) {
       const common = [...new Set(letters)].filter((letter) => vehicleLetters.includes(letter)).length;
@@ -1439,6 +1440,14 @@ function scanVehicleMatches(text) {
   }).filter((entry) => entry.score > 0)
     .sort((a, b) => b.score - a.score || String(a.vehicle.plate).localeCompare(String(b.vehicle.plate), 'ar'))
     .slice(0, PLATE_SCAN_LIMIT);
+}
+
+function scanConfidentMatch(vehicles) {
+  const best = vehicles[0];
+  const second = vehicles[1];
+  if (!best || best.score < 60) return null;
+  if (second && second.score >= best.score) return null;
+  return best;
 }
 
 function scanCandidates(text) {
@@ -1454,11 +1463,12 @@ function scanCandidates(text) {
   };
   vehicles.forEach((entry) => add(entry.vehicle.plate, 'مطابقة مركبة', true, entry.score));
   scanPlateSegments(text).forEach((segment) => add(segment, 'من الصورة'));
-  const bestVehicle = vehicles[0] && vehicles[0].score >= 60 ? vehicles[0].vehicle : null;
+  const best = scanConfidentMatch(vehicles);
   return {
     list: list.slice(0, PLATE_SCAN_LIMIT),
     vehicles,
-    bestText: bestVehicle ? bestVehicle.plate : cleanScanText(text),
+    bestMatch: best ? best.vehicle : null,
+    bestText: best ? best.vehicle.plate : cleanScanText(text),
   };
 }
 
@@ -1516,12 +1526,15 @@ const PlateScanner = {
   previewUrl: '',
   busy: false,
   preloading: false,
+  quick: false,
+  quickButton: null,
 
   async open(targetId, file = null) {
     const target = document.getElementById(targetId);
     const dialog = $('#plateScanDialog');
     if (!target || !dialog) return;
     this.targetId = targetId;
+    this.quick = false;
     this.runId += 1;
     this.busy = false;
     this.releasePreview();
@@ -1568,6 +1581,13 @@ const PlateScanner = {
   close() {
     this.runId += 1;
     this.busy = false;
+    this.quick = false;
+    if (this.quickButton) {
+      this.quickButton.classList.remove('is-scanning');
+      this.quickButton.removeAttribute('aria-busy');
+      this.quickButton.title = 'مسح فوري لرقم الحافلة';
+    }
+    this.quickButton = null;
     this.targetId = '';
     this.releasePreview();
     const dialog = $('#plateScanDialog');
@@ -1591,6 +1611,10 @@ const PlateScanner = {
           if (!this.busy && !this.preloading) return;
           if (message.status === 'recognizing text') {
             const percent = Math.round(Number(message.progress || 0) * 100);
+            if (this.quick) {
+              if (this.quickButton) this.quickButton.title = `جارٍ قراءة اللوحة… ${percent}%`;
+              return;
+            }
             setPlateScanStatus(`جارٍ قراءة الرقم… ${percent}%`, 'busy');
             return;
           }
@@ -1611,6 +1635,78 @@ const PlateScanner = {
     return this.workerPromise;
   },
 
+  async recognize(file, runId) {
+    const original = await this.prepareImage(file, { enhance: false });
+    if (runId !== this.runId) return '';
+    if (!this.quick) setPlateScanStatus('جارٍ قراءة الرقم… 0%', 'busy');
+    const worker = await this.worker(runId);
+    if (runId !== this.runId) return '';
+    const first = await worker.recognize(original);
+    if (runId !== this.runId) return '';
+    let text = cleanScanText(first?.data?.text || '');
+    if (this.needsEnhance(text)) {
+      if (!this.quick) setPlateScanStatus('جارٍ تحسين الصورة وقراءتها…', 'busy');
+      const enhanced = await this.prepareImage(file, { enhance: true });
+      if (runId !== this.runId) return '';
+      const second = await worker.recognize(enhanced);
+      if (runId !== this.runId) return '';
+      const enhancedText = cleanScanText(second?.data?.text || '');
+      if (this.textScore(enhancedText) > this.textScore(text)) text = enhancedText;
+    }
+    return text;
+  },
+
+  async quickScan(targetId, file) {
+    const target = document.getElementById(targetId);
+    if (!target || !file) return;
+    if (!String(file.type || '').startsWith('image/')) {
+      toast('اختر صورة واضحة للوحة');
+      return;
+    }
+    if (this.busy) return;
+    this.busy = true;
+    this.quick = true;
+    this.targetId = targetId;
+    const button = document.querySelector(`.plate-scan-btn[data-scan-target="${targetId}"]`);
+    this.quickButton = button;
+    button?.classList.add('is-scanning');
+    button?.setAttribute('aria-busy', 'true');
+    toast('جارٍ قراءة اللوحة ومطابقتها…');
+    const runId = ++this.runId;
+    this.releasePreview();
+    try {
+      const text = await this.recognize(file, runId);
+      if (runId !== this.runId) return;
+      const result = scanCandidates(text);
+      if (result.bestMatch) {
+        this.applyValue(target, result.bestMatch.plate);
+        toast(`تمت مطابقة رقم الحافلة: ${result.bestMatch.plate}`);
+        return;
+      }
+      if (!text) {
+        toast('لم نتعرف على رقم واضح — أعد التصوير أو اكتب الرقم');
+        return;
+      }
+      await this.open(targetId);
+      const textField = $('#plateScanText');
+      if (textField) textField.value = result.bestText;
+      renderPlateScanCandidates(result.list, result.bestText);
+      setPlateScanStatus('لم نجد مطابقة مؤكدة — راجع الرقم أو اختر من الاقتراحات.', 'error');
+    } catch (error) {
+      console.error(error);
+      if (runId === this.runId) toast('تعذر قراءة الصورة — أعد التصوير أو اكتب الرقم');
+    } finally {
+      this.busy = false;
+      this.quick = false;
+      if (button) {
+        button.classList.remove('is-scanning');
+        button.removeAttribute('aria-busy');
+        button.title = 'مسح فوري لرقم الحافلة';
+      }
+      this.quickButton = null;
+    }
+  },
+
   async scan(file) {
     if (!file || !String(file.type || '').startsWith('image/')) {
       setPlateScanStatus('اختر صورة واضحة للوحة.', 'error');
@@ -1621,8 +1717,6 @@ const PlateScanner = {
     const runId = ++this.runId;
     this.releasePreview();
     this.previewUrl = URL.createObjectURL(file);
-    const target = document.getElementById(this.targetId);
-    if (target) setPlateThumb(target, file);
     const preview = $('#plateScanPreview');
     const wrap = $('#plateScanPreviewWrap');
     if (preview) preview.src = this.previewUrl;
@@ -1631,23 +1725,8 @@ const PlateScanner = {
     if (hint) hint.hidden = true;
     setPlateScanStatus('جارٍ تجهيز الصورة…', 'busy');
     try {
-      const original = await this.prepareImage(file, { enhance: false });
+      const text = await this.recognize(file, runId);
       if (runId !== this.runId) return;
-      setPlateScanStatus('جارٍ قراءة الرقم… 0%', 'busy');
-      const worker = await this.worker();
-      if (runId !== this.runId) return;
-      const first = await worker.recognize(original);
-      if (runId !== this.runId) return;
-      let text = cleanScanText(first?.data?.text || '');
-      if (this.needsEnhance(text)) {
-        setPlateScanStatus('جارٍ تحسين الصورة وقراءتها…', 'busy');
-        const enhanced = await this.prepareImage(file, { enhance: true });
-        if (runId !== this.runId) return;
-        const second = await worker.recognize(enhanced);
-        if (runId !== this.runId) return;
-        const enhancedText = cleanScanText(second?.data?.text || '');
-        if (this.textScore(enhancedText) > this.textScore(text)) text = enhancedText;
-      }
       const result = scanCandidates(text);
       const textField = $('#plateScanText');
       if (textField) textField.value = result.bestText;
@@ -1661,8 +1740,23 @@ const PlateScanner = {
       console.error(error);
       if (runId === this.runId) setPlateScanStatus('تعذر قراءة الصورة — أعد التصوير أو أدخل الرقم يدويًا.', 'error');
     } finally {
-      if (runId === this.runId) this.busy = false;
+      if (runId === this.runId) {
+        this.busy = false;
+        const previewWrap = $('#plateScanPreviewWrap');
+        if (previewWrap) previewWrap.hidden = true;
+        const image = $('#plateScanPreview');
+        if (image) image.removeAttribute('src');
+        this.releasePreview();
+      }
     }
+  },
+
+  applyValue(target, value) {
+    target.value = value;
+    target.dispatchEvent(new Event('input', { bubbles: true }));
+    target.dispatchEvent(new Event('change', { bubbles: true }));
+    target.focus();
+    if ($('#plateScanDialog')?.open) this.close();
   },
 
   textScore(text) {
@@ -1722,17 +1816,10 @@ const PlateScanner = {
       return;
     }
     const result = scanCandidates(value);
-    const finalValue = result.vehicles[0] && result.vehicles[0].score >= 60
-      ? result.vehicles[0].vehicle.plate
-      : value;
+    const finalValue = result.bestMatch ? result.bestMatch.plate : value;
     const target = document.getElementById(this.targetId);
-    if (target) {
-      target.value = finalValue;
-      target.dispatchEvent(new Event('input', { bubbles: true }));
-      target.dispatchEvent(new Event('change', { bubbles: true }));
-      target.focus();
-    }
-    this.close();
+    if (target) this.applyValue(target, finalValue);
+    else this.close();
     if (target) toast('تم إدخال رقم الحافلة');
   },
 };
@@ -1743,10 +1830,7 @@ function wirePlateDrops() {
   $$('.plate-scan-wrap').forEach((wrap) => {
     const input = wrap.querySelector('input');
     if (!input) return;
-    wrap.title = 'اسحب صورة اللوحة هنا أو اضغط الكاميرا';
-    input.addEventListener('input', () => {
-      if (!input.value.trim()) clearPlateThumb(input);
-    });
+    wrap.title = 'اسحب صورة اللوحة هنا — قراءة فورية دون حفظ';
     ['dragenter', 'dragover'].forEach((type) => wrap.addEventListener(type, (event) => {
       if (!Array.from(event.dataTransfer?.types || []).includes('Files')) return;
       event.preventDefault();
@@ -1764,7 +1848,7 @@ function wirePlateDrops() {
         toast('اسحب صورة واضحة للوحة');
         return;
       }
-      PlateScanner.open(input.id, file);
+      PlateScanner.quickScan(input.id, file);
     });
   });
 }
@@ -1774,7 +1858,19 @@ function wirePlateScan() {
     const button = event.target.closest('.plate-scan-btn');
     if (!button) return;
     event.preventDefault();
-    PlateScanner.open(button.dataset.scanTarget);
+    const quick = $('#plateQuickFile');
+    if (!quick) {
+      PlateScanner.open(button.dataset.scanTarget);
+      return;
+    }
+    quick.dataset.target = button.dataset.scanTarget || '';
+    quick.click();
+  });
+  $('#plateQuickFile')?.addEventListener('change', async (event) => {
+    const file = event.target.files?.[0];
+    const targetId = event.target.dataset.target || '';
+    event.target.value = '';
+    if (file && targetId) await PlateScanner.quickScan(targetId, file);
   });
   $('#plateScanPick')?.addEventListener('click', () => $('#plateScanFile')?.click());
   $('#plateScanFile')?.addEventListener('change', async (event) => {
@@ -1848,7 +1944,6 @@ async function deletePhotos(photos) {
 /* ---------------- form ---------------- */
 function setEditing(record) {
   const form = $('#entryForm');
-  clearPlateThumb(form.plate);
   state.editingId = record ? record.id : null;
   state.editingPrice = record && Number(record.price) > 0 ? Number(record.price) : null;
   $('#editBadge').hidden = !record;
@@ -1879,7 +1974,6 @@ function setEditing(record) {
 function resetForm() {
   stopAllLocationTracking();
   const form = $('#entryForm');
-  clearPlateThumb(form.plate);
   form.reset();
   setLocationInputValue(form.currentLocation, '', '');
   form.date.value = nowInputValue();
@@ -2425,7 +2519,6 @@ function overallStatus(items) {
 
 function setInspEditing(record) {
   const form = $('#inspectionForm');
-  clearPlateThumb(form.inspPlate);
   state.editingInspId = record ? record.id : null;
   $('#inspEditBadge').hidden = !record;
   $('#inspCancelEdit').hidden = !record;
@@ -2809,7 +2902,6 @@ function resetWashForm() {
   stopAllLocationTracking();
   const form = $('#washForm');
   if (!form) return;
-  clearPlateThumb(form.plate);
   form.reset();
   setLocationInputValue(form.washCurrentLocation, '', '');
   if ($('#washOpsCheck')) $('#washOpsCheck').checked = false;
@@ -2830,7 +2922,6 @@ function resetWashForm() {
 function setWashEditing(record) {
   const form = $('#washForm');
   if (!form) return;
-  clearPlateThumb(form.plate);
   if (!record) {
     resetWashForm();
     return;
@@ -4678,7 +4769,6 @@ function inspectionNoteText(record) {
 
 function resetVisitState(keepType) {
   stopAllLocationTracking();
-  clearPlateThumb($('#visitPlate'));
   const list = state.settings.categories;
   visit.id = uid();
   visit.step = 1;
@@ -5828,7 +5918,6 @@ function renderFleetOptions() {
 }
 
 function openVehicleDialog(vehicle) {
-  clearPlateThumb($('#vehPlate'));
   state.editingVehicleId = vehicle ? vehicle.id : null;
   $('#vehicleDialogTitle').textContent = vehicle ? 'تعديل مركبة' : 'إضافة مركبة';
   $('#vehPlate').value = vehicle?.plate || '';
@@ -6020,17 +6109,22 @@ function renderVisitSuggest() {
   }
   const matches = state.vehicles
     .filter((vehicle) => normalizeArabic(vehicle.plate).includes(query) || normalizeArabic(vehicle.driver).includes(query))
+    .sort((a, b) => Number(plateExactMatch(b, input.value)) - Number(plateExactMatch(a, input.value)))
     .slice(0, 6);
   if (!matches.length) {
     box.hidden = true;
     return;
   }
-  box.innerHTML = matches.map((vehicle) => `
-    <button type="button" data-plate="${esc(vehicle.plate)}">
+  box.innerHTML = matches.map((vehicle) => {
+    const exact = plateExactMatch(vehicle, input.value);
+    return `
+    <button type="button" class="${exact ? 'is-exact' : ''}" data-plate="${esc(vehicle.plate)}">
       <span class="s-plate">${esc(vehicle.plate)}</span>
       <span class="s-meta">${esc(categoryName(vehicle))}</span>
       ${vehicle.driver ? `<span class="s-meta">${esc(vehicle.driver)}</span>` : ''}
-    </button>`).join('');
+      ${exact ? '<span class="s-exact">مطابقة فورية</span>' : ''}
+    </button>`;
+  }).join('');
   box.hidden = false;
 }
 
@@ -6042,12 +6136,21 @@ function pickVehicle(plate) {
   $('#visitSuggest').hidden = true;
 }
 
+function plateExactMatch(vehicle, value) {
+  const key = plateKey(value);
+  if (!key) return false;
+  if (plateKey(vehicle.plate) === key) return true;
+  const digits = normalizeDigits(value).replace(/\D/g, '');
+  return Boolean(digits) && digits === normalizeDigits(vehicle.plate).replace(/\D/g, '');
+}
+
 function plateSuggestMatches(input) {
   const query = normalizeArabic(input?.value);
   if (!query) return [];
   return state.vehicles
     .filter((vehicle) => normalizeArabic(vehicle.plate).includes(query)
       || normalizeArabic(vehicle.driver).includes(query))
+    .sort((a, b) => Number(plateExactMatch(b, input.value)) - Number(plateExactMatch(a, input.value)))
     .slice(0, 6);
 }
 
@@ -6061,12 +6164,16 @@ function renderPlateSuggest(inputSelector, boxSelector) {
     box.innerHTML = '';
     return;
   }
-  box.innerHTML = matches.map((vehicle) => `
-    <button type="button" data-plate="${esc(vehicle.plate)}">
+  box.innerHTML = matches.map((vehicle) => {
+    const exact = plateExactMatch(vehicle, input.value);
+    return `
+    <button type="button" class="${exact ? 'is-exact' : ''}" data-plate="${esc(vehicle.plate)}">
       <span class="s-plate">${esc(vehicle.plate)}</span>
       <span class="s-meta">${esc(categoryName(vehicle))}</span>
       ${vehicle.driver ? `<span class="s-meta">${esc(vehicle.driver)}</span>` : ''}
-    </button>`).join('');
+      ${exact ? '<span class="s-exact">مطابقة فورية</span>' : ''}
+    </button>`;
+  }).join('');
   box.hidden = false;
 }
 

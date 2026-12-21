@@ -1103,8 +1103,13 @@ body.public-mode .lock-screen{display:none!important}
   border:0;border-radius:9px;background:#fff;cursor:pointer;font:inherit;font-size:13px;
 }
 .suggest button:hover,.suggest button:focus-visible{background:var(--brand-soft);outline:none}
+.suggest button.is-exact{background:#ecfdf5;border:1px solid #a7f3d0}
 .suggest .s-plate{font-weight:800}
 .suggest .s-meta{color:var(--muted);font-size:12px}
+.suggest .s-exact{
+  margin-inline-start:auto;font-size:10.5px;font-weight:800;color:#047857;
+  background:#d1fae5;border:1px solid #6ee7b7;border-radius:999px;padding:2px 7px;white-space:nowrap;
+}
 
 @media (max-width:760px){
   .fleet-import{grid-template-columns:1fr}
@@ -1620,15 +1625,7 @@ body.drawer-open{overflow:hidden}
 /* تصوير رقم الحافلة */
 .plate-scan-wrap{position:relative;display:flex;align-items:center;border-radius:10px}
 .plate-scan-wrap > input{width:100%;padding-inline-end:44px}
-.plate-scan-wrap.has-thumb > input{padding-inline-start:44px}
 .plate-scan-wrap.dragover{outline:2px dashed var(--brand);outline-offset:2px;background:var(--brand-soft)}
-.plate-thumb{
-  position:absolute;inset-inline-start:5px;top:50%;transform:translateY(-50%);
-  width:32px;height:32px;border-radius:8px;overflow:hidden;border:1px solid #b9ded8;background:#fff;
-  display:grid;place-items:center;z-index:1;pointer-events:none;
-}
-.plate-thumb[hidden]{display:none}
-.plate-thumb img{width:100%;height:100%;object-fit:cover;display:block}
 .plate-scan-btn{
   position:absolute;inset-inline-end:5px;top:50%;transform:translateY(-50%);
   display:grid;place-items:center;width:32px;height:32px;padding:0;
@@ -1638,6 +1635,9 @@ body.drawer-open{overflow:hidden}
 .plate-scan-btn:hover{background:#d3efea;border-color:#8bc9bf}
 .plate-scan-btn:focus-visible{outline:2px solid #0f766e;outline-offset:2px}
 .plate-scan-btn svg{width:17px;height:17px}
+.plate-scan-btn.is-scanning{background:#fef3c7;border-color:#f0b429;color:#92400e;cursor:wait}
+.plate-scan-btn.is-scanning svg{animation:plate-scan-pulse 1s ease-in-out infinite}
+@keyframes plate-scan-pulse{0%,100%{opacity:1}50%{opacity:.35}}
 .plate-scan-dialog{width:min(94vw,460px);max-height:92dvh;overflow:auto}
 .plate-scan-modal{display:flex;flex-direction:column;gap:10px;min-width:0}
 .plate-scan-modal h2{margin:0}
