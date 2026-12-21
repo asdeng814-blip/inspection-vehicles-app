@@ -82,30 +82,6 @@ svg{width:100%;height:100%;display:block}
 .btn.sm{padding:6px 10px;font-size:12.5px;border-radius:9px}
 .btn.lg{padding:12px 22px;font-size:15px;border-radius:12px}
 .btn[disabled]{opacity:.5;cursor:not-allowed;transform:none}
-.btn.install{
-  color:#fff;border-color:transparent;font-weight:700;
-  background:linear-gradient(180deg,#0f766e,#0b5f57);
-  box-shadow:0 8px 18px -12px rgba(15,118,110,.9);
-}
-.btn.install:hover{background:linear-gradient(180deg,#118a7f,#0c6b62)}
-.btn.install[hidden]{display:none}
-.settings-install{
-  display:flex;align-items:center;justify-content:space-between;gap:14px;
-  margin-top:16px;padding-top:14px;border-top:1px dashed var(--line);
-}
-.settings-install>div{flex:1 1 auto;min-width:0}
-.settings-install strong{font-size:14px}
-.settings-install p{margin:2px 0 0;font-size:12px;line-height:1.6}
-.settings-install .btn.install{flex:0 0 auto}
-@media (max-width:520px){
-  .settings-install{flex-direction:column;align-items:stretch}
-  .settings-install .btn.install{width:100%;justify-content:center}
-}
-.install-state{
-  display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;
-  background:#dcfae6;color:#067647;font-size:12px;font-weight:700;
-}
-.install-state[hidden]{display:none}
 
 /* ---------- layout ---------- */
 .wrap{
@@ -970,6 +946,13 @@ input[type=number]{font-variant-numeric:tabular-nums}
 .fleet-kpis .fchip strong{font-size:16px}
 .fleet-tools{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px;padding:0 18px}
 .fleet-tools .search{flex:1;min-width:180px}
+.select-col{width:42px;padding-inline:8px!important}
+.select-col input{width:18px;height:18px;accent-color:var(--brand);cursor:pointer;vertical-align:middle}
+#fleetBody tr.is-selected{background:#eef7f5}
+#fleetBody tr.is-selected td{border-color:#d3e9e4}
+body[data-can-delete="0"] .select-col,
+body[data-can-delete="0"] #fleetSelectAllBtn,
+body[data-can-delete="0"] #fleetDeleteSelected{display:none!important}
 
 .location-input{display:flex;gap:8px;align-items:stretch}
 .location-input input{flex:1;min-width:0}
@@ -1120,8 +1103,13 @@ body.public-mode .lock-screen{display:none!important}
   border:0;border-radius:9px;background:#fff;cursor:pointer;font:inherit;font-size:13px;
 }
 .suggest button:hover,.suggest button:focus-visible{background:var(--brand-soft);outline:none}
+.suggest button.is-exact{background:#ecfdf5;border:1px solid #a7f3d0}
 .suggest .s-plate{font-weight:800}
 .suggest .s-meta{color:var(--muted);font-size:12px}
+.suggest .s-exact{
+  margin-inline-start:auto;font-size:10.5px;font-weight:800;color:#047857;
+  background:#d1fae5;border:1px solid #6ee7b7;border-radius:999px;padding:2px 7px;white-space:nowrap;
+}
 
 @media (max-width:760px){
   .fleet-import{grid-template-columns:1fr}
@@ -1182,7 +1170,7 @@ body[data-can-export="0"] #btnExport,
 body[data-can-export="0"] #btnPdf,
 body[data-can-export="0"] #btnBackup,
 body[data-can-export="0"] #fleetExport{display:none}
-body[data-can-add="0"] .card.entry,
+body[data-can-add="0"][data-can-edit="0"] .card.entry,
 body[data-can-add="0"] .card.visit{display:none!important}
 body[data-can-add="0"] .card.entry.insp-entry{display:block!important}
 body[data-can-inspect="0"] .card.entry.insp-entry{display:none!important}
@@ -1191,9 +1179,8 @@ body[data-can-inspect="1"] .view-note.view-note-insp{display:none!important}
   display:none;margin:0 0 12px;padding:11px 14px;border-radius:12px;
   border:1px solid #cfe0ea;background:#eef7fb;color:#0b4f63;font-size:13px;font-weight:600;
 }
-body[data-can-add="0"] .view-note{display:block}
+body[data-can-add="0"][data-can-edit="0"] .view-note{display:block}
 body[data-can-fleet="0"] #fleetAdd{display:none}
-body[data-can-create-user="0"] #btnNewUser,
 body[data-can-create-user="0"] #btnAddUser{display:none}
 body[data-can-import="0"] #btnFleetImport{display:none}
 body[data-can-import="0"] #fleetDrop,
@@ -1424,6 +1411,15 @@ html[dir="rtl"] #lockPin{text-align:right}
 .user-bio-text{flex:1 1 auto;display:flex;flex-direction:column;min-width:0}
 .user-bio-text strong{font-size:13px}
 .user-bio-text small{font-size:11.5px;color:#64748b}
+.bio-panel{flex-wrap:wrap;margin-top:10px;padding:11px 12px;background:#f0fdfa;border-color:#b9ded8}
+.bio-panel-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.bio-panel-note{flex:1 1 100%;font-size:11px;line-height:1.7;color:#64748b}
+.bio-panel-note.is-warn{color:#b45309}
+@media (max-width:430px){
+  .bio-panel{align-items:flex-start}
+  .bio-panel-actions{width:100%}
+  .bio-panel-actions .btn{flex:1}
+}
 
 @media (max-width:520px){
   .user-card{padding:9px 10px}
@@ -1636,8 +1632,9 @@ body.drawer-open{overflow:hidden}
 @media (max-width:520px){.totp-recovery{grid-template-columns:1fr}.totp-qr-wrap img{width:170px;height:170px}}
 
 /* تصوير رقم الحافلة */
-.plate-scan-wrap{position:relative;display:flex;align-items:center}
+.plate-scan-wrap{position:relative;display:flex;align-items:center;border-radius:10px}
 .plate-scan-wrap > input{width:100%;padding-inline-end:44px}
+.plate-scan-wrap.dragover{outline:2px dashed var(--brand);outline-offset:2px;background:var(--brand-soft)}
 .plate-scan-btn{
   position:absolute;inset-inline-end:5px;top:50%;transform:translateY(-50%);
   display:grid;place-items:center;width:32px;height:32px;padding:0;
@@ -1647,6 +1644,9 @@ body.drawer-open{overflow:hidden}
 .plate-scan-btn:hover{background:#d3efea;border-color:#8bc9bf}
 .plate-scan-btn:focus-visible{outline:2px solid #0f766e;outline-offset:2px}
 .plate-scan-btn svg{width:17px;height:17px}
+.plate-scan-btn.is-scanning{background:#fef3c7;border-color:#f0b429;color:#92400e;cursor:wait}
+.plate-scan-btn.is-scanning svg{animation:plate-scan-pulse 1s ease-in-out infinite}
+@keyframes plate-scan-pulse{0%,100%{opacity:1}50%{opacity:.35}}
 .plate-scan-dialog{width:min(94vw,460px);max-height:92dvh;overflow:auto}
 .plate-scan-modal{display:flex;flex-direction:column;gap:10px;min-width:0}
 .plate-scan-modal h2{margin:0}

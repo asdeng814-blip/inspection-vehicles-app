@@ -44,6 +44,7 @@ const state = {
   vehicles: [],
   wash: [],
   fleetPage: 120,
+  fleetSelected: new Set(),
   editingVehicleId: null,
   settings: {
     categories: DEFAULT_CATEGORIES.map((category) => ({ ...category })),
@@ -76,6 +77,11 @@ const uid = () =>
 
 const esc = (value) =>
   String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+
+const normalizeDigits = (value) => String(value ?? '')
+  .replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
+  .replace(/[۰-۹]/g, (digit) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
+  .replace(/[０-９]/g, (digit) => String(digit.charCodeAt(0) - 0xFF10));
 
 const pad = (n) => String(n).padStart(2, '0');
 
@@ -1009,6 +1015,17 @@ const idb = {
   get(name, key) { return this.req(this.store(name).get(key)); },
   put(name, value) { return this.req(this.store(name, 'readwrite').put(value)); },
   del(name, key) { return this.req(this.store(name, 'readwrite').delete(key)); },
+  delMany(name, keys) {
+    if (!keys.length) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const tx = state.db.transaction(name, 'readwrite');
+      const store = tx.objectStore(name);
+      keys.forEach((key) => store.delete(key));
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error('transaction aborted'));
+    });
+  },
   clear(name) { return this.req(this.store(name, 'readwrite').clear()); },
   putMany(name, items) {
     if (!items.length) return Promise.resolve();
@@ -1019,6 +1036,19 @@ const idb = {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error || new Error('transaction aborted'));
+    });
+  },
+  replaceAll(data) {
+    const stores = ['records', 'photos', 'inspections', 'vehicles', 'wash'];
+    return new Promise((resolve, reject) => {
+      const tx = state.db.transaction(stores, 'readwrite');
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error('transaction aborted'));
+      stores.forEach((name) => tx.objectStore(name).clear());
+      stores.forEach((name) => {
+        for (const item of data[name] || []) tx.objectStore(name).put(item);
+      });
     });
   },
 };
@@ -1105,11 +1135,11 @@ function categoryIcon(category) {
 }
 
 function kpiCard({ cls, icon, label, value, unit, subHtml, id, unitId, valueId }) {
-  const valueAttr = id ? ` id="kpi-${id}-liters"` : (valueId ? ` id="${valueId}"` : '');
+  const valueAttr = id ? ` id="kpi-${esc(id)}-liters"` : (valueId ? ` id="${valueId}"` : '');
   return `<article class="kpi ${cls}">
     <div class="kpi-icon" aria-hidden="true">${icon}</div>
     <div class="kpi-body">
-      <span class="kpi-label"${id ? ` id="kpi-${id}-name"` : ''}>${esc(label)}</span>
+      <span class="kpi-label"${id ? ` id="kpi-${esc(id)}-name"` : ''}>${esc(label)}</span>
       <strong class="kpi-value"><span${valueAttr}>${value}</span><small${unitId ? ` id="${unitId}"` : ''}>${esc(unit)}</small></strong>
       <span class="kpi-sub">${subHtml}</span>
     </div>
@@ -1238,7 +1268,7 @@ function renderFilterOptions() {
     if (!select) return;
     const current = select.value;
     select.innerHTML = `<option value="">كل الأنواع</option>${list
-      .map((category) => `<option value="${category.id}">${esc(category.name)}</option>`).join('')}`;
+      .map((category) => `<option value="${esc(category.id)}">${esc(category.name)}</option>`).join('')}`;
     if (list.some((category) => category.id === current)) select.value = current;
   };
   fill('#gType', state.settings.categories);
@@ -1265,7 +1295,7 @@ function applySettings() {
 
 function renderSettingsCategories() {
   $('#catList').innerHTML = state.settings.categories.map((category) => `
-    <div class="cat-row" data-id="${category.id}">
+    <div class="cat-row" data-id="${esc(category.id)}">
       <input class="cat-name" type="text" maxlength="30" value="${esc(category.name)}" aria-label="اسم الوحدة" required>
       <label class="cat-bus"><input type="checkbox"${category.bus ? ' checked' : ''}> حافلة</label>
       <button class="icon-btn danger" type="button" data-act="del-cat" aria-label="حذف الوحدة" title="حذف">
@@ -1350,7 +1380,7 @@ class PhotoPicker {
   render() {
     this.list.innerHTML = this.photos.map((photo, index) => `
       <figure class="thumb">
-        <img src="${photo.thumb}" alt="${esc(photo.name)}">
+        <img src="${esc(photo.thumb)}" alt="${esc(photo.name)}">
         ${photo.id ? '<span class="tag">محفوظة</span>' : ''}
         <button class="del" type="button" data-index="${index}" aria-label="حذف الصورة">×</button>
       </figure>`).join('');
@@ -1361,9 +1391,7 @@ class PhotoPicker {
 /* ---------------- plate OCR scanner ---------------- */
 const PLATE_SCAN_LIMIT = 8;
 
-const scanDigits = (value) => String(value ?? '')
-  .replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
-  .replace(/[۰-۹]/g, (digit) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)));
+const scanDigits = (value) => normalizeDigits(value);
 
 const cleanScanText = (value) => scanDigits(value)
   .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
@@ -1392,7 +1420,7 @@ function scanVehicleMatches(text) {
   const letters = key.replace(/\d/g, '');
   if (!key) return [];
   return state.vehicles.map((vehicle) => {
-    const vehicleKey = vehicle.plateKey || scanKey(vehicle.plate);
+    const vehicleKey = scanKey(vehicle.plate);
     if (!vehicleKey) return { vehicle, score: 0 };
     let score = 0;
     if (vehicleKey === key) score += 100;
@@ -1402,6 +1430,7 @@ function scanVehicleMatches(text) {
       if (vehicleDigits.includes(digit)) score += 30;
       else if (vehicleDigits.some((value) => value.includes(digit) || digit.includes(value))) score += 8;
     });
+    if (digits.length && digits.every((digit) => vehicleDigits.includes(digit))) score += 40;
     const vehicleLetters = vehicleKey.replace(/\d/g, '');
     if (letters && vehicleLetters) {
       const common = [...new Set(letters)].filter((letter) => vehicleLetters.includes(letter)).length;
@@ -1411,6 +1440,14 @@ function scanVehicleMatches(text) {
   }).filter((entry) => entry.score > 0)
     .sort((a, b) => b.score - a.score || String(a.vehicle.plate).localeCompare(String(b.vehicle.plate), 'ar'))
     .slice(0, PLATE_SCAN_LIMIT);
+}
+
+function scanConfidentMatch(vehicles) {
+  const best = vehicles[0];
+  const second = vehicles[1];
+  if (!best || best.score < 60) return null;
+  if (second && second.score >= best.score) return null;
+  return best;
 }
 
 function scanCandidates(text) {
@@ -1426,11 +1463,12 @@ function scanCandidates(text) {
   };
   vehicles.forEach((entry) => add(entry.vehicle.plate, 'مطابقة مركبة', true, entry.score));
   scanPlateSegments(text).forEach((segment) => add(segment, 'من الصورة'));
-  const bestVehicle = vehicles[0] && vehicles[0].score >= 60 ? vehicles[0].vehicle : null;
+  const best = scanConfidentMatch(vehicles);
   return {
     list: list.slice(0, PLATE_SCAN_LIMIT),
     vehicles,
-    bestText: bestVehicle ? bestVehicle.plate : cleanScanText(text),
+    bestMatch: best ? best.vehicle : null,
+    bestText: best ? best.vehicle.plate : cleanScanText(text),
   };
 }
 
@@ -1488,17 +1526,20 @@ const PlateScanner = {
   previewUrl: '',
   busy: false,
   preloading: false,
+  quick: false,
+  quickButton: null,
 
-  open(targetId) {
+  async open(targetId, file = null) {
     const target = document.getElementById(targetId);
     const dialog = $('#plateScanDialog');
     if (!target || !dialog) return;
     this.targetId = targetId;
+    this.quick = false;
     this.runId += 1;
     this.busy = false;
     this.releasePreview();
-    const file = $('#plateScanFile');
-    if (file) file.value = '';
+    const fileInput = $('#plateScanFile');
+    if (fileInput) fileInput.value = '';
     const preview = $('#plateScanPreviewWrap');
     if (preview) preview.hidden = true;
     const image = $('#plateScanPreview');
@@ -1512,6 +1553,7 @@ const PlateScanner = {
     if (!dialog.open) dialog.showModal();
     setTimeout(() => $('#plateScanPick')?.focus(), 60);
     this.preload();
+    if (file) await this.scan(file);
   },
 
   async preload() {
@@ -1539,6 +1581,13 @@ const PlateScanner = {
   close() {
     this.runId += 1;
     this.busy = false;
+    this.quick = false;
+    if (this.quickButton) {
+      this.quickButton.classList.remove('is-scanning');
+      this.quickButton.removeAttribute('aria-busy');
+      this.quickButton.title = 'مسح فوري لرقم الحافلة';
+    }
+    this.quickButton = null;
     this.targetId = '';
     this.releasePreview();
     const dialog = $('#plateScanDialog');
@@ -1562,6 +1611,10 @@ const PlateScanner = {
           if (!this.busy && !this.preloading) return;
           if (message.status === 'recognizing text') {
             const percent = Math.round(Number(message.progress || 0) * 100);
+            if (this.quick) {
+              if (this.quickButton) this.quickButton.title = `جارٍ قراءة اللوحة… ${percent}%`;
+              return;
+            }
             setPlateScanStatus(`جارٍ قراءة الرقم… ${percent}%`, 'busy');
             return;
           }
@@ -1582,6 +1635,78 @@ const PlateScanner = {
     return this.workerPromise;
   },
 
+  async recognize(file, runId) {
+    const original = await this.prepareImage(file, { enhance: false });
+    if (runId !== this.runId) return '';
+    if (!this.quick) setPlateScanStatus('جارٍ قراءة الرقم… 0%', 'busy');
+    const worker = await this.worker(runId);
+    if (runId !== this.runId) return '';
+    const first = await worker.recognize(original);
+    if (runId !== this.runId) return '';
+    let text = cleanScanText(first?.data?.text || '');
+    if (this.needsEnhance(text)) {
+      if (!this.quick) setPlateScanStatus('جارٍ تحسين الصورة وقراءتها…', 'busy');
+      const enhanced = await this.prepareImage(file, { enhance: true });
+      if (runId !== this.runId) return '';
+      const second = await worker.recognize(enhanced);
+      if (runId !== this.runId) return '';
+      const enhancedText = cleanScanText(second?.data?.text || '');
+      if (this.textScore(enhancedText) > this.textScore(text)) text = enhancedText;
+    }
+    return text;
+  },
+
+  async quickScan(targetId, file) {
+    const target = document.getElementById(targetId);
+    if (!target || !file) return;
+    if (!String(file.type || '').startsWith('image/')) {
+      toast('اختر صورة واضحة للوحة');
+      return;
+    }
+    if (this.busy) return;
+    this.busy = true;
+    this.quick = true;
+    this.targetId = targetId;
+    const button = document.querySelector(`.plate-scan-btn[data-scan-target="${targetId}"]`);
+    this.quickButton = button;
+    button?.classList.add('is-scanning');
+    button?.setAttribute('aria-busy', 'true');
+    toast('جارٍ قراءة اللوحة ومطابقتها…');
+    const runId = ++this.runId;
+    this.releasePreview();
+    try {
+      const text = await this.recognize(file, runId);
+      if (runId !== this.runId) return;
+      const result = scanCandidates(text);
+      if (result.bestMatch) {
+        this.applyValue(target, result.bestMatch.plate);
+        toast(`تمت مطابقة رقم الحافلة: ${result.bestMatch.plate}`);
+        return;
+      }
+      if (!text) {
+        toast('لم نتعرف على رقم واضح — أعد التصوير أو اكتب الرقم');
+        return;
+      }
+      await this.open(targetId);
+      const textField = $('#plateScanText');
+      if (textField) textField.value = result.bestText;
+      renderPlateScanCandidates(result.list, result.bestText);
+      setPlateScanStatus('لم نجد مطابقة مؤكدة — راجع الرقم أو اختر من الاقتراحات.', 'error');
+    } catch (error) {
+      console.error(error);
+      if (runId === this.runId) toast('تعذر قراءة الصورة — أعد التصوير أو اكتب الرقم');
+    } finally {
+      this.busy = false;
+      this.quick = false;
+      if (button) {
+        button.classList.remove('is-scanning');
+        button.removeAttribute('aria-busy');
+        button.title = 'مسح فوري لرقم الحافلة';
+      }
+      this.quickButton = null;
+    }
+  },
+
   async scan(file) {
     if (!file || !String(file.type || '').startsWith('image/')) {
       setPlateScanStatus('اختر صورة واضحة للوحة.', 'error');
@@ -1600,23 +1725,8 @@ const PlateScanner = {
     if (hint) hint.hidden = true;
     setPlateScanStatus('جارٍ تجهيز الصورة…', 'busy');
     try {
-      const original = await this.prepareImage(file, { enhance: false });
+      const text = await this.recognize(file, runId);
       if (runId !== this.runId) return;
-      setPlateScanStatus('جارٍ قراءة الرقم… 0%', 'busy');
-      const worker = await this.worker();
-      if (runId !== this.runId) return;
-      const first = await worker.recognize(original);
-      if (runId !== this.runId) return;
-      let text = cleanScanText(first?.data?.text || '');
-      if (this.needsEnhance(text)) {
-        setPlateScanStatus('جارٍ تحسين الصورة وقراءتها…', 'busy');
-        const enhanced = await this.prepareImage(file, { enhance: true });
-        if (runId !== this.runId) return;
-        const second = await worker.recognize(enhanced);
-        if (runId !== this.runId) return;
-        const enhancedText = cleanScanText(second?.data?.text || '');
-        if (this.textScore(enhancedText) > this.textScore(text)) text = enhancedText;
-      }
       const result = scanCandidates(text);
       const textField = $('#plateScanText');
       if (textField) textField.value = result.bestText;
@@ -1630,8 +1740,23 @@ const PlateScanner = {
       console.error(error);
       if (runId === this.runId) setPlateScanStatus('تعذر قراءة الصورة — أعد التصوير أو أدخل الرقم يدويًا.', 'error');
     } finally {
-      if (runId === this.runId) this.busy = false;
+      if (runId === this.runId) {
+        this.busy = false;
+        const previewWrap = $('#plateScanPreviewWrap');
+        if (previewWrap) previewWrap.hidden = true;
+        const image = $('#plateScanPreview');
+        if (image) image.removeAttribute('src');
+        this.releasePreview();
+      }
     }
+  },
+
+  applyValue(target, value) {
+    target.value = value;
+    target.dispatchEvent(new Event('input', { bubbles: true }));
+    target.dispatchEvent(new Event('change', { bubbles: true }));
+    target.focus();
+    if ($('#plateScanDialog')?.open) this.close();
   },
 
   textScore(text) {
@@ -1691,29 +1816,61 @@ const PlateScanner = {
       return;
     }
     const result = scanCandidates(value);
-    const finalValue = result.vehicles[0] && result.vehicles[0].score >= 60
-      ? result.vehicles[0].vehicle.plate
-      : value;
+    const finalValue = result.bestMatch ? result.bestMatch.plate : value;
     const target = document.getElementById(this.targetId);
-    if (target) {
-      target.value = finalValue;
-      target.dispatchEvent(new Event('input', { bubbles: true }));
-      target.dispatchEvent(new Event('change', { bubbles: true }));
-      target.focus();
-    }
-    this.close();
+    if (target) this.applyValue(target, finalValue);
+    else this.close();
     if (target) toast('تم إدخال رقم الحافلة');
   },
 };
 
 window.OCR = PlateScanner;
 
+function wirePlateDrops() {
+  $$('.plate-scan-wrap').forEach((wrap) => {
+    const input = wrap.querySelector('input');
+    if (!input) return;
+    wrap.title = 'اسحب صورة اللوحة هنا — قراءة فورية دون حفظ';
+    ['dragenter', 'dragover'].forEach((type) => wrap.addEventListener(type, (event) => {
+      if (!Array.from(event.dataTransfer?.types || []).includes('Files')) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'copy';
+      wrap.classList.add('dragover');
+    }));
+    wrap.addEventListener('dragleave', (event) => {
+      if (!wrap.contains(event.relatedTarget)) wrap.classList.remove('dragover');
+    });
+    wrap.addEventListener('drop', (event) => {
+      event.preventDefault();
+      wrap.classList.remove('dragover');
+      const file = [...(event.dataTransfer?.files || [])].find((item) => String(item.type || '').startsWith('image/'));
+      if (!file) {
+        toast('اسحب صورة واضحة للوحة');
+        return;
+      }
+      PlateScanner.quickScan(input.id, file);
+    });
+  });
+}
+
 function wirePlateScan() {
   document.addEventListener('click', (event) => {
     const button = event.target.closest('.plate-scan-btn');
     if (!button) return;
     event.preventDefault();
-    PlateScanner.open(button.dataset.scanTarget);
+    const quick = $('#plateQuickFile');
+    if (!quick) {
+      PlateScanner.open(button.dataset.scanTarget);
+      return;
+    }
+    quick.dataset.target = button.dataset.scanTarget || '';
+    quick.click();
+  });
+  $('#plateQuickFile')?.addEventListener('change', async (event) => {
+    const file = event.target.files?.[0];
+    const targetId = event.target.dataset.target || '';
+    event.target.value = '';
+    if (file && targetId) await PlateScanner.quickScan(targetId, file);
   });
   $('#plateScanPick')?.addEventListener('click', () => $('#plateScanFile')?.click());
   $('#plateScanFile')?.addEventListener('change', async (event) => {
@@ -1845,11 +2002,12 @@ function updateTotal() {
 
 async function saveRecord(event) {
   event.preventDefault();
-  if (!can('add') && !can('edit')) {
-    toast('لا تملك صلاحية الإضافة');
+  const form = $('#entryForm');
+  const previous = state.editingId ? state.records.find((record) => record.id === state.editingId) : null;
+  if (!can(previous ? 'edit' : 'add')) {
+    toast(previous ? 'لا تملك صلاحية التعديل' : 'لا تملك صلاحية الإضافة');
     return;
   }
-  const form = $('#entryForm');
 
   if (!form.plate.value.trim()) {
     form.plate.focus();
@@ -1868,7 +2026,6 @@ async function saveRecord(event) {
     return;
   }
 
-  const previous = state.editingId ? state.records.find((record) => record.id === state.editingId) : null;
   const plate = form.plate.value.trim();
   const type = previous && plateKey(previous.plate) === plateKey(plate)
     ? previous.type
@@ -1932,6 +2089,26 @@ async function refresh() {
   state.wash = wash.sort(
     (a, b) => new Date(b.washTime) - new Date(a.washTime) || new Date(b.createdAt) - new Date(a.createdAt),
   );
+  const plateKeyUpdates = [];
+  [['vehicles', state.vehicles], ['wash', state.wash], ['records', state.records], ['inspections', state.inspections]]
+    .forEach(([store, list]) => {
+      const changed = [];
+      list.forEach((item) => {
+        const key = plateKey(item.plate);
+        if (key && item.plateKey !== key) {
+          item.plateKey = key;
+          changed.push(item);
+        }
+      });
+      if (changed.length) plateKeyUpdates.push([store, changed]);
+    });
+  if (plateKeyUpdates.length) {
+    try {
+      await Promise.all(plateKeyUpdates.map(([store, items]) => idb.putMany(store, items)));
+    } catch (error) {
+      console.warn('plateKey migration failed', error);
+    }
+  }
   renderAll();
   renderInspectionsAll();
   renderWash();
@@ -2052,7 +2229,7 @@ function renderKpis(rows) {
       label: category.name,
       value: nf.format(sum(list, (record) => record.liters)),
       unit: 'لتر',
-      subHtml: `<span id="kpi-${category.id}-count">${nf.format(list.length)}</span> عملية تعبئة`,
+      subHtml: `<span id="kpi-${esc(category.id)}-count">${nf.format(list.length)}</span> عملية تعبئة`,
       id: category.id,
     });
   });
@@ -2085,15 +2262,15 @@ function renderTable(rows) {
   body.innerHTML = rows.map((record) => {
     const photos = record.photos || [];
     const thumbs = photos.slice(0, 3).map((photo, index) => `
-      <button type="button" data-act="photo" data-id="${record.id}" data-index="${index}" title="${esc(photo.name)}">
-        <img src="${photo.thumb}" alt="">
+      <button type="button" data-act="photo" data-id="${esc(record.id)}" data-index="${index}" title="${esc(photo.name)}">
+        <img src="${esc(photo.thumb)}" alt="">
       </button>`).join('');
     const more = photos.length > 3 ? `<span class="more">+${photos.length - 3}</span>` : '';
     const consumptionValue = consumption.get(record.id);
 
 
     return `
-      <tr data-id="${record.id}">
+      <tr data-id="${esc(record.id)}">
         <td class="date" data-label="التاريخ"${record.user ? ` title="أدخله: ${esc(record.user)}"` : ''}><span dir="ltr">${formatDateTime(record.date)}</span></td>
         <td data-label="النوع">${categoryChip(record)}</td>
         <td class="plate" data-label="الوحدة" title="${esc(record.plate)}">${esc(record.plate)}</td>
@@ -2108,10 +2285,10 @@ function renderTable(rows) {
         <td data-label="الموقع الحالي">${locationCell(record.currentLocation, record.currentLocationAt, record.plate)}</td>
         <td>
           <div class="row-actions">
-            <button class="icon-btn" type="button" data-act="edit" data-id="${record.id}" title="تعديل" aria-label="تعديل">
+            <button class="icon-btn" type="button" data-act="edit" data-id="${esc(record.id)}" title="تعديل" aria-label="تعديل">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
             </button>
-            <button class="icon-btn danger" type="button" data-act="delete" data-id="${record.id}" title="حذف" aria-label="حذف">
+            <button class="icon-btn danger" type="button" data-act="delete" data-id="${esc(record.id)}" title="حذف" aria-label="حذف">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>
             </button>
           </div>
@@ -2294,7 +2471,7 @@ function buildPartsGrid() {
     const open = inspectionDraft.openKey === item.key && status !== 'ok';
     const photos = inspectionDraft.photos[item.key] || [];
     const thumbs = photos.map((photo, index) => `
-      <figure><img src="${photo.thumb}" alt=""><button class="del" type="button" data-index="${index}" aria-label="حذف الصورة">×</button></figure>`).join('');
+      <figure><img src="${esc(photo.thumb)}" alt=""><button class="del" type="button" data-index="${index}" aria-label="حذف الصورة">×</button></figure>`).join('');
     return `
     <div class="part${open ? ' is-open' : ''}" data-key="${item.key}">
       <span class="part-label">${item.label}</span>
@@ -2912,8 +3089,8 @@ function renderInspectionsAll() {
   $('#inspectionsBody').innerHTML = rows.map((record) => {
     const photos = inspectionPhotosOf(record);
     const thumbs = photos.slice(0, 3).map((photo, index) => `
-      <button type="button" data-act="iphoto" data-id="${record.id}" data-index="${index}" title="${esc(photo.name)}">
-        <img src="${photo.thumb}" alt="">
+      <button type="button" data-act="iphoto" data-id="${esc(record.id)}" data-index="${index}" title="${esc(photo.name)}">
+        <img src="${esc(photo.thumb)}" alt="">
       </button>`).join('');
     const more = photos.length > 3 ? `<span class="more">+${photos.length - 3}</span>` : '';
     const focus = state.filters.status;
@@ -2923,11 +3100,11 @@ function renderInspectionsAll() {
       const status = ITEM_STATUS[value] || ITEM_STATUS.ok;
       const flagged = focus && focus !== 'ok' && value === focus;
       const hit = flagged || itemFocus === item.key ? ' hit' : '';
-      return `<td class="num cell-status${hit}" data-label="${item.label}" data-act="iedit" data-id="${record.id}" data-item="${item.key}" title="تعديل البيان — ${item.label}"><span class="st ${status.cls}">${status.label}</span></td>`;
+      return `<td class="num cell-status${hit}" data-label="${item.label}" data-act="iedit" data-id="${esc(record.id)}" data-item="${item.key}" title="تعديل البيان — ${item.label}"><span class="st ${status.cls}">${status.label}</span></td>`;
     }).join('');
 
     return `
-      <tr data-id="${record.id}">
+      <tr data-id="${esc(record.id)}">
         <td class="date" data-label="التاريخ" title="${formatDateTime(record.date)}${record.user ? ` — أدخله: ${esc(record.user)}` : ''}"><span dir="ltr">${formatDate(record.date)}</span></td>
         <td data-label="النوع">${categoryChip(record)}</td>
         <td class="plate" data-label="الحافلة" title="${esc(record.plate)}">${esc(record.plate)}</td>
@@ -2943,10 +3120,10 @@ function renderInspectionsAll() {
         <td data-label="مرفقات"><div class="cell-photos">${thumbs}${more}${photos.length ? '' : '<span class="no-photos">لا يوجد</span>'}</div></td>
         <td>
           <div class="row-actions">
-            <button class="icon-btn" type="button" data-act="iedit" data-id="${record.id}" title="تعديل" aria-label="تعديل">
+            <button class="icon-btn" type="button" data-act="iedit" data-id="${esc(record.id)}" title="تعديل" aria-label="تعديل">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
             </button>
-            <button class="icon-btn danger" type="button" data-act="idelete" data-id="${record.id}" title="حذف" aria-label="حذف">
+            <button class="icon-btn danger" type="button" data-act="idelete" data-id="${esc(record.id)}" title="حذف" aria-label="حذف">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>
             </button>
           </div>
@@ -2967,12 +3144,12 @@ function renderWash() {
     const notes = String(record.notes || '').trim();
     const photos = record.photos || [];
     const thumbs = photos.slice(0, 3).map((photo, photoIndex) => `
-      <button type="button" data-act="wphoto" data-id="${record.id}" data-index="${photoIndex}" title="${esc(photo.name)}">
-        <img src="${photo.thumb}" alt="">
+      <button type="button" data-act="wphoto" data-id="${esc(record.id)}" data-index="${photoIndex}" title="${esc(photo.name)}">
+        <img src="${esc(photo.thumb)}" alt="">
       </button>`).join('');
     const more = photos.length > 3 ? `<span class="more">+${photos.length - 3}</span>` : '';
     return `
-      <tr data-id="${record.id}">
+      <tr data-id="${esc(record.id)}">
         <td class="num" data-label="م">${index + 1}</td>
         <td class="plate" data-label="رقم الحافلة" title="${esc(record.plate)}">${esc(record.plate)}</td>
         <td data-label="نوع الغسيل">${washTypeBadges(record)}</td>
@@ -2985,10 +3162,10 @@ function renderWash() {
         <td class="date" data-label="وقت الغسيل" title="${time}${record.user ? ` — أدخله: ${esc(record.user)}` : ''}"><span dir="ltr">${time}</span></td>
         <td>
           <div class="row-actions">
-            <button class="icon-btn" type="button" data-act="wedit" data-id="${record.id}" title="تعديل" aria-label="تعديل">
+            <button class="icon-btn" type="button" data-act="wedit" data-id="${esc(record.id)}" title="تعديل" aria-label="تعديل">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
             </button>
-            <button class="icon-btn danger" type="button" data-act="wdelete" data-id="${record.id}" title="حذف" aria-label="حذف">
+            <button class="icon-btn danger" type="button" data-act="wdelete" data-id="${esc(record.id)}" title="حذف" aria-label="حذف">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>
             </button>
           </div>
@@ -3413,7 +3590,7 @@ function vehicleSheet(rows) {
     widths: [6, 20, 18, 18, 14, 12, 26, 24],
     header: ['م', 'رقم الحافلة', 'النوع', 'السائق', 'آخر جولة', 'عدد الجولات', 'ملاحظات', 'الموقع الحالي'],
     rows: [...rows].sort(compareVehicles).map((vehicle, index) => {
-      const stat = stats.get(vehicle.plateKey);
+      const stat = stats.get(plateKey(vehicle.plate));
       return [
         index + 1,
         vehicle.plate,
@@ -3617,7 +3794,7 @@ function fitCellText(root) {
 function thumbsHtml(photos) {
   const list = (photos || []).slice(0, 3);
   if (!list.length) return '<span class="rpt-empty">لا يوجد</span>';
-  return `<div class="rpt-thumbs">${list.map((photo) => `<img src="${photo.thumb}" alt="">`).join('')}</div>`;
+  return `<div class="rpt-thumbs">${list.map((photo) => `<img src="${esc(photo.thumb)}" alt="">`).join('')}</div>`;
 }
 
 function buildDieselReport(rows, meta) {
@@ -3811,12 +3988,12 @@ function buildFleetReport(rows, meta) {
   const sorted = [...rows].sort(compareVehicles);
   const kpis = [
     ['المركبات', `${nf.format(sorted.length)} مركبة`, `${nf.format(new Set(sorted.map((vehicle) => categoryName(vehicle))).size)} نوع`],
-    ['لها جولات', `${nf.format(sorted.filter((vehicle) => stats.get(vehicle.plateKey)).length)}`, 'تم فحصها مرة على الأقل'],
+    ['لها جولات', `${nf.format(sorted.filter((vehicle) => stats.get(plateKey(vehicle.plate))).length)}`, 'تم فحصها مرة على الأقل'],
     ['بها ملاحظات', `${nf.format(sorted.filter((vehicle) => (vehicle.notes || '').trim()).length)}`, 'ملاحظات مسجلة'],
   ];
 
   const body = sorted.map((vehicle, index) => {
-    const stat = stats.get(vehicle.plateKey);
+    const stat = stats.get(plateKey(vehicle.plate));
     return `<tr>
       <td class="num">${index + 1}</td>
       <td class="plate">${esc(vehicle.plate)}</td>
@@ -4063,37 +4240,72 @@ async function backupText(file) {
   return decodeTextFile(json.bytes.slice().buffer);
 }
 
+function backupRecordIssue(record, label) {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return `${label} غير صالح`;
+  if (typeof record.id !== 'string' || !record.id.trim()) return `${label} بلا معرّف`;
+  if (record.photos !== undefined && !Array.isArray(record.photos)) return `${label} بصور غير صالحة`;
+  return '';
+}
+
+function validateBackupPayload(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ملف غير صالح');
+  if (!Array.isArray(payload.records)) throw new Error('ملف غير صالح');
+  for (const [key, label] of [['records', 'سجل ديزل'], ['inspections', 'بيان حالة'], ['vehicles', 'مركبة'], ['wash', 'سجل غسيل']]) {
+    if (payload[key] !== undefined && !Array.isArray(payload[key])) throw new Error(`${label} غير صالح`);
+  }
+  for (const [key, label] of [['records', 'سجل ديزل'], ['inspections', 'بيان حالة'], ['vehicles', 'مركبة'], ['wash', 'سجل غسيل']]) {
+    for (const record of payload[key] || []) {
+      const issue = backupRecordIssue(record, label);
+      if (issue) throw new Error(issue);
+    }
+  }
+  const photos = payload.photos === undefined ? {} : payload.photos;
+  if (!photos || typeof photos !== 'object' || Array.isArray(photos)) throw new Error('صور النسخة غير صالحة');
+  for (const [id, photo] of Object.entries(photos)) {
+    if (!id || !photo || typeof photo !== 'object' || typeof photo.data !== 'string'
+      || !/^data:image\/[a-z0-9.+-]+;base64,/i.test(photo.data)) {
+      throw new Error('صورة غير صالحة داخل النسخة');
+    }
+  }
+  if (payload.settings !== undefined && (!payload.settings || typeof payload.settings !== 'object')) {
+    throw new Error('إعدادات النسخة غير صالحة');
+  }
+  return {
+    records: payload.records,
+    inspections: payload.inspections || [],
+    vehicles: payload.vehicles || [],
+    wash: payload.wash || [],
+    photos,
+    settings: payload.settings,
+  };
+}
+
 async function importBackup(file) {
   if (!can('restore')) {
     toast('لا تملك صلاحية الاستعادة');
     return;
   }
   try {
-    const payload = JSON.parse(await backupText(file));
-    if (!payload || !Array.isArray(payload.records)) throw new Error('ملف غير صالح');
-    const inspectionCount = Array.isArray(payload.inspections) ? payload.inspections.length : 0;
-    const vehicleCount = Array.isArray(payload.vehicles) ? payload.vehicles.length : 0;
-    const washPart = Array.isArray(payload.wash) ? ` و${payload.wash.length} سجل غسيل` : '';
+    const payload = validateBackupPayload(JSON.parse(await backupText(file)));
+    const inspectionCount = payload.inspections.length;
+    const vehicleCount = payload.vehicles.length;
+    const washPart = payload.wash.length ? ` و${payload.wash.length} سجل غسيل` : '';
     const message = `سيتم استبدال البيانات الحالية بـ ${payload.records.length} سجل ديزل و${inspectionCount} بيان حالة و${vehicleCount} مركبة${washPart}. متابعة؟`;
     if (!confirm(message)) return;
 
-    await idb.clear('records');
-    await idb.clear('photos');
-    await idb.clear('inspections');
-    for (const [id, photo] of Object.entries(payload.photos || {})) {
-      if (!photo?.data) continue;
-      await idb.put('photos', { id, blob: dataURLToBlob(photo.data), name: photo.name || 'صورة' });
-    }
-    for (const record of payload.records) await idb.put('records', record);
-    for (const record of payload.inspections || []) await idb.put('inspections', record);
-    if (Array.isArray(payload.vehicles)) {
-      await idb.clear('vehicles');
-      for (const vehicle of payload.vehicles) await idb.put('vehicles', vehicle);
-    }
-    if (Array.isArray(payload.wash)) {
-      await idb.clear('wash');
-      for (const record of payload.wash) await idb.put('wash', record);
-    }
+    // نبني كل الصور قبل فتح المعاملة كي لا تُمسح البيانات إذا كانت إحداها تالفة.
+    const photoRows = Object.entries(payload.photos).map(([id, photo]) => ({
+      id,
+      blob: dataURLToBlob(photo.data),
+      name: String(photo.name || 'صورة'),
+    }));
+    await idb.replaceAll({
+      records: payload.records,
+      photos: photoRows,
+      inspections: payload.inspections,
+      vehicles: payload.vehicles,
+      wash: payload.wash,
+    });
     if (payload.settings) {
       const incoming = payload.settings;
       if (Array.isArray(incoming.categories) && incoming.categories.length) {
@@ -4613,7 +4825,7 @@ function renderVisitParts() {
     const buttons = ['ok', 'note', 'bad'].map((value) => `
       <label><input type="radio" name="vp-${item.key}" value="${value}"${part.status === value ? ' checked' : ''}><span>${ITEM_STATUS[value].label}</span></label>`).join('');
     const thumbs = part.photos.map((photo, index) => `
-      <figure><img src="${photo.thumb}" alt=""><button class="del" type="button" data-index="${index}" aria-label="حذف الصورة">×</button></figure>`).join('');
+      <figure><img src="${esc(photo.thumb)}" alt=""><button class="del" type="button" data-index="${index}" aria-label="حذف الصورة">×</button></figure>`).join('');
     const bad = part.status === 'bad';
     return `<div class="vpart${flagged ? ' flagged' : ''}${bad ? ' bad' : ''}" data-vpart="${item.key}">
       <div class="vpart-head">
@@ -4642,7 +4854,7 @@ function renderOdoPreview() {
     clear.hidden = true;
     return;
   }
-  box.innerHTML = `<img src="${visit.odometerPhoto.thumb}" alt="صورة العداد">`;
+  box.innerHTML = `<img src="${esc(visit.odometerPhoto.thumb)}" alt="صورة العداد">`;
   clear.hidden = false;
 }
 
@@ -4959,7 +5171,7 @@ function renderTodayVisits() {
       ${washStatusBadge(inspection.plate, inspection.date)}
       <span class="v-meta">${photoCount} صورة</span>
       <span class="v-spacer"></span>
-      <button class="btn ghost sm" type="button" data-act="visit-view" data-id="${inspection.id}">تفاصيل</button>
+      <button class="btn ghost sm" type="button" data-act="visit-view" data-id="${esc(inspection.id)}">تفاصيل</button>
     </div>`;
   }).join('');
 }
@@ -4982,8 +5194,8 @@ function openVisitDetails(id) {
   }).join('');
   const photos = [...(diesel?.photos || []), ...inspectionPhotosOf(inspection)];
   const gallery = photos.length ? `<div class="summary-gallery">${photos.map((photo, index) => `
-    <button type="button" data-act="visit-photo" data-id="${inspection.id}" data-index="${index}">
-      <img src="${photo.thumb}" alt="">
+    <button type="button" data-act="visit-photo" data-id="${esc(inspection.id)}" data-index="${index}">
+      <img src="${esc(photo.thumb)}" alt="">
     </button>`).join('')}</div>` : '';
 
   $('#visitDialogBody').innerHTML = `
@@ -5115,7 +5327,7 @@ function wireVisit() {
 const FLEET_PAGE = 120;
 const MAX_IMPORT_ROWS = 5000;
 
-const normalizeArabic = (value) => String(value ?? '')
+const normalizeArabic = (value) => normalizeDigits(value)
   .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
   .replace(/[أإآ]/g, 'ا')
   .replace(/ى/g, 'ي')
@@ -5434,7 +5646,7 @@ function exportFleet() {
   [...state.vehicles]
     .sort(compareVehicles)
     .forEach((vehicle, index) => {
-      const stat = stats.get(vehicle.plateKey);
+      const stat = stats.get(plateKey(vehicle.plate));
       rows.push([
         index + 1,
         vehicle.plate,
@@ -5473,7 +5685,7 @@ async function updateVehicleLocation(plate, location) {
   const key = plateKey(plate);
   const value = String(location || '').trim();
   if (!key || !value) return;
-  const existing = state.vehicles.find((vehicle) => vehicle.plateKey === key);
+  const existing = state.vehicles.find((vehicle) => plateKey(vehicle.plate) === key);
   if (!existing || existing.currentLocation === value) return;
   const now = new Date().toISOString();
   await idb.put('vehicles', {
@@ -5488,7 +5700,7 @@ async function updateVehicleLocation(plate, location) {
 async function upsertVehicle(plate, type, driver, location = '') {
   const key = plateKey(plate);
   if (!key) return;
-  const existing = state.vehicles.find((vehicle) => vehicle.plateKey === key);
+  const existing = state.vehicles.find((vehicle) => plateKey(vehicle.plate) === key);
   const now = new Date().toISOString();
   const currentLocation = String(location || '').trim();
   if (existing) {
@@ -5565,6 +5777,10 @@ function renderFleet() {
   const body = $('#fleetBody');
   if (!body) return;
   const rows = filteredVehicles();
+  const visibleIds = new Set(rows.map((vehicle) => vehicle.id));
+  for (const id of [...state.fleetSelected]) {
+    if (!visibleIds.has(id)) state.fleetSelected.delete(id);
+  }
   const stats = visitStatsByPlate();
   const today = localDateKey(new Date().toISOString());
   const visitedToday = new Set(
@@ -5580,12 +5796,14 @@ function renderFleet() {
     <div class="fchip"><span>إجمالي المركبات</span><strong>${nf.format(state.vehicles.length)}</strong></div>
     ${[...byType.entries()].map(([type, count]) => `
       <div class="fchip"><span>${esc(categoryOf(type)?.name || 'غير محدد')}</span><strong>${nf.format(count)}</strong></div>`).join('')}
-    <div class="fchip"><span>لم تُزار اليوم</span><strong>${nf.format(rows.filter((vehicle) => !visitedToday.has(vehicle.plateKey)).length)}</strong></div>`;
+    <div class="fchip"><span>لم تُزار اليوم</span><strong>${nf.format(rows.filter((vehicle) => !visitedToday.has(plateKey(vehicle.plate))).length)}</strong></div>`;
 
   const visible = rows.slice(0, state.fleetPage);
   body.innerHTML = visible.map((vehicle, index) => {
-    const stat = stats.get(vehicle.plateKey);
-    return `<tr data-id="${vehicle.id}">
+    const stat = stats.get(plateKey(vehicle.plate));
+    const selected = state.fleetSelected.has(vehicle.id);
+    return `<tr data-id="${esc(vehicle.id)}"${selected ? ' class="is-selected"' : ''}>
+      <td class="num select-col" data-label="تحديد"><input class="fleet-select" type="checkbox" data-id="${esc(vehicle.id)}" aria-label="تحديد ${esc(vehicle.plate)}"${selected ? ' checked' : ''}></td>
       <td class="num idx hide-sm">${nf.format(index + 1)}</td>
       <td class="plate"><span class="idx-badge">${nf.format(index + 1)}</span>${esc(vehicle.plate)}</td>
       <td>${categoryChip(vehicle)}</td>
@@ -5596,16 +5814,16 @@ function renderFleet() {
       <td data-label="الموقع الحالي">${locationCell(vehicle.currentLocation, vehicle.currentLocationAt, vehicle.plate)}</td>
       <td>
         <div class="row-actions">
-          <button class="icon-btn" type="button" data-act="veh-visit" data-id="${vehicle.id}" title="بدء جولة" aria-label="بدء جولة">
+          <button class="icon-btn" type="button" data-act="veh-visit" data-id="${esc(vehicle.id)}" title="بدء جولة" aria-label="بدء جولة">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5v14l11-7z"/></svg>
           </button>
-          <button class="icon-btn" type="button" data-act="veh-track" data-id="${vehicle.id}" title="سجل التتبع" aria-label="سجل التتبع">
+          <button class="icon-btn" type="button" data-act="veh-track" data-id="${esc(vehicle.id)}" title="سجل التتبع" aria-label="سجل التتبع">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h6l2 3h8"/><path d="M4 6v12h16V9"/><circle cx="9" cy="14" r="2"/><path d="M9 12V9"/></svg>
           </button>
-          <button class="icon-btn" type="button" data-act="veh-edit" data-id="${vehicle.id}" title="تعديل" aria-label="تعديل">
+          <button class="icon-btn" type="button" data-act="veh-edit" data-id="${esc(vehicle.id)}" title="تعديل" aria-label="تعديل">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
           </button>
-          <button class="icon-btn danger" type="button" data-act="veh-del" data-id="${vehicle.id}" title="حذف" aria-label="حذف">
+          <button class="icon-btn danger" type="button" data-act="veh-del" data-id="${esc(vehicle.id)}" title="حذف" aria-label="حذف">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>
           </button>
         </div>
@@ -5625,6 +5843,60 @@ function renderFleet() {
   fleetEmpty.hidden = rows.length > 0;
   $('#fleetTable').hidden = rows.length === 0;
   $('#fleetMore').hidden = rows.length <= state.fleetPage;
+  syncFleetSelection();
+}
+
+function syncFleetSelection() {
+  const rows = filteredVehicles();
+  const ids = rows.map((vehicle) => vehicle.id);
+  $$('.fleet-select').forEach((box) => {
+    const checked = state.fleetSelected.has(box.dataset.id);
+    box.checked = checked;
+    box.closest('tr')?.classList.toggle('is-selected', checked);
+  });
+  const all = $('#fleetSelectAll');
+  const allSelected = ids.length > 0 && ids.every((id) => state.fleetSelected.has(id));
+  if (all) {
+    const selected = ids.filter((id) => state.fleetSelected.has(id)).length;
+    all.checked = allSelected;
+    all.indeterminate = selected > 0 && selected < ids.length;
+    all.disabled = ids.length === 0;
+  }
+  const allButton = $('#fleetSelectAllBtn');
+  if (allButton) {
+    allButton.textContent = allSelected ? 'إلغاء تحديد الكل' : 'تحديد الكل';
+    allButton.hidden = ids.length === 0;
+  }
+  const count = state.fleetSelected.size;
+  const label = $('#fleetSelectedCount');
+  if (label) label.textContent = nf.format(count);
+  const button = $('#fleetDeleteSelected');
+  if (button) {
+    button.hidden = count === 0;
+    button.disabled = count === 0;
+  }
+}
+
+async function deleteSelectedVehicles() {
+  if (!can('delete')) {
+    toast('لا تملك صلاحية الحذف');
+    return;
+  }
+  const ids = [...state.fleetSelected];
+  if (!ids.length) return;
+  if (!confirm(`حذف ${nf.format(ids.length)} مركبة من القائمة؟`)) return;
+  try {
+    await idb.delMany('vehicles', ids);
+  } catch (error) {
+    console.error(error);
+    toast('تعذر حذف المركبات — حاول مرة أخرى');
+    return;
+  }
+  ids.forEach((id) => queueSyncDelete(SUPABASE_VEHICLES_TABLE, id));
+  state.fleetSelected.clear();
+  await refresh();
+  scheduleSync();
+  toast(`تم حذف ${nf.format(ids.length)} مركبة`);
 }
 
 function renderFleetDatalists() {
@@ -5640,7 +5912,7 @@ function renderFleetDatalists() {
 function renderFleetOptions() {
   const options = [...state.settings.categories]
     .sort((a, b) => typeRank(a.id) - typeRank(b.id))
-    .map((category) => `<option value="${category.id}">${esc(category.name)}</option>`).join('');
+    .map((category) => `<option value="${esc(category.id)}">${esc(category.name)}</option>`).join('');
   const select = $('#vehType');
   if (select) select.innerHTML = options;
 }
@@ -5659,8 +5931,9 @@ function openVehicleDialog(vehicle) {
 
 async function saveVehicle(event) {
   event.preventDefault();
-  if (!can('add') && !can('edit')) {
-    toast('لا تملك صلاحية الإضافة');
+  const previous = state.vehicles.find((vehicle) => vehicle.id === state.editingVehicleId);
+  if (!can(previous ? 'edit' : 'add')) {
+    toast(previous ? 'لا تملك صلاحية التعديل' : 'لا تملك صلاحية الإضافة');
     return;
   }
   const plate = $('#vehPlate').value.trim();
@@ -5675,7 +5948,6 @@ async function saveVehicle(event) {
     toast('هذه الحافلة مسجلة مسبقًا');
     return;
   }
-  const previous = state.vehicles.find((vehicle) => vehicle.id === state.editingVehicleId);
   const type = $('#vehType').value || busCategories()[0]?.id || '';
   const now = new Date().toISOString();
   const currentLocation = $('#vehCurrentLocation').value.trim();
@@ -5719,6 +5991,41 @@ function wireFleet() {
   if (!$('#fleetAdd')) return;
   $('#fleetAdd').addEventListener('click', () => openVehicleDialog(null));
   $('#fleetResetOrder').addEventListener('click', resetFleetOrder);
+  $('#fleetDeleteSelected').addEventListener('click', deleteSelectedVehicles);
+  $('#fleetSelectAllBtn').addEventListener('click', () => {
+    if (!can('delete')) {
+      toast('لا تملك صلاحية الحذف');
+      return;
+    }
+    const ids = filteredVehicles().map((vehicle) => vehicle.id);
+    const allSelected = ids.length > 0 && ids.every((id) => state.fleetSelected.has(id));
+    if (allSelected) state.fleetSelected.clear();
+    else ids.forEach((id) => state.fleetSelected.add(id));
+    syncFleetSelection();
+  });
+  $('#fleetSelectAll').addEventListener('change', (event) => {
+    if (!can('delete')) {
+      event.target.checked = false;
+      toast('لا تملك صلاحية الحذف');
+      return;
+    }
+    const ids = filteredVehicles().map((vehicle) => vehicle.id);
+    if (event.target.checked) ids.forEach((id) => state.fleetSelected.add(id));
+    else state.fleetSelected.clear();
+    syncFleetSelection();
+  });
+  $('#fleetBody').addEventListener('change', (event) => {
+    const box = event.target.closest('.fleet-select');
+    if (!box) return;
+    if (!can('delete')) {
+      box.checked = false;
+      toast('لا تملك صلاحية الحذف');
+      return;
+    }
+    if (box.checked) state.fleetSelected.add(box.dataset.id);
+    else state.fleetSelected.delete(box.dataset.id);
+    syncFleetSelection();
+  });
   $('#fleetMore').addEventListener('click', () => {
     state.fleetPage += 200;
     renderFleet();
@@ -5802,17 +6109,22 @@ function renderVisitSuggest() {
   }
   const matches = state.vehicles
     .filter((vehicle) => normalizeArabic(vehicle.plate).includes(query) || normalizeArabic(vehicle.driver).includes(query))
+    .sort((a, b) => Number(plateExactMatch(b, input.value)) - Number(plateExactMatch(a, input.value)))
     .slice(0, 6);
   if (!matches.length) {
     box.hidden = true;
     return;
   }
-  box.innerHTML = matches.map((vehicle) => `
-    <button type="button" data-plate="${esc(vehicle.plate)}">
+  box.innerHTML = matches.map((vehicle) => {
+    const exact = plateExactMatch(vehicle, input.value);
+    return `
+    <button type="button" class="${exact ? 'is-exact' : ''}" data-plate="${esc(vehicle.plate)}">
       <span class="s-plate">${esc(vehicle.plate)}</span>
       <span class="s-meta">${esc(categoryName(vehicle))}</span>
       ${vehicle.driver ? `<span class="s-meta">${esc(vehicle.driver)}</span>` : ''}
-    </button>`).join('');
+      ${exact ? '<span class="s-exact">مطابقة فورية</span>' : ''}
+    </button>`;
+  }).join('');
   box.hidden = false;
 }
 
@@ -5824,9 +6136,83 @@ function pickVehicle(plate) {
   $('#visitSuggest').hidden = true;
 }
 
+function plateExactMatch(vehicle, value) {
+  const key = plateKey(value);
+  if (!key) return false;
+  if (plateKey(vehicle.plate) === key) return true;
+  const digits = normalizeDigits(value).replace(/\D/g, '');
+  return Boolean(digits) && digits === normalizeDigits(vehicle.plate).replace(/\D/g, '');
+}
+
+function plateSuggestMatches(input) {
+  const query = normalizeArabic(input?.value);
+  if (!query) return [];
+  return state.vehicles
+    .filter((vehicle) => normalizeArabic(vehicle.plate).includes(query)
+      || normalizeArabic(vehicle.driver).includes(query))
+    .sort((a, b) => Number(plateExactMatch(b, input.value)) - Number(plateExactMatch(a, input.value)))
+    .slice(0, 6);
+}
+
+function renderPlateSuggest(inputSelector, boxSelector) {
+  const input = $(inputSelector);
+  const box = $(boxSelector);
+  if (!input || !box) return;
+  const matches = plateSuggestMatches(input);
+  if (!matches.length) {
+    box.hidden = true;
+    box.innerHTML = '';
+    return;
+  }
+  box.innerHTML = matches.map((vehicle) => {
+    const exact = plateExactMatch(vehicle, input.value);
+    return `
+    <button type="button" class="${exact ? 'is-exact' : ''}" data-plate="${esc(vehicle.plate)}">
+      <span class="s-plate">${esc(vehicle.plate)}</span>
+      <span class="s-meta">${esc(categoryName(vehicle))}</span>
+      ${vehicle.driver ? `<span class="s-meta">${esc(vehicle.driver)}</span>` : ''}
+      ${exact ? '<span class="s-exact">مطابقة فورية</span>' : ''}
+    </button>`;
+  }).join('');
+  box.hidden = false;
+}
+
+function wirePlateSuggest(inputSelector, boxSelector) {
+  const input = $(inputSelector);
+  const box = $(boxSelector);
+  if (!input || !box) return;
+  const render = () => renderPlateSuggest(inputSelector, boxSelector);
+  input.addEventListener('input', render);
+  input.addEventListener('change', render);
+  input.addEventListener('focus', render);
+  input.addEventListener('blur', () => {
+    setTimeout(() => {
+      if (document.activeElement !== input) box.hidden = true;
+    }, 180);
+  });
+  const pick = (event) => {
+    const button = event.target.closest('button[data-plate]');
+    if (!button) return;
+    event.preventDefault();
+    input.value = button.dataset.plate;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    box.hidden = true;
+  };
+  box.addEventListener('pointerdown', pick);
+  box.addEventListener('click', pick);
+}
+
+function wirePlateSuggestions() {
+  wirePlateSuggest('#plate', '#dieselSuggest');
+  wirePlateSuggest('#inspPlate', '#inspSuggest');
+  wirePlateSuggest('#washPlate', '#washSuggest');
+  wirePlateSuggest('#vehPlate', '#vehSuggest');
+}
+
 function autofillVisitVehicle() {
   const key = plateKey($('#visitPlate').value);
-  const vehicle = key ? state.vehicles.find((item) => item.plateKey === key) : null;
+  const vehicle = key ? state.vehicles.find((item) => plateKey(item.plate) === key) : null;
   if (!vehicle) return;
   if (!$('#visitDriver').value.trim() && vehicle.driver) $('#visitDriver').value = vehicle.driver;
   renderVisitTypeChips();
@@ -5850,12 +6236,14 @@ function wireVisitVehicles() {
       if (box) box.hidden = true;
     }, 120);
   });
-  $('#visitSuggest').addEventListener('mousedown', (event) => {
+  const pickVisit = (event) => {
     const button = event.target.closest('button[data-plate]');
     if (!button) return;
     event.preventDefault();
     pickVehicle(button.dataset.plate);
-  });
+  };
+  $('#visitSuggest').addEventListener('pointerdown', pickVisit);
+  $('#visitSuggest').addEventListener('click', pickVisit);
 }
 
 
@@ -6716,11 +7104,13 @@ async function init() {
   resetVisitState();
   wireVisit();
   wireVisitVehicles();
+  wirePlateSuggestions();
   wireFleet();
   wireLocation();
   enhanceLocationInputs();
   wireWash();
   wirePlateScan();
+  wirePlateDrops();
   wireExpiryTones();
   startWashClock();
   dieselPhotos = new PhotoPicker({
@@ -6898,10 +7288,6 @@ async function createNewUser(event) {
 }
 
 function wireNewUser() {
-  $('#btnNewUser')?.addEventListener('click', () => {
-    closeDrawer();
-    openNewUserDialog();
-  });
   $('#newUserCancel')?.addEventListener('click', closeNewUserDialog);
   $('#newUserForm')?.addEventListener('submit', createNewUser);
   $('#newUserDialog')?.addEventListener('click', (event) => {
@@ -7640,7 +8026,7 @@ function renderUserPick(locked = false) {
   host.innerHTML = usersState.users.filter((user) => user.active).map((user) => {
     const blocked = locked && !user.pinHash;
     return `
-    <button class="user-option${user.id === usersState.currentId ? ' on' : ''}" type="button" data-user="${user.id}"${blocked ? ' disabled' : ''}>
+    <button class="user-option${user.id === usersState.currentId ? ' on' : ''}" type="button" data-user="${esc(user.id)}"${blocked ? ' disabled' : ''}>
       <span class="user-option-main">
         <strong>${esc(user.name)}</strong>
         <small>${roleOf(user.role).label}${hasCustomPerms(user) ? ' · مخصص' : ''}${user.pinHash ? ' · محمي برقم سري' : blocked ? ' · بلا رقم سري' : ''}</small>
@@ -7691,7 +8077,7 @@ function renderUserList() {
         </fieldset>`).join('');
 
     return `
-    <div class="user-card${user.active ? '' : ' is-off'}" data-id="${user.id}" data-open="${open ? '1' : '0'}">
+    <div class="user-card${user.active ? '' : ' is-off'}" data-id="${esc(user.id)}" data-open="${open ? '1' : '0'}">
       <div class="user-card-head">
         <span class="user-avatar" aria-hidden="true">${esc(userInitials(user.name))}</span>
         <input class="user-name" type="text" maxlength="30" value="${esc(user.name)}" placeholder="اسم المستخدم" aria-label="اسم المستخدم">
@@ -7769,7 +8155,8 @@ function renderUserList() {
               <strong>الدخول بالبصمة</strong>
               <small>${user.bio ? (user.bio.rp === bioHost() ? 'مفعّلة على هذا الجهاز' : 'مفعّلة على جهاز آخر — أعد التفعيل هنا') : 'غير مفعّلة'}</small>
             </span>
-            <button class="btn ghost sm" type="button" data-act="bio-toggle">${user.bio ? 'إزالة' : 'تفعيل'}</button>
+            ${user.bio ? `<button class="btn ghost sm" type="button" data-act="bio-change">تغيير</button>
+            <button class="btn ghost sm" type="button" data-act="bio-toggle">إزالة</button>` : `<button class="btn ghost sm" type="button" data-act="bio-toggle">تفعيل</button>`}
           </div>
         </div>
       </div>
@@ -8049,7 +8436,7 @@ function bioCapable() {
   return bioCapability;
 }
 
-async function bioRegister(user) {
+async function bioRegister(user, { change = false } = {}) {
   const credential = await navigator.credentials.create({
     publicKey: {
       challenge: crypto.getRandomValues(new Uint8Array(32)),
@@ -8069,7 +8456,75 @@ async function bioRegister(user) {
   user.bio = { id: b64urlEncode(credential.rawId), rp: bioHost(), at: new Date().toISOString() };
   saveUsers();
   renderUserList();
-  toast(`تم تفعيل الدخول بالبصمة لـ${user.name}`);
+  renderUserBioPanel();
+  toast(change ? `تم تغيير بصمة الدخول لـ${user.name}` : `تم تفعيل الدخول بالبصمة لـ${user.name}`);
+}
+
+async function renderUserBioPanel() {
+  const panel = $('#bioPanel');
+  if (!panel) return;
+  const user = currentUser();
+  if (!user) {
+    panel.hidden = true;
+    return;
+  }
+  const capable = await bioCapable();
+  panel.hidden = !capable;
+  if (!capable) return;
+  const enabled = bioOn(user);
+  const otherHost = Boolean(user.bio && !enabled);
+  const status = $('#bioPanelStatus');
+  if (status) {
+    status.textContent = enabled
+      ? 'مفعّلة على هذا الجهاز — يمكنك تغييرها أو إزالتها'
+      : otherHost
+        ? 'مسجّلة على جهاز أو رابط آخر — أعد تسجيلها هنا'
+        : 'غير مسجّلة على هذا الجهاز';
+  }
+  const register = $('#bioRegisterBtn');
+  if (register) {
+    register.textContent = enabled ? 'تغيير البصمة' : otherHost ? 'إعادة التسجيل هنا' : 'تسجيل البصمة';
+    register.disabled = !(user.pinHash || isAdminRecord(user));
+  }
+  const remove = $('#bioRemoveBtn');
+  if (remove) remove.hidden = !user.bio;
+  const note = $('#bioPanelNote');
+  if (note) {
+    const blocked = !(user.pinHash || isAdminRecord(user));
+    note.textContent = blocked
+      ? 'عيّن رقمًا سريًا لهذا المستخدم أولًا، ثم يمكنك تسجيل بصمة الدخول.'
+      : 'البصمة مرتبطة بهذا التطبيق وهذا الجهاز، ويمكن تغييرها في أي وقت. يبقى الرقم السري بديلًا للدخول.';
+    note.classList.toggle('is-warn', blocked);
+  }
+}
+
+async function setupUserBio(user, { dialogSelector = '', rerender = null, change = false } = {}) {
+  if (!user) return;
+  if (!(user.pinHash || isAdminRecord(user))) {
+    toast('عيّن رقمًا سريًا أولًا — البصمة بديل سريع ويبقى الرقم السري للتجاوز');
+    return;
+  }
+  if (!(await bioCapable())) {
+    toast('البصمة غير متاحة على هذا الجهاز أو المتصفح');
+    return;
+  }
+  const dialog = dialogSelector ? $(dialogSelector) : null;
+  const reopen = () => {
+    if (dialog && !dialog.open) {
+      rerender?.();
+      dialog.showModal();
+    }
+  };
+  if (dialog?.open) dialog.close();
+  const isChange = change || Boolean(user.bio);
+  askPin(user, 'bio', () => {
+    reopen();
+    bioRegister(user, { change: isChange }).catch((error) => {
+      toast(error && error.name === 'NotAllowedError'
+        ? 'أُلغيت عملية البصمة'
+        : 'تعذّر تفعيل البصمة على هذا الجهاز');
+    });
+  }, isChange ? 'أدخل الرقم السري لتغيير البصمة' : 'أدخل الرقم السري لتفعيل البصمة', reopen);
 }
 
 async function bioVerify(user) {
@@ -9236,7 +9691,29 @@ function wireUsers() {
   $('#userChip')?.addEventListener('click', () => {
     closeDrawer();
     renderUserPick();
+    renderUserBioPanel();
     $('#userDialog')?.showModal();
+  });
+
+  $('#bioRegisterBtn')?.addEventListener('click', async () => {
+    const user = currentUser();
+    if (!user) return;
+    await setupUserBio(user, {
+      dialogSelector: '#userDialog',
+      rerender: () => { renderUserPick(); renderUserBioPanel(); },
+      change: Boolean(user.bio),
+    });
+  });
+
+  $('#bioRemoveBtn')?.addEventListener('click', () => {
+    const user = currentUser();
+    if (!user?.bio) return;
+    delete user.bio;
+    saveUsers();
+    renderUserPick();
+    renderUserBioPanel();
+    renderUserList();
+    toast(`أُزيلت بصمة الدخول لـ${user.name}`);
   });
 
   $('#userPick')?.addEventListener('click', (event) => {
@@ -9387,7 +9864,7 @@ function wireUsers() {
     usersState.users.push(user);
     saveUsers();
     applyPermissions();
-    const card = $(`#userList .user-card[data-id="${user.id}"]`);
+    const card = $(`#userList .user-card[data-id="${CSS.escape(user.id)}"]`);
     card?.setAttribute('data-open', '1');
     card?.querySelector('.user-perms')?.removeAttribute('hidden');
     const nameInput = card?.querySelector('.user-name');
@@ -9574,6 +10051,14 @@ function wireUsers() {
       return;
     }
 
+    const bioChange = event.target.closest('[data-act="bio-change"]');
+    if (bioChange) {
+      const card = bioChange.closest('.user-card');
+      const user = card && usersState.users.find((item) => item.id === card.dataset.id);
+      if (user) await setupUserBio(user, { dialogSelector: '#usersDialog', rerender: renderUserList, change: true });
+      return;
+    }
+
     const bioToggle = event.target.closest('[data-act="bio-toggle"]');
     if (bioToggle) {
       const card = bioToggle.closest('.user-card');
@@ -9583,33 +10068,11 @@ function wireUsers() {
         delete user.bio;
         saveUsers();
         renderUserList();
+        renderUserBioPanel();
         toast(`أُوقف الدخول بالبصمة لـ${user.name}`);
         return;
       }
-      if (!user.pinHash) {
-        toast('عيّن رقمًا سريًا أولًا — البصمة بديل سريع ويبقى الرقم السري للتجاوز');
-        return;
-      }
-      if (!(await bioCapable())) {
-        toast('البصمة غير متاحة على هذا الجهاز أو المتصفح');
-        return;
-      }
-      const dialog = $('#usersDialog');
-      const reopen = () => {
-        if (dialog && !dialog.open) {
-          renderUserList();
-          dialog.showModal();
-        }
-      };
-      if (dialog?.open) dialog.close();
-      askPin(user, 'bio', () => {
-        reopen();
-        bioRegister(user).catch((error) => {
-          toast(error && error.name === 'NotAllowedError'
-            ? 'أُلغيت عملية البصمة'
-            : 'تعذّر تفعيل البصمة على هذا الجهاز');
-        });
-      }, 'أدخل الرقم السري لتفعيل البصمة', reopen);
+      await setupUserBio(user, { dialogSelector: '#usersDialog', rerender: renderUserList });
       return;
     }
 
@@ -9681,10 +10144,8 @@ function isStandalone() {
 }
 
 function setInstallVisible(visible) {
-  const installed = isStandalone();
-  $$('#btnInstall, #btnInstallApp').forEach((button) => { button.hidden = !visible || installed; });
-  const badge = $('#installState');
-  if (badge) badge.hidden = !installed;
+  const button = $('#btnInstallApp');
+  if (button) button.hidden = !visible || isStandalone();
 }
 
 function setupPwa() {
@@ -9699,11 +10160,6 @@ function setupPwa() {
   window.addEventListener('appinstalled', () => {
     promptEvent = null;
     setInstallVisible(false);
-    const badge = $('#installState');
-    if (badge) {
-      badge.textContent = 'تم تثبيت التطبيق على هذا الجهاز';
-      badge.hidden = false;
-    }
     toast('تم تثبيت التطبيق على جهازك');
   });
 
@@ -9720,7 +10176,7 @@ function setupPwa() {
       ? 'من زر المشاركة ⤴ اختر «إضافة إلى الشاشة الرئيسية»'
       : 'من قائمة المتصفح ⋮ اختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية»');
   };
-  $$('#btnInstall, #btnInstallApp').forEach((button) => button.addEventListener('click', runInstall));
+  $('#btnInstallApp')?.addEventListener('click', runInstall);
 
   setInstallVisible(true);
   window.matchMedia('(display-mode: standalone)').addEventListener('change', (event) => {
