@@ -64,6 +64,7 @@ const state = {
 let dieselPhotos = null;
 let inspectionPhotos = null;
 let washPhotos = null;
+const locationTrackers = new Map();
 
 const nf = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 const money = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -104,6 +105,24 @@ function formatTime(value) {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+function arabicCount(count, one, two, few, many) {
+  if (count === 1) return one;
+  if (count === 2) return two;
+  if (count >= 3 && count <= 10) return `${count} ${few}`;
+  return `${count} ${many}`;
+}
+
+function relativeTime(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const seconds = Math.max(0, Math.round((Date.now() - date.getTime()) / 1000));
+  if (seconds < 45) return 'الآن';
+  if (seconds < 3600) return `منذ ${arabicCount(Math.floor(seconds / 60), 'دقيقة', 'دقيقتين', 'دقائق', 'دقيقة')}`;
+  if (seconds < 86400) return `منذ ${arabicCount(Math.floor(seconds / 3600), 'ساعة', 'ساعتين', 'ساعات', 'ساعة')}`;
+  if (seconds < 604800) return `منذ ${arabicCount(Math.floor(seconds / 86400), 'يوم', 'يومين', 'أيام', 'يوم')}`;
+  return formatDate(value);
+}
+
 function formatDate(value) {
   const d = new Date(value);
   return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
@@ -118,12 +137,27 @@ function normalizeLocationSettings(value) {
 }
 
 function locationCoords(value) {
-  const match = String(value || '').trim().match(/^(-?\d{1,3}(?:\.\d+)?)\s*[,،]\s*(-?\d{1,3}(?:\.\d+)?)$/);
-  if (!match) return null;
-  const lat = Number(match[1]);
-  const lng = Number(match[2]);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
-  return { lat, lng };
+  const text = String(value || '').trim()
+    .replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
+    .replace(/[۰-۹]/g, (digit) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)));
+  if (!text) return null;
+  const patterns = [
+    /^(-?\d{1,3}(?:\.\d+)?)\s*[,،]\s*(-?\d{1,3}(?:\.\d+)?)$/,
+    /^(-?\d{1,3}(?:\.\d+)?)\s+(-?\d{1,3}(?:\.\d+)?)$/,
+    /^geo:\s*(-?\d{1,3}(?:\.\d+)?)\s*[, ]\s*(-?\d{1,3}(?:\.\d+)?)$/i,
+    /@(-?\d{1,3}(?:\.\d+)?),(-?\d{1,3}(?:\.\d+)?)/,
+    /[?&](?:q|ll|query|center)=(-?\d{1,3}(?:\.\d+)?)(?:,|%2C)\s*(-?\d{1,3}(?:\.\d+)?)/i,
+  ];
+  for (const pattern of patterns) {
+    const match = text.match(pattern);
+    if (!match) continue;
+    const lat = Number(match[1]);
+    const lng = Number(match[2]);
+    if (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+      return { lat, lng };
+    }
+  }
+  return null;
 }
 
 function locationHref(value) {
@@ -131,23 +165,33 @@ function locationHref(value) {
   return coords ? `https://www.google.com/maps?q=${coords.lat},${coords.lng}` : '';
 }
 
-function locationCell(value, at, plate = '') {
+function locationMapHref(value) {
+  const text = String(value || '').trim();
+  if (!text) return '';
+  return locationHref(text) || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(text)}`;
+}
+
+function locationCell(value, at, plate = '', options = {}) {
   const text = String(value || '').trim();
   if (!text) return '<span class="no-photos">—</span>';
   const coords = locationCoords(text);
-  const href = state.settings.location?.maps !== false ? locationHref(text) : '';
+  const mapsEnabled = state.settings.location?.maps !== false;
+  const href = mapsEnabled ? locationMapHref(text) : '';
   const title = at ? ` title="آخر تحديث: ${esc(formatDateTime(at))}"` : '';
-  const valueHtml = coords
-    ? `<a class="loc-link" href="${href || '#'}" data-loc-open="${esc(text)}" data-loc-plate="${esc(plate)}" aria-haspopup="dialog" target="_blank" rel="noopener" dir="ltr"${title}>${esc(text)}</a>`
-    : `<span dir="ltr"${title}>${esc(text)}</span>`;
-  if (!coords) return valueHtml;
+  const valueHtml = `<a class="loc-link" href="${href || '#'}" data-loc-open="${esc(text)}" data-loc-plate="${esc(plate)}" aria-haspopup="dialog" target="_blank" rel="noopener"${coords ? ' dir="ltr"' : ''}${title}>${esc(text)}</a>`;
+  const history = coords && plate && !options.history
+    ? `<button class="loc-btn" type="button" data-loc-history="${esc(plate)}" title="سجل التتبع" aria-label="سجل التتبع">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h6l2 3h8"/><path d="M4 6v12h16V9"/><circle cx="9" cy="14" r="2"/><path d="M9 12V9"/></svg>
+      </button>`
+    : '';
   return `<span class="loc-cell">${valueHtml}<span class="loc-actions">
-    <button class="loc-btn" type="button" data-loc-copy="${esc(text)}" title="نسخ الإحداثيات" aria-label="نسخ الإحداثيات">
+    <button class="loc-btn" type="button" data-loc-copy="${esc(text)}" title="نسخ الموقع" aria-label="نسخ الموقع">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
     </button>
     <button class="loc-btn" type="button" data-loc-share="${esc(text)}" data-loc-plate="${esc(plate)}" title="مشاركة الموقع" aria-label="مشاركة الموقع">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="m8.2 10.8 7.6-4.4M8.2 13.2l7.6 4.4"/></svg>
     </button>
+    ${history}
   </span></span>`;
 }
 
@@ -172,13 +216,13 @@ async function copyPlainText(text) {
 
 async function copyLocation(value) {
   const copied = await copyPlainText(String(value || '').trim());
-  toast(copied ? 'تم نسخ الإحداثيات' : 'تعذر نسخ الإحداثيات');
+  toast(copied ? 'تم نسخ الموقع' : 'تعذر نسخ الموقع');
 }
 
 function locationSharePayload(value, plate = '') {
   const coordsText = String(value || '').trim();
   const coords = locationCoords(coordsText);
-  const href = coords ? locationHref(coordsText) : '';
+  const href = locationMapHref(coordsText);
   const label = plate ? `موقع الحافلة ${plate}` : 'الموقع الحالي';
   const text = `${label}: ${coordsText}`;
   const message = href ? `${text}\n${href}` : text;
@@ -218,6 +262,60 @@ function openLocationShare(value, plate = '') {
 
 async function shareLocation(value, plate = '') {
   openLocationShare(value, plate);
+}
+
+function locationHistoryFor(plate) {
+  const key = plateKey(plate);
+  if (!key) return [];
+  const points = [];
+  const add = (value, at, source, ref) => {
+    if (!locationCoords(value)) return;
+    const time = at && !Number.isNaN(new Date(at).getTime()) ? new Date(at).toISOString() : '';
+    points.push({ value: String(value).trim(), at: time, source, ref });
+  };
+  state.records.forEach((record) => {
+    if (plateKey(record.plate) === key) add(record.currentLocation, record.currentLocationAt || record.date, 'ديزل/جولة', record.id);
+  });
+  state.inspections.forEach((record) => {
+    if (plateKey(record.plate) === key) add(record.currentLocation, record.currentLocationAt || record.date, 'بيان', record.id);
+  });
+  state.wash.forEach((record) => {
+    if (plateKey(record.plate) === key) add(record.currentLocation, record.currentLocationAt || record.washTime, 'غسيل', record.id);
+  });
+  state.vehicles.forEach((vehicle) => {
+    if ((vehicle.plateKey || plateKey(vehicle.plate)) === key) add(vehicle.currentLocation, vehicle.currentLocationAt, 'المركبة', vehicle.id);
+  });
+  const seen = new Set();
+  return points
+    .filter((point) => {
+      const id = `${point.value}|${point.at}`;
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    })
+    .sort((a, b) => new Date(b.at || 0) - new Date(a.at || 0))
+    .slice(0, 80);
+}
+
+function openTracking(plate) {
+  const dialog = $('#trackingDialog');
+  if (!dialog) return;
+  const points = locationHistoryFor(plate);
+  $('#trackingTitle').textContent = `تتبع ${plate || 'الموقع'}`;
+  $('#trackingMeta').textContent = points.length
+    ? `${nf.format(points.length)} نقطة — آخر تحديث ${points[0].at ? relativeTime(points[0].at) : '—'}`
+    : 'لا توجد نقاط تتبع محفوظة لهذه الحافلة';
+  $('#trackingList').innerHTML = points.map((point) => `
+    <div class="tracking-row">
+      <div class="tracking-time">
+        <strong>${point.at ? formatDateTime(point.at) : 'بدون وقت'}</strong>
+        <small>${point.at ? relativeTime(point.at) : ''}${point.source ? ` · ${esc(point.source)}` : ''}</small>
+      </div>
+      <div class="tracking-loc">${locationCell(point.value, point.at, plate, { history: true })}</div>
+    </div>`).join('');
+  $('#trackingEmpty').hidden = points.length > 0;
+  if (dialog.open) dialog.close();
+  dialog.showModal();
 }
 
 let sharedPublicLocations = [];
@@ -350,23 +448,39 @@ async function copyPublicLocations() {
   toast(copied ? 'تم نسخ الإحداثيات' : 'تعذر نسخ الإحداثيات');
 }
 
+let publicLocationQuery = '';
+
+function renderPublicList() {
+  const list = $('#publicList');
+  if (!list) return;
+  const term = normalizeArabic(publicLocationQuery);
+  const rows = sharedPublicLocations
+    .filter((row) => !term || normalizeArabic(row.plate).includes(term))
+    .sort((a, b) => a.plate.localeCompare(b.plate, 'ar'));
+  list.innerHTML = rows.length ? rows.map((row) => {
+    const coords = `${row.lat}, ${row.lng}`;
+    const href = `https://www.google.com/maps?q=${row.lat},${row.lng}`;
+    const at = row.at && !Number.isNaN(new Date(row.at).getTime()) ? row.at : '';
+    return `<a class="public-row" href="${href}" data-loc-open="${esc(coords)}" data-loc-plate="${esc(row.plate || '')}" aria-haspopup="dialog" target="_blank" rel="noopener">
+      <span class="public-row-main"><strong>${esc(row.plate || 'بدون رقم')}</strong><span dir="ltr">${coords}</span></span>
+      <span class="public-row-side">${at ? `<span title="${formatDateTime(at)}">${relativeTime(at)}</span>` : ''}<span class="public-open">مشاركة الموقع</span></span>
+    </a>`;
+  }).join('') : '<p class="public-empty">لا توجد حافلات مطابقة للبحث.</p>';
+  const meta = $('#publicMeta');
+  if (meta) {
+    const last = sharedPublicLocations
+      .map((row) => new Date(row.at || 0))
+      .filter((date) => !Number.isNaN(date.getTime()))
+      .sort((a, b) => b - a)[0];
+    meta.textContent = `${nf.format(rows.length)} من ${nf.format(sharedPublicLocations.length)} مركبة${last ? ` — آخر تحديث ${relativeTime(last)}` : ''}`;
+  }
+}
+
 function renderPublicLocations(rows) {
   sharedPublicLocations = rows.slice();
   const view = $('#publicLocations');
-  const list = $('#publicList');
-  if (!view || !list) return;
-  const sorted = rows.slice().sort((a, b) => a.plate.localeCompare(b.plate, 'ar'));
-  list.innerHTML = sorted.map((row) => {
-    const coords = `${row.lat}, ${row.lng}`;
-    const href = `https://www.google.com/maps?q=${row.lat},${row.lng}`;
-    const at = row.at && !Number.isNaN(new Date(row.at).getTime()) ? formatDateTime(row.at) : '';
-    return `<a class="public-row" href="${href}" data-loc-open="${esc(coords)}" data-loc-plate="${esc(row.plate || '')}" aria-haspopup="dialog" target="_blank" rel="noopener">
-      <span class="public-row-main"><strong>${esc(row.plate || 'بدون رقم')}</strong><span dir="ltr">${coords}</span></span>
-      <span class="public-row-side">${at ? `<span>${at}</span>` : ''}<span class="public-open">مشاركة الموقع</span></span>
-    </a>`;
-  }).join('');
-  const meta = $('#publicMeta');
-  if (meta) meta.textContent = `${nf.format(sorted.length)} مركبة — ${formatDateTime(new Date())}`;
+  if (!view) return;
+  renderPublicList();
   document.body.classList.add('public-mode');
   view.hidden = false;
 }
@@ -382,10 +496,195 @@ function geoErrorMessage(error) {
   return 'تعذر تحديد الموقع الحالي';
 }
 
+function locationEnabled() {
+  return state.settings.location?.enabled !== false;
+}
+
+function locationPlateFor(input) {
+  const source = {
+    visitCurrentLocation: 'visitPlate',
+    currentLocation: 'plate',
+    inspCurrentLocation: 'inspPlate',
+    washCurrentLocation: 'washPlate',
+    vehCurrentLocation: 'vehPlate',
+  }[input?.id];
+  return source ? String($(`#${source}`)?.value || '').trim() : '';
+}
+
+function locationToolsFor(input) {
+  return input ? document.querySelector(`[data-loc-tools-for="${input.id}"]`) : null;
+}
+
+function applyPositionToInput(input, position) {
+  if (!input || !position?.coords) return;
+  input.value = formatCoordinates(position.coords);
+  input.dataset.locationAt = new Date().toISOString();
+  input.dataset.locationAccuracy = String(Math.round(Number(position.coords.accuracy) || 0));
+  input.dataset.locationSource = 'gps';
+  input.dataset.geoWrite = '1';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  delete input.dataset.geoWrite;
+  syncLocationTools(input);
+}
+
+function setLocationInputValue(input, value, at) {
+  if (!input) return;
+  input.value = value || '';
+  delete input.dataset.locationAccuracy;
+  if (input.value && at) input.dataset.locationAt = at;
+  else delete input.dataset.locationAt;
+  if (input.value) input.dataset.locationSource = 'saved';
+  else delete input.dataset.locationSource;
+  syncLocationTools(input);
+}
+
+function locationStatusFor(input) {
+  const value = String(input?.value || '').trim();
+  if (!locationEnabled()) return { text: 'الموقع الحالي معطّل من إعدادات مشاركة الموقع', tone: 'warn' };
+  if (!value) return { text: 'لم يُحدد الموقع بعد', tone: '' };
+  const coords = locationCoords(value);
+  if (!coords) return { text: 'وصف موقع — استخدم «تحديد موقعي» لإضافة إحداثيات قابلة للتتبع', tone: 'warn' };
+  const parts = [];
+  if (locationTrackers.has(input.id)) parts.push('تتبع مباشر');
+  const at = input.dataset.locationAt;
+  if (at) parts.push(`آخر تحديث: ${relativeTime(at)}`);
+  const accuracy = Number(input.dataset.locationAccuracy);
+  if (Number.isFinite(accuracy) && accuracy > 0) parts.push(`الدقة ±${Math.round(accuracy)} م`);
+  if (!parts.length) parts.push('إحداثيات جاهزة');
+  return { text: parts.join(' · '), tone: 'ok' };
+}
+
+function syncLocationTools(input) {
+  const tools = locationToolsFor(input);
+  if (!tools) return;
+  const value = String(input.value || '').trim();
+  const map = tools.querySelector('[data-loc-map-input]');
+  const copy = tools.querySelector('[data-loc-copy-input]');
+  const share = tools.querySelector('[data-loc-share-input]');
+  const clear = tools.querySelector('[data-loc-clear-input]');
+  const track = tools.querySelector('[data-loc-track-input]');
+  [map, copy, share, clear].forEach((button) => {
+    if (button) button.disabled = !value;
+  });
+  const active = locationTrackers.has(input.id);
+  if (track) {
+    track.disabled = !locationEnabled();
+    track.classList.toggle('is-on', active);
+    track.setAttribute('aria-pressed', String(active));
+    track.querySelector('span').textContent = active ? 'إيقاف التتبع' : 'تتبع مباشر';
+    track.title = active ? 'إيقاف التتبع المباشر' : 'تتبع الموقع مباشرة';
+  }
+  const status = tools.querySelector('.loc-tools-status');
+  if (status) {
+    const info = locationStatusFor(input);
+    status.textContent = info.text;
+    status.className = `loc-tools-status${info.tone ? ` ${info.tone}` : ''}`;
+  }
+}
+
+function enhanceLocationInputs() {
+  $$('.location-input').forEach((wrap) => {
+    if (wrap.dataset.locTools === '1') return;
+    const input = wrap.querySelector('input[id]');
+    if (!input) return;
+    wrap.dataset.locTools = '1';
+    const tools = document.createElement('div');
+    tools.className = 'loc-tools';
+    tools.dataset.locToolsFor = input.id;
+    tools.innerHTML = `
+      <button class="loc-tool" type="button" data-loc-map-input="${input.id}" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>
+        <span>الخريطة</span>
+      </button>
+      <button class="loc-tool" type="button" data-loc-copy-input="${input.id}" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+        <span>نسخ</span>
+      </button>
+      <button class="loc-tool" type="button" data-loc-share-input="${input.id}" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="m8.2 10.8 7.6-4.4M8.2 13.2l7.6 4.4"/></svg>
+        <span>مشاركة</span>
+      </button>
+      <button class="loc-tool track" type="button" data-loc-track-input="${input.id}" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="7.5" opacity=".45"/></svg>
+        <span>تتبع مباشر</span>
+      </button>
+      <button class="loc-tool" type="button" data-loc-clear-input="${input.id}" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        <span>مسح</span>
+      </button>
+      <span class="loc-tools-status" aria-live="polite"></span>`;
+    wrap.insertAdjacentElement('afterend', tools);
+    input.addEventListener('input', () => {
+      if (!input.dataset.geoWrite) {
+        input.dataset.locationSource = 'manual';
+        delete input.dataset.locationAt;
+        delete input.dataset.locationAccuracy;
+      }
+      syncLocationTools(input);
+    });
+    input.addEventListener('change', () => syncLocationTools(input));
+    syncLocationTools(input);
+  });
+}
+
+function startLocationTracking(input) {
+  if (!input) return;
+  if (locationTrackers.has(input.id)) {
+    stopLocationTracking(input);
+    return;
+  }
+  if (!locationEnabled()) {
+    toast('الموقع الحالي معطّل من إعدادات مشاركة الموقع');
+    return;
+  }
+  if (!navigator.geolocation) {
+    toast('هذا المتصفح لا يدعم تحديد الموقع');
+    return;
+  }
+  if (!window.isSecureContext) {
+    toast('التتبع المباشر يعمل على HTTPS أو localhost فقط');
+    return;
+  }
+  const watchId = navigator.geolocation.watchPosition(
+    (position) => {
+      applyPositionToInput(input, position);
+      if (!input.dataset.trackToast) {
+        input.dataset.trackToast = '1';
+        toast('بدأ التتبع المباشر — يتم تحديث الموقع تلقائيًا');
+      }
+    },
+    (error) => {
+      stopLocationTracking(input, { silent: true });
+      toast(geoErrorMessage(error));
+    },
+    { enableHighAccuracy: true, timeout: 15000, maximumAge: 5000 },
+  );
+  locationTrackers.set(input.id, watchId);
+  syncLocationTools(input);
+}
+
+function stopLocationTracking(input, options = {}) {
+  if (!input) return;
+  const watchId = locationTrackers.get(input.id);
+  if (watchId !== undefined) navigator.geolocation.clearWatch(watchId);
+  locationTrackers.delete(input.id);
+  delete input.dataset.trackToast;
+  syncLocationTools(input);
+  if (!options.silent) toast('تم إيقاف التتبع المباشر');
+}
+
+function stopAllLocationTracking() {
+  [...locationTrackers.keys()].forEach((id) => {
+    const input = $(`#${id}`);
+    if (input) stopLocationTracking(input, { silent: true });
+    else locationTrackers.delete(id);
+  });
+}
+
 function fillCurrentLocation(target, options = {}) {
   const input = typeof target === 'string' ? $(target) : target;
   if (!input) return;
-  if (!state.settings.location?.enabled) {
+  if (!locationEnabled()) {
     toast('الموقع الحالي معطّل من إعدادات مشاركة الموقع');
     return;
   }
@@ -405,13 +704,12 @@ function fillCurrentLocation(target, options = {}) {
   }
   const finish = () => {
     if (!button) return;
-    button.disabled = !state.settings.location?.enabled;
+    button.disabled = !locationEnabled();
     button.textContent = original;
   };
   navigator.geolocation.getCurrentPosition(
     (position) => {
-      input.value = formatCoordinates(position.coords);
-      input.dispatchEvent(new Event('input', { bubbles: true }));
+      applyPositionToInput(input, position);
       finish();
       if (!options.silent) toast('تم تحديد الموقع الحالي');
     },
@@ -424,7 +722,7 @@ function fillCurrentLocation(target, options = {}) {
 }
 
 function maybeAutoFillLocation(view) {
-  if (!state.settings.location?.enabled || !state.settings.location.auto) return;
+  if (!locationEnabled() || !state.settings.location.auto) return;
   const selector = {
     visit: '#visitCurrentLocation',
     diesel: '#currentLocation',
@@ -441,12 +739,14 @@ function maybeAutoFillLocation(view) {
 }
 
 function applyLocationSettings() {
-  const enabled = state.settings.location?.enabled !== false;
+  const enabled = locationEnabled();
   document.body.dataset.locationEnabled = enabled ? '1' : '0';
+  if (!enabled) stopAllLocationTracking();
   $$('[data-geo-target]').forEach((button) => {
     button.disabled = !enabled;
     button.title = enabled ? 'تحديد الموقع الحالي' : 'الموقع الحالي معطّل من إعدادات المشاركة';
   });
+  $$('.location-input input[id]').forEach((input) => syncLocationTools(input));
 }
 
 function renderLocationSettings() {
@@ -482,6 +782,55 @@ function wireLocation() {
       shareLocation(shareButton.dataset.locShare, shareButton.dataset.locPlate);
       return;
     }
+    const historyButton = event.target.closest('[data-loc-history]');
+    if (historyButton) {
+      event.preventDefault();
+      openTracking(historyButton.dataset.locHistory);
+      return;
+    }
+    const mapInput = event.target.closest('[data-loc-map-input]');
+    if (mapInput) {
+      event.preventDefault();
+      const input = $(`#${mapInput.dataset.locMapInput}`);
+      const href = input ? locationMapHref(input.value) : '';
+      if (href) window.open(href, '_blank', 'noopener');
+      return;
+    }
+    const copyInput = event.target.closest('[data-loc-copy-input]');
+    if (copyInput) {
+      event.preventDefault();
+      const input = $(`#${copyInput.dataset.locCopyInput}`);
+      if (input) copyLocation(input.value);
+      return;
+    }
+    const shareInput = event.target.closest('[data-loc-share-input]');
+    if (shareInput) {
+      event.preventDefault();
+      const input = $(`#${shareInput.dataset.locShareInput}`);
+      if (input) openLocationShare(input.value, locationPlateFor(input));
+      return;
+    }
+    const trackInput = event.target.closest('[data-loc-track-input]');
+    if (trackInput) {
+      event.preventDefault();
+      const input = $(`#${trackInput.dataset.locTrackInput}`);
+      if (input) startLocationTracking(input);
+      return;
+    }
+    const clearInput = event.target.closest('[data-loc-clear-input]');
+    if (clearInput) {
+      event.preventDefault();
+      const input = $(`#${clearInput.dataset.locClearInput}`);
+      if (!input) return;
+      input.value = '';
+      delete input.dataset.locationAt;
+      delete input.dataset.locationAccuracy;
+      delete input.dataset.locationSource;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      syncLocationTools(input);
+      toast('تم مسح الموقع');
+      return;
+    }
     const button = event.target.closest('[data-geo-target]');
     if (!button) return;
     event.preventDefault();
@@ -491,6 +840,10 @@ function wireLocation() {
   $('#locShareClose')?.addEventListener('click', () => shareDialog?.close());
   shareDialog?.addEventListener('click', (event) => {
     if (event.target === shareDialog) shareDialog.close();
+  });
+  $('#trackingClose')?.addEventListener('click', () => $('#trackingDialog')?.close());
+  $('#trackingDialog')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) event.currentTarget.close();
   });
   $('#locShareCopy')?.addEventListener('click', async () => {
     const value = shareDialog?.dataset.locShareHref || shareDialog?.dataset.locShareMessage || '';
@@ -516,6 +869,10 @@ function wireLocation() {
   $('#locCopyPublic')?.addEventListener('click', copyPublicLocationLink);
   $('#locSharePublic')?.addEventListener('click', sharePublicLocationLink);
   $('#publicCopyAll')?.addEventListener('click', copyPublicLocations);
+  $('#publicSearch')?.addEventListener('input', (event) => {
+    publicLocationQuery = event.target.value;
+    renderPublicList();
+  });
   $('#publicShareLink')?.addEventListener('click', () => shareLink(location.href, 'إحداثيات الحافلات والمركبات'));
   $('#locationClose')?.addEventListener('click', () => $('#locationDialog')?.close());
   $('#locationDialog')?.addEventListener('click', (event) => {
@@ -858,8 +1215,19 @@ function renderTypeChips() {
   paintTypeNote('#dieselTypeNote', $('#entryForm')?.plate?.value || '');
 }
 
+function inspWashReference() {
+  const value = $('#inspDate')?.value;
+  const date = value ? new Date(value) : new Date();
+  return Number.isNaN(date.getTime()) ? new Date() : date;
+}
+
+function renderInspWashStatus() {
+  paintWashStatus('#inspWashStatus', $('#inspectionForm')?.inspPlate?.value || '', inspWashReference());
+}
+
 function renderInspTypeChips() {
   paintTypeNote('#inspTypeNote', $('#inspectionForm')?.inspPlate?.value || '');
+  renderInspWashStatus();
 }
 
 function renderFilterOptions() {
@@ -1393,15 +1761,17 @@ function setEditing(record) {
   form.liters.value = record.liters ?? '';
   form.odometer.value = record.odometer ?? '';
   form.notes.value = record.notes || '';
-  if (form.currentLocation) form.currentLocation.value = record.currentLocation || '';
+  if (form.currentLocation) setLocationInputValue(form.currentLocation, record.currentLocation, record.currentLocationAt);
   dieselPhotos.set(record.photos || []);
   updateTotal();
   renderTypeChips();
 }
 
 function resetForm() {
+  stopAllLocationTracking();
   const form = $('#entryForm');
   form.reset();
+  setLocationInputValue(form.currentLocation, '', '');
   form.date.value = nowInputValue();
   setEditing(null);
   $('#total').value = '';
@@ -1458,6 +1828,8 @@ async function saveRecord(event) {
     : derivedType(plate);
   const price = Number.isFinite(previous?.price) && previous.price > 0 ? previous.price : globalPrice();
   const odometer = parseFloat(form.odometer.value);
+  const currentLocation = form.currentLocation ? form.currentLocation.value.trim() : previous?.currentLocation || '';
+  const locationChanged = currentLocation !== (previous?.currentLocation || '');
 
   const record = {
     id: previous?.id || uid(),
@@ -1474,10 +1846,10 @@ async function saveRecord(event) {
     total: price === null ? null : Number((liters * price).toFixed(2)),
     odometer: Number.isFinite(odometer) ? odometer : null,
     notes: form.notes.value.trim(),
-    currentLocation: form.currentLocation ? form.currentLocation.value.trim() : previous?.currentLocation || '',
-    currentLocationAt: form.currentLocation
-      ? (form.currentLocation.value.trim() ? new Date().toISOString() : '')
-      : previous?.currentLocationAt || '',
+    currentLocation,
+    currentLocationAt: currentLocation
+      ? (locationChanged ? new Date().toISOString() : previous?.currentLocationAt || new Date().toISOString())
+      : '',
     photos: [],
     user: previous?.user || currentUserName(),
     createdAt: previous?.createdAt || new Date().toISOString(),
@@ -1934,6 +2306,7 @@ function setInspEditing(record) {
     resetInspectionDraft(null);
     buildPartsGrid();
     paintTypeNote('#inspTypeNote', '');
+    paintWashStatus('#inspWashStatus', '');
     return;
   }
 
@@ -1942,21 +2315,24 @@ function setInspEditing(record) {
   form.inspDriver.value = record.driver || '';
   setLocationValue(form.inspLocation, record.location);
   form.inspDate.value = nowInputValue(new Date(record.date));
+  renderInspWashStatus();
   form.inspLiters.value = record.liters ?? '';
   form.inspOdometer.value = record.dieselOdometer ?? '';
   form.inspFormExpiry.value = dateInputValue(record.formExpiry);
   form.inspInspectionExpiry.value = dateInputValue(record.inspectionExpiry);
   paintExpiryInputs();
   form.inspNotes.value = record.notes || '';
-  if (form.inspCurrentLocation) form.inspCurrentLocation.value = record.currentLocation || '';
+  if (form.inspCurrentLocation) setLocationInputValue(form.inspCurrentLocation, record.currentLocation, record.currentLocationAt);
   resetInspectionDraft(record);
   buildPartsGrid();
   inspectionPhotos.set(record.photos || []);
 }
 
 function resetInspectionForm() {
+  stopAllLocationTracking();
   const form = $('#inspectionForm');
   form.reset();
+  setLocationInputValue(form.inspCurrentLocation, '', '');
   form.inspDate.value = nowInputValue();
   setInspEditing(null);
   paintExpiryInputs();
@@ -1995,6 +2371,8 @@ async function saveInspection(event) {
     items[item.key] = inspectionDraft.status[item.key] || 'ok';
   });
   const itemNotes = inspectionItemNotes();
+  const currentLocation = form.inspCurrentLocation ? form.inspCurrentLocation.value.trim() : previous?.currentLocation || '';
+  const locationChanged = currentLocation !== (previous?.currentLocation || '');
 
   const record = {
     id: previous?.id || uid(),
@@ -2011,10 +2389,10 @@ async function saveInspection(event) {
     items,
     itemNotes,
     notes: form.inspNotes.value.trim(),
-    currentLocation: form.inspCurrentLocation ? form.inspCurrentLocation.value.trim() : previous?.currentLocation || '',
-    currentLocationAt: form.inspCurrentLocation
-      ? (form.inspCurrentLocation.value.trim() ? new Date().toISOString() : '')
-      : previous?.currentLocationAt || '',
+    currentLocation,
+    currentLocationAt: currentLocation
+      ? (locationChanged ? new Date().toISOString() : previous?.currentLocationAt || new Date().toISOString())
+      : '',
     photos: [],
     user: previous?.user || currentUserName(),
     createdAt: previous?.createdAt || new Date().toISOString(),
@@ -2079,6 +2457,81 @@ function washWorkersOf(record) {
 
 function washWorkersText(record) {
   return washWorkersOf(record).join('، ');
+}
+
+function latestWashMap() {
+  const map = new Map();
+  state.wash.forEach((record) => {
+    const key = record.plateKey || plateKey(record.plate);
+    if (!key) return;
+    const current = map.get(key);
+    if (!current || new Date(record.washTime) > new Date(current.washTime)) map.set(key, record);
+  });
+  return map;
+}
+
+function latestWashFor(plate) {
+  const key = plateKey(plate);
+  if (!key) return null;
+  return state.wash.find((record) => (record.plateKey || plateKey(record.plate)) === key) || null;
+}
+
+function washStatusFor(plate, reference = new Date(), latest = null) {
+  const record = latest || latestWashFor(plate);
+  const ref = reference instanceof Date ? reference : new Date(reference);
+  const validRef = Number.isNaN(ref.getTime()) ? new Date() : ref;
+  const todayKey = localDateKey(new Date().toISOString());
+  if (!record) {
+    return {
+      tone: 'none', cls: 'st-muted', label: 'لا يوجد غسيل',
+      detail: 'لم يُسجّل غسيل لهذه الحافلة', record: null,
+    };
+  }
+  const refKey = localDateKey(validRef.toISOString());
+  const washKey = localDateKey(record.washTime);
+  const sameDay = refKey === washKey;
+  const isToday = refKey === todayKey;
+  const types = washTypesText(record);
+  const label = sameDay
+    ? (isToday ? 'مغسولة اليوم' : 'مغسولة يوم البيان')
+    : (isToday ? 'لم تُغسل اليوم' : 'لم تُغسل يوم البيان');
+  const detail = sameDay
+    ? `${formatTime(record.washTime)}${types ? ` — ${types}` : ''}`
+    : `آخر غسيل: ${formatDateTime(record.washTime)}${types ? ` — ${types}` : ''}`;
+  return {
+    tone: sameDay ? 'ok' : 'warn',
+    cls: sameDay ? 'st-ok' : 'st-note',
+    label, detail, record,
+  };
+}
+
+function washStatusBadge(plate, reference = new Date(), latest = null) {
+  const status = washStatusFor(plate, reference, latest);
+  return `<span class="st ${status.cls}" title="${esc(status.detail)}">${esc(status.label)}</span>`;
+}
+
+function washStatusInline(plate, reference = new Date(), latest = null) {
+  const status = washStatusFor(plate, reference, latest);
+  return `<span class="wash-inline" title="${esc(status.detail)}"><span class="st ${status.cls}">${esc(status.label)}</span><small>${esc(status.detail)}</small></span>`;
+}
+
+function washStatusCell(plate, reference = new Date(), latest = null) {
+  const status = washStatusFor(plate, reference, latest);
+  return `<div class="wash-cell" title="${esc(status.detail)}"><span class="st ${status.cls}">${esc(status.label)}</span><small>${esc(status.detail)}</small></div>`;
+}
+
+function paintWashStatus(selector, plate, reference = new Date()) {
+  const element = $(selector);
+  if (!element) return;
+  const value = String(plate || '').trim();
+  if (!value) {
+    element.hidden = true;
+    element.textContent = '';
+    return;
+  }
+  const status = washStatusFor(value, reference);
+  element.innerHTML = `<span class="st ${status.cls}" title="${esc(status.detail)}">${esc(status.label)}</span><span>${esc(status.detail)}</span>`;
+  element.hidden = false;
 }
 
 function cleanWashWorkerName(value) {
@@ -2222,9 +2675,11 @@ function setWashTimeNow() {
 }
 
 function resetWashForm() {
+  stopAllLocationTracking();
   const form = $('#washForm');
   if (!form) return;
   form.reset();
+  setLocationInputValue(form.washCurrentLocation, '', '');
   if ($('#washOpsCheck')) $('#washOpsCheck').checked = false;
   if ($('#washDeptCheck')) $('#washDeptCheck').checked = false;
   state.editingWashId = null;
@@ -2260,7 +2715,7 @@ function setWashEditing(record) {
   const time = new Date(record.washTime);
   form.washTime.value = Number.isNaN(time.getTime()) ? nowInputValue() : nowInputValue(time);
   form.notes.value = record.notes || '';
-  if (form.washCurrentLocation) form.washCurrentLocation.value = record.currentLocation || '';
+  if (form.washCurrentLocation) setLocationInputValue(form.washCurrentLocation, record.currentLocation, record.currentLocationAt);
   washPhotos?.set(record.photos || []);
   setWashTypeDraft(washTypesOf(record));
   setWashTimeMode(true);
@@ -2297,6 +2752,8 @@ async function saveWash(event) {
     ? previous.type
     : derivedType(plate);
   const workers = orderedWashWorkers();
+  const currentLocation = form.washCurrentLocation ? form.washCurrentLocation.value.trim() : previous?.currentLocation || '';
+  const locationChanged = currentLocation !== (previous?.currentLocation || '');
   const record = {
     id: previous?.id || uid(),
     plate,
@@ -2308,10 +2765,10 @@ async function saveWash(event) {
     storage: $('#washDeptCheck')?.checked ? ['إدارة التخزين'] : [],
     workers,
     notes: form.notes.value.trim(),
-    currentLocation: form.washCurrentLocation ? form.washCurrentLocation.value.trim() : previous?.currentLocation || '',
-    currentLocationAt: form.washCurrentLocation
-      ? (form.washCurrentLocation.value.trim() ? new Date().toISOString() : '')
-      : previous?.currentLocationAt || '',
+    currentLocation,
+    currentLocationAt: currentLocation
+      ? (locationChanged ? new Date().toISOString() : previous?.currentLocationAt || new Date().toISOString())
+      : '',
     washTime: time.toISOString(),
     user: previous?.user || currentUserName(),
     createdAt: previous?.createdAt || new Date().toISOString(),
@@ -2386,16 +2843,17 @@ function buildInspectionsHead() {
   const cols = table.querySelector('colgroup');
   const head = table.querySelector('thead tr');
   if (!cols || !head) return;
-  cols.innerHTML = `<col style="width:88px"><col style="width:102px"><col style="width:82px"><col style="width:110px"><col style="width:120px"><col style="width:70px"><col style="width:70px"><col style="width:92px"><col style="width:100px">`
+  cols.innerHTML = `<col style="width:88px"><col style="width:102px"><col style="width:82px"><col style="width:110px"><col style="width:120px"><col style="width:112px"><col style="width:70px"><col style="width:70px"><col style="width:92px"><col style="width:100px">`
     + INSPECTION_ITEMS.map(() => '<col style="width:72px">').join('')
     + `<col style="width:104px"><col style="width:78px"><col style="width:78px">`;
-  head.innerHTML = `<th>التاريخ</th><th>النوع</th><th>الحافلة</th><th>مكان الفحص</th><th>الموقع الحالي</th><th class="num">كمية الديزل</th><th class="num">قراءة العداد</th><th class="num th-expiry">انتهاء الاستمارة</th><th class="num th-expiry">انتهاء الفحص الدوري</th>`
+  head.innerHTML = `<th>التاريخ</th><th>النوع</th><th>الحافلة</th><th>مكان الفحص</th><th>الموقع الحالي</th><th>حالة الغسيل</th><th class="num">كمية الديزل</th><th class="num">قراءة العداد</th><th class="num th-expiry">انتهاء الاستمارة</th><th class="num th-expiry">انتهاء الفحص الدوري</th>`
     + INSPECTION_ITEMS.map((item) => `<th class="num th-item">${esc(item.label)}</th>`).join('')
     + `<th class="hide-sm">ملاحظات</th><th>مرفقات</th><th></th>`;
 }
 
 function renderInspectionsAll() {
   const rows = filteredInspections();
+  const washMap = latestWashMap();
   const count = (value) => rows.filter((record) => overallStatus(record.items) === value).length;
 
   $('#kpiInspTotal').textContent = nf.format(rows.length);
@@ -2428,6 +2886,7 @@ function renderInspectionsAll() {
         <td class="plate" data-label="الحافلة" title="${esc(record.plate)}">${esc(record.plate)}</td>
         <td data-label="مكان الفحص">${record.location ? esc(record.location) : '—'}</td>
         <td data-label="الموقع الحالي">${locationCell(record.currentLocation, record.currentLocationAt, record.plate)}</td>
+        <td data-label="حالة الغسيل">${washStatusCell(record.plate, record.date, washMap.get(plateKey(record.plate)))}</td>
         <td class="num" data-label="كمية الديزل">${record.liters === null || record.liters === undefined ? '—' : nf.format(record.liters)}</td>
         <td class="num" data-label="قراءة العداد">${record.dieselOdometer === null || record.dieselOdometer === undefined ? '—' : nf.format(record.dieselOdometer)}</td>
         <td class="num expiry-cell" data-label="انتهاء الاستمارة">${expiryCell(record.formExpiry)}</td>
@@ -2496,6 +2955,7 @@ function renderWash() {
 
 function setView(view) {
   const target = ['buses', 'visit', 'fleet', 'wash'].includes(view) ? view : 'diesel';
+  if (document.body.dataset.view && document.body.dataset.view !== target) stopAllLocationTracking();
   if (target === 'wash') {
     state.filters.type = '';
     state.filters.status = '';
@@ -2867,13 +3327,14 @@ function inspectionSheet(rows) {
   const statusLabel = (value) => (ITEM_STATUS[value] || ITEM_STATUS.ok).label;
   return {
     name: 'بيان الحافلات',
-    widths: [6, 18, 16, 14, 14, 22, 16, 12, 12, 14, 14, ...INSPECTION_ITEMS.map(() => 11), 12, 12, 10, 34, 14],
-    header: ['م', 'التاريخ', 'نوع الحافلة', 'رقم الحافلة', 'مكان الفحص', 'الموقع الحالي', 'السائق', 'كمية الديزل (لتر)', 'قراءة العداد (كم)',
+    widths: [6, 18, 16, 14, 14, 22, 16, 18, 12, 12, 14, 14, ...INSPECTION_ITEMS.map(() => 11), 12, 12, 10, 34, 14],
+    header: ['م', 'التاريخ', 'نوع الحافلة', 'رقم الحافلة', 'مكان الفحص', 'الموقع الحالي', 'حالة الغسيل', 'السائق', 'كمية الديزل (لتر)', 'قراءة العداد (كم)',
       'انتهاء الاستمارة', 'انتهاء الفحص الدوري',
       ...INSPECTION_ITEMS.map((item) => item.label),
       'عدد الملاحظات', 'عدد الأعطال', 'عدد المرفقات', 'ملاحظات', 'المستخدم'],
     rows: rows.map((record, index) => {
       const values = INSPECTION_ITEMS.map((item) => record.items?.[item.key] || 'ok');
+      const wash = washStatusFor(record.plate, record.date);
       return [
         index + 1,
         xlsxDate(record.date),
@@ -2881,6 +3342,7 @@ function inspectionSheet(rows) {
         record.plate,
         record.location || '',
         record.currentLocation || '',
+        `${wash.label} — ${wash.detail}`,
         record.driver || '',
         record.liters ?? '',
         record.dieselOdometer ?? '',
@@ -3204,7 +3666,8 @@ function buildBusesReport(rows, meta) {
       record.inspectionExpiry ? `فحص دوري: ${formatDate(record.inspectionExpiry)}` : '',
     ].filter(Boolean).join(' · ');
     const location = record.location ? `مكان الفحص: ${record.location}` : '';
-    const notes = [location, expiry, inspectionNoteText(record)].filter(Boolean).join(' — ');
+    const wash = washStatusFor(record.plate, record.date);
+    const notes = [location, `الغسيل: ${wash.label}`, expiry, inspectionNoteText(record)].filter(Boolean).join(' — ');
     return `
     <tr>
       <td class="num">${index + 1}</td>
@@ -3708,6 +4171,8 @@ function wireEvents() {
   form.addEventListener('submit', saveRecord);
   $('#plate').addEventListener('input', renderTypeChips);
   $('#inspPlate').addEventListener('input', renderInspTypeChips);
+  $('#inspDate').addEventListener('input', renderInspWashStatus);
+  $('#inspDate').addEventListener('change', renderInspWashStatus);
   $('#liters').addEventListener('input', updateTotal);
   $('#visitLiters').addEventListener('input', () => {
     if (visit.step === 3) renderVisitSummary();
@@ -4044,6 +4509,7 @@ function inspectionNoteText(record) {
 }
 
 function resetVisitState(keepType) {
+  stopAllLocationTracking();
   const list = state.settings.categories;
   visit.id = uid();
   visit.step = 1;
@@ -4058,7 +4524,7 @@ function resetVisitState(keepType) {
   $('#visitPlate').value = '';
   $('#visitDriver').value = '';
   $('#visitLocation').value = '';
-  $('#visitCurrentLocation').value = '';
+  setLocationInputValue($('#visitCurrentLocation'), '', '');
   $('#visitLiters').value = '';
   $('#visitOdometer').value = '';
   $('#visitNotes').value = '';
@@ -4078,10 +4544,17 @@ function resetVisitState(keepType) {
   setVisitStep(1, false);
 }
 
+function visitWashReference() {
+  const value = $('#visitDate')?.value;
+  const date = value ? new Date(value) : new Date();
+  return Number.isNaN(date.getTime()) ? new Date() : date;
+}
+
 function renderVisitTypeChips() {
   const plate = $('#visitPlate')?.value || '';
   visit.type = derivedType(plate);
   paintTypeNote('#visitTypeNote', plate);
+  paintWashStatus('#visitWashStatus', plate, visitWashReference());
 }
 
 function renderVisitParts() {
@@ -4233,7 +4706,7 @@ async function saveVisitHeader() {
     odometer: Number.isFinite(odometer) ? odometer : null,
     notes: $('#visitNotes').value.trim(),
     currentLocation,
-    currentLocationAt: currentLocation ? (locationChanged ? now : existing?.currentLocationAt || '') : '',
+    currentLocationAt: currentLocation ? (locationChanged ? now : existing?.currentLocationAt || now) : '',
     photos,
     user: existing?.user || currentUserName(),
     createdAt: existing?.createdAt || now,
@@ -4276,6 +4749,7 @@ function renderVisitBrief() {
       <div><span>الوقت</span><strong dir="ltr">${formatDateTime(record?.date || dateValue.toISOString())}</strong></div>
       <div><span>مكان الفحص</span><strong>${esc($('#visitLocation').value || '—')}</strong></div>
       <div><span>الموقع الحالي</span><strong>${esc($('#visitCurrentLocation').value || '—')}</strong></div>
+      <div><span>حالة الغسيل</span><strong>${plate ? washStatusInline(plate, dateValue) : '—'}</strong></div>
     </div>
     ${warning}`;
   host.querySelector('#visitBriefEdit')?.addEventListener('click', () => setVisitStep(1));
@@ -4310,6 +4784,7 @@ function renderVisitSummary() {
       <div><span>العداد</span><strong>${odometerValue === '' ? '—' : nf.format(parseFloat(odometerValue))}</strong></div>
       <div><span>مكان الفحص</span><strong>${esc($('#visitLocation').value || '—')}</strong></div>
       <div><span>الموقع الحالي</span><strong>${esc($('#visitCurrentLocation').value || '—')}</strong></div>
+      <div><span>حالة الغسيل</span><strong>${$('#visitPlate').value.trim() ? washStatusInline($('#visitPlate').value.trim(), visitWashReference()) : '—'}</strong></div>
       <div><span>صورة العداد</span><strong>${visit.odometerPhoto ? 'مرفقة ✓' : 'غير مرفقة'}</strong></div>
     </div>
     <div class="summary-parts">
@@ -4434,6 +4909,7 @@ function renderTodayVisits() {
       ${categoryChip(inspection)}
       <span class="v-meta">${diesel ? `${nf.format(diesel.liters)} لتر` : '—'}</span>
       <span class="st ${status.cls}">${status.label}</span>
+      ${washStatusBadge(inspection.plate, inspection.date)}
       <span class="v-meta">${photoCount} صورة</span>
       <span class="v-spacer"></span>
       <button class="btn ghost sm" type="button" data-act="visit-view" data-id="${inspection.id}">تفاصيل</button>
@@ -4472,6 +4948,7 @@ function openVisitDetails(id) {
       <div><span>الديزل</span><strong>${diesel ? `${nf.format(diesel.liters)} لتر` : '—'}</strong></div>
       <div><span>التكلفة</span><strong>${diesel?.total ? `${money.format(diesel.total)} ${state.settings.currency}` : '—'}</strong></div>
       <div><span>العداد</span><strong>${inspection.dieselOdometer === null || inspection.dieselOdometer === undefined ? '—' : nf.format(inspection.dieselOdometer)}</strong></div>
+      <div><span>حالة الغسيل</span><strong>${washStatusInline(inspection.plate, inspection.date)}</strong></div>
       <div><span>الحالة</span><strong><span class="st ${status.cls}">${status.label}</span></strong></div>
     </div>
     <div class="summary-parts">${partRows}</div>
@@ -4487,6 +4964,7 @@ function wireVisit() {
       hint.textContent = 'معدّل يدويًا';
       hint.classList.add('manual');
     }
+    renderVisitTypeChips();
   });
   setInterval(() => {
     const input = $('#visitDate');
@@ -5074,6 +5552,9 @@ function renderFleet() {
           <button class="icon-btn" type="button" data-act="veh-visit" data-id="${vehicle.id}" title="بدء جولة" aria-label="بدء جولة">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5v14l11-7z"/></svg>
           </button>
+          <button class="icon-btn" type="button" data-act="veh-track" data-id="${vehicle.id}" title="سجل التتبع" aria-label="سجل التتبع">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h6l2 3h8"/><path d="M4 6v12h16V9"/><circle cx="9" cy="14" r="2"/><path d="M9 12V9"/></svg>
+          </button>
           <button class="icon-btn" type="button" data-act="veh-edit" data-id="${vehicle.id}" title="تعديل" aria-label="تعديل">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
           </button>
@@ -5124,7 +5605,7 @@ function openVehicleDialog(vehicle) {
   $('#vehType').value = vehicle?.type || busCategories()[0]?.id || '';
   $('#vehDriver').value = vehicle?.driver || '';
   $('#vehNotes').value = vehicle?.notes || '';
-  $('#vehCurrentLocation').value = vehicle?.currentLocation || '';
+  setLocationInputValue($('#vehCurrentLocation'), vehicle?.currentLocation, vehicle?.currentLocationAt);
   $('#vehicleDialog').showModal();
   $('#vehPlate').focus();
 }
@@ -5202,6 +5683,10 @@ function wireFleet() {
     if (!vehicle) return;
     if (button.dataset.act === 'veh-visit') {
       startVisitFor(vehicle);
+      return;
+    }
+    if (button.dataset.act === 'veh-track') {
+      openTracking(vehicle.plate);
       return;
     }
     if (button.dataset.act === 'veh-edit') {
@@ -6115,6 +6600,7 @@ async function init() {
   wireVisitVehicles();
   wireFleet();
   wireLocation();
+  enhanceLocationInputs();
   wireWash();
   wirePlateScan();
   wireExpiryTones();
@@ -8297,6 +8783,7 @@ function completeUnlock(request) {
 
 function logout() {
   const user = currentUser();
+  stopAllLocationTracking();
   closeDrawer();
   removeSessionValue(SESSION_KEY);
   removeSessionValue(ADMIN_SESSION_KEY);
@@ -8311,6 +8798,7 @@ function logout() {
 
 function lockApp() {
   const user = currentUser();
+  stopAllLocationTracking();
   if (!user) {
     openGate('login');
     return;

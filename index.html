@@ -239,6 +239,7 @@
           <datalist id="visitPlateList"></datalist>
           <div class="suggest" id="visitSuggest" hidden></div>
           <p class="type-note" id="visitTypeNote" hidden></p>
+          <p class="type-note wash-note" id="visitWashStatus" hidden></p>
         </div>
         <div class="field">
           <label for="visitDriver">اسم السائق</label>
@@ -626,6 +627,7 @@
               <button class="plate-scan-btn" type="button" data-scan-target="inspPlate" aria-label="تصوير رقم الحافلة" title="تصوير رقم الحافلة"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></button>
             </div>
             <p class="type-note" id="inspTypeNote" hidden></p>
+            <p class="type-note wash-note" id="inspWashStatus" hidden></p>
           </div>
 
           <div class="field">
@@ -1468,6 +1470,10 @@
       </div>
     </header>
     <p class="public-note">عرض عام للقراءة فقط — يعرض رقم كل حافلة أو مركبة وآخر إحداثيات محفوظة لها.</p>
+    <div class="public-search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="publicSearch" type="search" placeholder="ابحث برقم الحافلة…" autocomplete="off" aria-label="بحث في الحافلات">
+    </div>
     <div class="public-list" id="publicList"></div>
     <footer class="public-foot">فحص المركبات — البيانات المعروضة من رابط المشاركة فقط.</footer>
   </div>
@@ -1484,7 +1490,7 @@
       </label>
       <label class="location-option" for="locAuto">
         <input id="locAuto" type="checkbox">
-        <span><strong>التقاط الموقع تلقائيًا</strong><small>محاولة تعبئة الموقع عند فتح كل شاشة (يطلب إذن المتصفح مرة واحدة).</small></span>
+        <span><strong>التقاط الموقع تلقائيًا</strong><small>محاولة تعبئة الموقع عند فتح كل شاشة (يطلب إذن المتصفح مرة واحدة). بعدها يمكنك تشغيل «تتبع مباشر» من أدوات الموقع.</small></span>
       </label>
       <label class="location-option" for="locMaps">
         <input id="locMaps" type="checkbox">
@@ -1548,6 +1554,23 @@
     </div>
     <button class="btn ghost sm loc-share-native" type="button" id="locShareNative" hidden>مشاركة عبر تطبيقات أخرى</button>
     <p class="loc-share-note" id="locShareNote">سيُفتح رابط الموقع في التطبيق المناسب للمشاركة.</p>
+  </div>
+</dialog>
+
+<dialog id="trackingDialog" class="modal tracking-dialog" aria-labelledby="trackingTitle">
+  <div class="tracking-body">
+    <header class="tracking-head">
+      <div>
+        <h2 id="trackingTitle">سجل التتبع</h2>
+        <p class="muted" id="trackingMeta"></p>
+      </div>
+      <button class="icon-btn" type="button" id="trackingClose" aria-label="إغلاق" title="إغلاق">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </header>
+    <div class="tracking-list" id="trackingList"></div>
+    <p class="tracking-empty" id="trackingEmpty">لا توجد نقاط تتبع محفوظة لهذه الحافلة بعد. سجّل «الموقع الحالي» في جولة أو بيان أو غسيل ليظهر هنا.</p>
+    <p class="tracking-note">النقاط مستخرجة من المواقع المحفوظة في سجلات الجولات والبيانات والغسيل والمركبة — الأحدث أولًا.</p>
   </div>
 </dialog>
 
