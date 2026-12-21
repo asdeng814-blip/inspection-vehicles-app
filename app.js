@@ -5846,7 +5846,7 @@ function syncTime(value) {
 function loadAutoSyncSetting() {
   try {
     const saved = localStorage.getItem(SYNC_AUTO_KEY);
-    sync.auto = saved === null || saved !== '0';
+    sync.auto = saved !== '0';
   } catch {
     sync.auto = true;
   }
@@ -6088,7 +6088,7 @@ async function syncDeleteRemote(table, id) {
 }
 
 function syncableUser(user) {
-  return Boolean(user) && !isAdminRecord(user) && user.id !== ADMIN_USER_ID && user.role !== 'admin';
+  return Boolean(user) && !isAdminRecord(user) && user.role !== 'admin';
 }
 
 function syncUserRow(user) {
