@@ -20,6 +20,7 @@ const SHELL = [
 ];
 const FONT_CSS = 'https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap';
 const NETWORK_FIRST = /\.(?:html|css|js|webmanifest)$|\/$/;
+const VENDOR_PATH = /\/vendor\//;
 
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
@@ -74,12 +75,14 @@ async function networkFirst(request, cache, fallbackKey) {
   return cached || Response.error();
 }
 
-async function cacheFirst(request, cache) {
+async function cacheFirst(request, cache, revalidate = true) {
   const cached = await cache.match(request);
   if (cached) {
-    fetch(request)
-      .then((fresh) => (fresh && (fresh.ok || fresh.type === 'opaque') ? cache.put(request, fresh.clone()) : null))
-      .catch(() => {});
+    if (revalidate) {
+      fetch(request)
+        .then((fresh) => (fresh && (fresh.ok || fresh.type === 'opaque') ? cache.put(request, fresh.clone()) : null))
+        .catch(() => {});
+    }
     return cached;
   }
   try {
@@ -101,8 +104,9 @@ self.addEventListener('fetch', (event) => {
 
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
+    const isVendor = sameOrigin && VENDOR_PATH.test(url.pathname);
     if (request.mode === 'navigate') return networkFirst(request, cache, './index.html');
-    if (sameOrigin && NETWORK_FIRST.test(url.pathname)) return networkFirst(request, cache);
-    return cacheFirst(request, cache);
+    if (sameOrigin && NETWORK_FIRST.test(url.pathname) && !isVendor) return networkFirst(request, cache);
+    return cacheFirst(request, cache, !isVendor);
   })());
 });

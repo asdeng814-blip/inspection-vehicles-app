@@ -1457,12 +1457,37 @@ function setPlateScanStatus(text, kind = '') {
   host.classList.toggle('is-error', kind === 'error');
 }
 
+const PLATE_OCR_MAX_SIDE = 1800;
+const PLATE_OCR_PHASES = [
+  ['loading tesseract core', 'جارٍ تحميل محرك القراءة…'],
+  ['initializing tesseract', 'جارٍ تهيئة محرك القراءة…'],
+  ['loading language traineddata', 'جارٍ تحميل بيانات اللغة العربية…'],
+  ['initializing api', 'جارٍ تجهيز قارئ اللوحة…'],
+];
+
+function plateOcrPhase(status) {
+  const text = String(status || '').toLowerCase();
+  const match = PLATE_OCR_PHASES.find(([key]) => text.includes(key));
+  return match ? match[1] : '';
+}
+
+async function ocrAssetsCached() {
+  if (!('caches' in window)) return true;
+  try {
+    const url = new URL('./vendor/tesseract/ara.traineddata.gz', location.href).href;
+    return Boolean(await caches.match(url));
+  } catch {
+    return true;
+  }
+}
+
 const PlateScanner = {
   targetId: '',
   runId: 0,
   workerPromise: null,
   previewUrl: '',
   busy: false,
+  preloading: false,
 
   open(targetId) {
     const target = document.getElementById(targetId);
@@ -1486,6 +1511,29 @@ const PlateScanner = {
     setPlateScanStatus('التقط صورة للوحة أو أدخل الرقم يدويًا.');
     if (!dialog.open) dialog.showModal();
     setTimeout(() => $('#plateScanPick')?.focus(), 60);
+    this.preload();
+  },
+
+  async preload() {
+    if (this.workerPromise || !window.Tesseract) return;
+    this.preloading = true;
+    const cached = await ocrAssetsCached();
+    if (!this.busy) {
+      setPlateScanStatus(
+        cached
+          ? 'جارٍ تجهيز محرك القراءة…'
+          : 'أول مرة: يتم تنزيل محرك القراءة واللغة — قد يستغرق قليلًا…',
+        'busy',
+      );
+    }
+    try {
+      await this.worker();
+      if (!this.busy) setPlateScanStatus('التقط صورة للوحة أو أدخل الرقم يدويًا.');
+    } catch {
+      if (!this.busy) setPlateScanStatus('تعذر تجهيز محرك القراءة — جرّب صورة أو أدخل الرقم يدويًا.', 'error');
+    } finally {
+      this.preloading = false;
+    }
   },
 
   close() {
@@ -1502,7 +1550,7 @@ const PlateScanner = {
     this.previewUrl = '';
   },
 
-  async worker(runId) {
+  async worker() {
     if (!window.Tesseract) throw new Error('Tesseract غير متاح');
     if (!this.workerPromise) {
       const base = new URL('./vendor/tesseract/', location.href).href;
@@ -1511,11 +1559,14 @@ const PlateScanner = {
         corePath: new URL('core/', base).href,
         langPath: base,
         logger: (message) => {
-          if (runId !== this.runId || this.busy === false) return;
+          if (!this.busy && !this.preloading) return;
           if (message.status === 'recognizing text') {
             const percent = Math.round(Number(message.progress || 0) * 100);
             setPlateScanStatus(`جارٍ قراءة الرقم… ${percent}%`, 'busy');
+            return;
           }
+          const phase = plateOcrPhase(message.status);
+          if (phase) setPlateScanStatus(phase, 'busy');
         },
       }).then(async (worker) => {
         await worker.setParameters({
@@ -1549,17 +1600,17 @@ const PlateScanner = {
     if (hint) hint.hidden = true;
     setPlateScanStatus('جارٍ تجهيز الصورة…', 'busy');
     try {
-      const original = await this.readFile(file);
+      const original = await this.prepareImage(file, { enhance: false });
       if (runId !== this.runId) return;
       setPlateScanStatus('جارٍ قراءة الرقم… 0%', 'busy');
-      const worker = await this.worker(runId);
+      const worker = await this.worker();
       if (runId !== this.runId) return;
       const first = await worker.recognize(original);
       if (runId !== this.runId) return;
       let text = cleanScanText(first?.data?.text || '');
       if (this.needsEnhance(text)) {
         setPlateScanStatus('جارٍ تحسين الصورة وقراءتها…', 'busy');
-        const enhanced = await this.prepareImage(file);
+        const enhanced = await this.prepareImage(file, { enhance: true });
         if (runId !== this.runId) return;
         const second = await worker.recognize(enhanced);
         if (runId !== this.runId) return;
@@ -1583,15 +1634,6 @@ const PlateScanner = {
     }
   },
 
-  readFile(file) {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result || ''));
-      reader.onerror = () => reject(new Error('تعذر قراءة الصورة'));
-      reader.readAsDataURL(file);
-    });
-  },
-
   textScore(text) {
     const digits = scanDigitGroups(text).join('').length;
     const letters = cleanScanText(text).replace(/\d/g, '').length;
@@ -1602,7 +1644,8 @@ const PlateScanner = {
     return !text || scanDigitGroups(text).length < 2;
   },
 
-  async prepareImage(file) {
+  async prepareImage(file, options = {}) {
+    const enhance = options.enhance !== false;
     const url = URL.createObjectURL(file);
     try {
       const image = await new Promise((resolve, reject) => {
@@ -1611,26 +1654,28 @@ const PlateScanner = {
         img.onerror = () => reject(new Error('تعذر فتح الصورة'));
         img.src = url;
       });
-      const maxSide = 1800;
-      const scale = Math.min(2.4, Math.max(1, maxSide / Math.max(image.naturalWidth, image.naturalHeight)));
+      const longest = Math.max(1, image.naturalWidth, image.naturalHeight);
+      const scale = Math.min(2.4, PLATE_OCR_MAX_SIDE / longest);
       const width = Math.max(1, Math.round(image.naturalWidth * scale));
       const height = Math.max(1, Math.round(image.naturalHeight * scale));
       const canvas = document.createElement('canvas');
       canvas.width = width;
       canvas.height = height;
-      const context = canvas.getContext('2d', { willReadFrequently: true });
+      const context = canvas.getContext('2d', { willReadFrequently: enhance });
       context.drawImage(image, 0, 0, width, height);
-      const pixels = context.getImageData(0, 0, width, height);
-      const data = pixels.data;
-      for (let index = 0; index < data.length; index += 4) {
-        const gray = data[index] * 0.299 + data[index + 1] * 0.587 + data[index + 2] * 0.114;
-        const boosted = Math.max(0, Math.min(255, (gray - 128) * 1.35 + 128));
-        data[index] = boosted;
-        data[index + 1] = boosted;
-        data[index + 2] = boosted;
+      if (enhance) {
+        const pixels = context.getImageData(0, 0, width, height);
+        const data = pixels.data;
+        for (let index = 0; index < data.length; index += 4) {
+          const gray = data[index] * 0.299 + data[index + 1] * 0.587 + data[index + 2] * 0.114;
+          const boosted = Math.max(0, Math.min(255, (gray - 128) * 1.35 + 128));
+          data[index] = boosted;
+          data[index + 1] = boosted;
+          data[index + 2] = boosted;
+        }
+        context.putImageData(pixels, 0, 0);
       }
-      context.putImageData(pixels, 0, 0);
-      return canvas.toDataURL('image/jpeg', 0.94);
+      return canvas.toDataURL('image/jpeg', enhance ? 0.94 : 0.92);
     } finally {
       URL.revokeObjectURL(url);
     }
@@ -5846,7 +5891,7 @@ function syncTime(value) {
 function loadAutoSyncSetting() {
   try {
     const saved = localStorage.getItem(SYNC_AUTO_KEY);
-    sync.auto = saved === null || saved !== '0';
+    sync.auto = saved !== '0';
   } catch {
     sync.auto = true;
   }
@@ -6088,7 +6133,7 @@ async function syncDeleteRemote(table, id) {
 }
 
 function syncableUser(user) {
-  return Boolean(user) && !isAdminRecord(user) && user.id !== ADMIN_USER_ID && user.role !== 'admin';
+  return Boolean(user) && !isAdminRecord(user) && user.role !== 'admin';
 }
 
 function syncUserRow(user) {
