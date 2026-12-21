@@ -1,6 +1,6 @@
 /* عامل الخدمة — يعمل التطبيق دون إنترنت بعد أول زيارة.
    ارفع رقم VERSION عند تغيير قائمة SHELL. */
-const VERSION = 'v85';
+const VERSION = 'v86';
 const CACHE = `fm-shell-${VERSION}`;
 const SHELL = [
   './',
@@ -42,6 +42,23 @@ const withTimeout = (promise, ms) => Promise.race([
   promise,
   new Promise((resolve) => setTimeout(() => resolve(null), ms)),
 ]);
+
+/* تنبيه الصفحات المفتوحة لتنفيذ المزامنة السحابية؛ المزامنة نفسها تبقى في app.js
+   لأنها تحتاج IndexedDB وجلسة Supabase. */
+async function notifyClientsToSync() {
+  const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  await Promise.all(clients.map((client) => client.postMessage({ type: 'diesel-sync-now' })));
+}
+
+self.addEventListener('sync', (event) => {
+  if (event.tag !== 'diesel-sync') return;
+  event.waitUntil(notifyClientsToSync());
+});
+
+self.addEventListener('periodicsync', (event) => {
+  if (event.tag !== 'diesel-sync-periodic') return;
+  event.waitUntil(notifyClientsToSync());
+});
 
 async function networkFirst(request, cache, fallbackKey) {
   try {
