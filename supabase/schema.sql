@@ -5,6 +5,8 @@
 -- 1) Authentication > Users > Add user: أنشئ حساب مزامنة واحدًا (بريد + كلمة مرور) وأكّد بريده.
 -- 2) لا تستخدم مفتاح service_role داخل التطبيق؛ التطبيق يستخدم publishable key + تسجيل دخول Auth.
 -- 3) الحساب الإداري (مدير النظام) لا يُخزَّن هنا إطلاقًا؛ يبقى في localStorage على الجهاز.
+-- 4) عطّل التسجيل العام: Authentication > Providers > Email > Disable signups.
+-- 5) بعد إنشاء حساب المزامنة أضف معرّفه إلى public.app_sync_users (انظر نهاية الملف).
 
 create table if not exists public.app_user_accounts (
   id text primary key,
@@ -63,6 +65,31 @@ create table if not exists public.app_vehicles (
   deleted_at timestamptz
 );
 
+-- قائمة سماح لحساب المزامنة الوحيد. لا تُمنح أي سياسة مباشرة لهذا الجدول؛
+-- تُقرأ فقط عبر الدالة security definer أدناه.
+create table if not exists public.app_sync_users (
+  user_id uuid primary key,
+  email text,
+  note text,
+  created_at timestamptz not null default now()
+);
+alter table public.app_sync_users enable row level security;
+revoke all on public.app_sync_users from anon, authenticated;
+
+create or replace function public.app_is_sync_user()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.app_sync_users where user_id = auth.uid()
+  );
+$$;
+revoke all on function public.app_is_sync_user() from public;
+grant execute on function public.app_is_sync_user() to authenticated;
+
 create index if not exists app_user_accounts_updated_idx
   on public.app_user_accounts (updated_at desc);
 
@@ -107,76 +134,76 @@ drop policy if exists "authenticated read user accounts" on public.app_user_acco
 create policy "authenticated read user accounts"
   on public.app_user_accounts for select
   to authenticated
-  using (true);
+  using (public.app_is_sync_user());
 
 drop policy if exists "authenticated insert user accounts" on public.app_user_accounts;
 create policy "authenticated insert user accounts"
   on public.app_user_accounts for insert
   to authenticated
-  with check (id <> 'u-owner');
+  with check (public.app_is_sync_user() and id <> 'u-owner');
 
 drop policy if exists "authenticated update user accounts" on public.app_user_accounts;
 create policy "authenticated update user accounts"
   on public.app_user_accounts for update
   to authenticated
-  using (id <> 'u-owner')
-  with check (id <> 'u-owner');
+  using (public.app_is_sync_user() and id <> 'u-owner')
+  with check (public.app_is_sync_user() and id <> 'u-owner');
 
 drop policy if exists "authenticated delete user accounts" on public.app_user_accounts;
 create policy "authenticated delete user accounts"
   on public.app_user_accounts for delete
   to authenticated
-  using (id <> 'u-owner');
+  using (public.app_is_sync_user() and id <> 'u-owner');
 
 drop policy if exists "authenticated read inspections" on public.app_inspections;
 create policy "authenticated read inspections"
   on public.app_inspections for select
   to authenticated
-  using (true);
+  using (public.app_is_sync_user());
 
 drop policy if exists "authenticated insert inspections" on public.app_inspections;
 create policy "authenticated insert inspections"
   on public.app_inspections for insert
   to authenticated
-  with check (true);
+  with check (public.app_is_sync_user());
 
 drop policy if exists "authenticated update inspections" on public.app_inspections;
 create policy "authenticated update inspections"
   on public.app_inspections for update
   to authenticated
-  using (true)
-  with check (true);
+  using (public.app_is_sync_user())
+  with check (public.app_is_sync_user());
 
 drop policy if exists "authenticated delete inspections" on public.app_inspections;
 create policy "authenticated delete inspections"
   on public.app_inspections for delete
   to authenticated
-  using (true);
+  using (public.app_is_sync_user());
 
 drop policy if exists "authenticated read vehicles" on public.app_vehicles;
 create policy "authenticated read vehicles"
   on public.app_vehicles for select
   to authenticated
-  using (true);
+  using (public.app_is_sync_user());
 
 drop policy if exists "authenticated insert vehicles" on public.app_vehicles;
 create policy "authenticated insert vehicles"
   on public.app_vehicles for insert
   to authenticated
-  with check (true);
+  with check (public.app_is_sync_user());
 
 drop policy if exists "authenticated update vehicles" on public.app_vehicles;
 create policy "authenticated update vehicles"
   on public.app_vehicles for update
   to authenticated
-  using (true)
-  with check (true);
+  using (public.app_is_sync_user())
+  with check (public.app_is_sync_user());
 
 drop policy if exists "authenticated delete vehicles" on public.app_vehicles;
 create policy "authenticated delete vehicles"
   on public.app_vehicles for delete
   to authenticated
-  using (true);
+  using (public.app_is_sync_user());
 
 -- تحديث updated_at تلقائيًا عند كل تعديل.
 create or replace function public.app_touch_updated_at()
@@ -203,3 +230,11 @@ drop trigger if exists app_vehicles_touch_updated_at on public.app_vehicles;
 create trigger app_vehicles_touch_updated_at
   before update on public.app_vehicles
   for each row execute function public.app_touch_updated_at();
+
+-- بعد تنفيذ الملف:
+-- 1) انسخ معرّف حساب المزامنة من Authentication > Users.
+-- 2) نفّذ:
+--    insert into public.app_sync_users (user_id, email)
+--    values ('<UUID-حساب-المزامنة>', '<بريد-حساب-المزامنة>')
+--    on conflict (user_id) do nothing;
+-- 3) لا تضف أي حساب آخر إلى app_sync_users.

@@ -1,5 +1,6 @@
 -- فحص المركبات — إضافة جدول مزامنة المركبات
 -- نفّذ هذا الملف في SQL Editor داخل مشروع Supabase بعد schema.sql.
+-- يجب أن تكون دالة public.app_is_sync_user() موجودة؛ نفّذ supabase-security-migration.sql إن لم تكن.
 
 create table if not exists public.app_vehicles (
   id text primary key,
@@ -34,26 +35,26 @@ drop policy if exists "authenticated read vehicles" on public.app_vehicles;
 create policy "authenticated read vehicles"
   on public.app_vehicles for select
   to authenticated
-  using (true);
+  using (public.app_is_sync_user());
 
 drop policy if exists "authenticated insert vehicles" on public.app_vehicles;
 create policy "authenticated insert vehicles"
   on public.app_vehicles for insert
   to authenticated
-  with check (true);
+  with check (public.app_is_sync_user());
 
 drop policy if exists "authenticated update vehicles" on public.app_vehicles;
 create policy "authenticated update vehicles"
   on public.app_vehicles for update
   to authenticated
-  using (true)
-  with check (true);
+  using (public.app_is_sync_user())
+  with check (public.app_is_sync_user());
 
 drop policy if exists "authenticated delete vehicles" on public.app_vehicles;
 create policy "authenticated delete vehicles"
   on public.app_vehicles for delete
   to authenticated
-  using (true);
+  using (public.app_is_sync_user());
 
 drop trigger if exists app_vehicles_touch_updated_at on public.app_vehicles;
 create trigger app_vehicles_touch_updated_at

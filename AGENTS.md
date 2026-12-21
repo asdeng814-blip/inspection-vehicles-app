@@ -20,6 +20,7 @@ cd /workspace/project && python3 -m http.server 12000 --bind 0.0.0.0 &
 - `شيت_متابعة.xlsx` — الشيت الأصلي المرجعي.
 - `supabase-phone-migration.sql` — إضافة عمود `phone` إلى `app_user_accounts` لاستعادة كلمة المرور بالهاتف.
 - `supabase-vehicles-migration.sql` — إضافة جدول `app_vehicles` وسياسات RLS ومشغّل `updated_at` لمزامنة المركبات.
+- `supabase-security-migration.sql` — تقييد RLS بحساب المزامنة الوحيد عبر جدول `app_sync_users` ودالة `app_is_sync_user()`، ويجب تنفيذه بعد `schema.sql` أو أي ترحيل سابق.
 - `supabase-location-migration.sql` — إضافة `current_location` و`current_location_at` إلى `app_inspections` و`app_vehicles`.
 - لا أسرار في الشيفرة: لا `service_role` ولا كلمات مرور ولا رموز وصول. مفتاح Supabase `publishable` عام ومقصود للعميل، والحماية عبر Auth + RLS. التطبيق ثابت (بلا سيرفر وبلا خطوة بناء) ولا يقرأ `process.env`، ولا يوجد أي `fetch` خارجي إلا طلبات Supabase عند تفعيل المزامنة (الخطوط فقط من Google Fonts قبل ذلك). لا تُضِف `.env` إلى مجلد النشر لأنه يُخدَّم علنًا؛ `.gitignore` يستثني `.env` و`node_modules/` و`venv/`، و`.env.example` نموذج توثيقي بلا قيم.
 
@@ -125,7 +126,13 @@ cd /workspace/project && python3 -m http.server 12000 --bind 0.0.0.0 &
 
 ## المزامنة السحابية (Supabase)
 - المشروع: `https://kgtrsgvngfwczoyhkxdu.supabase.co` (الرابط الثاني في الطلب لا يُحلّ DNS)، والمفتاح `sb_publishable_...` منشور داخل `app.js` لأنه مفتاح عام. **لا يوضع `service_role` في التطبيق أبدًا.**
-- الملف `supabase/schema.sql` ينشئ `app_user_accounts` و`app_inspections` و`app_vehicles`، ويفعّل RLS بسياسات `authenticated` فقط (لا `anon`)، ويمنع تخزين المدير عبر `id <> 'u-owner'` وقيد الدور (لا `admin`).
+- الملف `supabase/schema.sql` ينشئ `app_user_accounts` و`app_inspections` و`app_vehicles` و`app_sync_users`، ويفعّل RLS بسياسات `authenticated` فقط (لا `anon`)، ويمنع تخزين المدير عبر `id <> 'u-owner'` وقيد الدور (لا `admin`). كل سياسات الجداول الثلاثة تشترط `public.app_is_sync_user()` أي وجود `auth.uid()` في `app_sync_users`.
+- **إعداد إلزامي:** عطّل التسجيل العام في Supabase (`Authentication > Providers > Email > Disable signups`) قبل نشر المفتاح العام. بعد إنشاء حساب المزامنة الواحد أضف UUID الخاص به إلى `app_sync_users`:
+  ```sql
+  insert into public.app_sync_users (user_id, email)
+  values ('<UUID>', '<email>') on conflict (user_id) do nothing;
+  ```
+  لا تُضف أي حساب آخر؛ بدونه لا تستطيع المزامنة القراءة أو الكتابة.
 - قبل المزامنة يُنشئ المدير **حساب مزامنة واحدًا** في Supabase Auth (Authentication > Users > Add user مع تأكيد البريد)، ثم يدخله مرة على كل جهاز من درج «المزامنة السحابية» (`#btnSync` / `#syncDialog`). الحساب الإداري المحلي (PIN + TOTP) منفصل تمامًا ولا يُرفع.
 - `sync.session` في `localStorage['diesel.sync.v1']` (access/refresh tokens فقط، لا كلمة المرور)، والجلسة تُجدَّد تلقائيًا. المزامنة تُشغَّل عند البدء وبعد حفظ المستخدمين/البيانات عبر `scheduleSync()`، ويدويًا عبر «مزامنة الآن».
 - **المزامنة التلقائية** متاحة لأي حساب مزامنة متصل، وخيارها `#syncAuto` في نافذة المزامنة محفوظ في `localStorage['diesel.sync.auto.v1']` (الافتراضي مفعّل). تُنفَّذ عند فتح التطبيق، وعند حدث `online`، وعند العودة إلى التبويب إذا مضى 5 دقائق على آخر مزامنة (`autoSyncDue`)، وبعد أي إضافة/تعديل/حذف للمركبات أو بيانات الفحص (`saveVehicle`، حذف المركبة، `importFleetFile`، `upsertVehicle`، `resetFleetOrder`، `saveInspection`، `saveVisit`، `importBackup`)، وكل 5 دقائق عبر `setInterval` (`SYNC_AUTO_INTERVAL`) طالما التبويب مفتوح و`navigator.onLine`. `sync.busy` و`sync.pending` يمنعان التداخل، ويتوقف المؤقت عند قطع الاتصال أو انتهاء الجلسة. لا تظهر رسائل نجاح مزعجة؛ الحالة في `#syncStatus` و`#syncLast`.
@@ -133,7 +140,7 @@ cd /workspace/project && python3 -m http.server 12000 --bind 0.0.0.0 &
 - `syncableUser(user)` هو المرجع الوحيد لاستبعاد حساب مدير النظام المحلي (`u-owner`) وأي دور `admin` من السحب والرفع والبحث السحابي.
 - `autoSyncNow()` لا يعمل دون اتصال (`navigator.onLine`)؛ زر «مزامنة الآن» يبقى الخيار اليدوي.
 - الدمج: `updatedAt` لكل مستخدم (يُضبط في `saveUsers` بمقارنة الحالة السابقة) و`updatedAt` لكل بيان/مركبة؛ الأحدث يفوز. `sync.pulling` يمنع اعتبار السحب تعديلًا محليًا. الحذف يُسجَّل في `diesel.sync.deletes.v1` ويُنفَّذ عند أول اتصال كـ`deleted_at` (tombstone) حتى ينتشر الحذف إلى بقية الأجهزة، ولا يُحذف الصف نهائيًا. حذف المركبة يضيف `app_vehicles` إلى نفس القائمة.
-- الجداول: `app_user_accounts` (بلا المدير) و`app_inspections` و`app_vehicles` (مع `current_location`/`current_location_at`). **الصور المصغرة فقط داخل JSON**؛ ملفات الصور الكاملة تبقى في IndexedDB المحلي ولا تُزامن حاليًا. يجب تنفيذ `supabase/schema.sql` أو `supabase-vehicles-migration.sql` بعد إضافة جدول المركبات؛ إذا كان الجدول غير موجود تتوقف مزامنة المركبات فقط وتظهر ملاحظة في `#syncStatus` مع استمرار مزامنة الحسابات وبيانات الفحص.
+- الجداول: `app_user_accounts` (بلا المدير) و`app_inspections` و`app_vehicles` (مع `current_location`/`current_location_at`). **الصور المصغرة فقط داخل JSON**؛ ملفات الصور الكاملة تبقى في IndexedDB المحلي ولا تُزامن حاليًا. يجب تنفيذ `supabase/schema.sql` أو `supabase-vehicles-migration.sql` بعد إضافة جدول المركبات، ثم `supabase-security-migration.sql` لتقييد الوصول بحساب المزامنة؛ إذا كان الجدول غير موجود تتوقف مزامنة المركبات فقط وتظهر ملاحظة في `#syncStatus` مع استمرار مزامنة الحسابات وبيانات الفحص.
 - `syncNow` يقرأ ثم يكتب؛ `syncSelect` يستخدم `Range` لصفحات 1000 صف. فشل أي طلب يظهر في `#syncStatus` ولا يمسح البيانات المحلية.
 - المزامنة اليدوية للمدير فقط (`syncOpenDialog` يتحقق من `isAdminUser()`)، وعنصر الدرج مخفي لغير المدير عبر `body[data-can-users="0"] #btnSync`.
 
@@ -204,6 +211,8 @@ Playwright + Python (ثبّتها بعد أي إعادة تشغيل للبيئة
 
 ## تنبيهات
 - الصور تُحفظ في IndexedDB؛ النسخ الاحتياطي JSON يتضمنها (بما فيها صور الأجزاء).
+- الاستعادة تتحقق من كل سجل (`id` نصي) ومن أن كل صورة `data:image/...;base64` قبل المسح، ثم تستبدل المخازن الخمسة في معاملة IndexedDB واحدة (`idb.replaceAll`) فلا تُمحى البيانات عند ملف تالف.
+- كل قيم `photo.thumb` و`record.id` و`vehicle.id` و`user.id` و`category.id` تُهرَّب بـ`esc()` قبل إدراجها في `innerHTML` أو سمات `data-*`، لأن السجلات قابلة للاستيراد والمزامنة.
 - تعديل بيان من نموذج «بيان الحافلات» يحافظ على `visitId` و`itemPhotos`، ويحذف صور الجزء عند تحويل حالته إلى «سليم».
 - التصدير PDF يعتمد html2canvas (صفحة A4 أفقية بصورة)، فلا يحتوي طبقة نص قابلة للاستخراج. الترقيم يتم **لكل صفحة على حدة**: يُبنى تقرير كامل مرة لقياس ارتفاعات `.rpt-head`/`.rpt-kpis`/`thead`/`tfoot`/`.rpt-foot`، ثم تُقسَّم الصفوف إلى مجموعات بحسب `firstBudget`/`nextBudget` (ارتفاع الصفحة = 196mm محوّلة إلى px بعرض التقرير 1123px، ناقص حشو `.rpt` 56px)، ويُصيَّر كل جزء كصفحة مستقلة — لذلك لا يُقطع صف أبدًا ويُعاد رأس الجدول في كل صفحة مع «ص/ن» في التذييل. **لا تُفعّل `text-overflow:ellipsis` داخل خلايا التقرير**: html2canvas 1.4.1 يرسم النص المقصوص مزاحًا فوق العمود المجاور. الحل المعتمد `white-space:normal` + `overflow-wrap:anywhere` (نص يلتف داخل خليته) مع `fitCellText()` كشبكة أمان تقصّ ما يفيض. عرض الأعمدة يجب أن يكون مجموعها ≤ 1051px (1123 − حشو 36×2) وإلا خرج الجدول عن الصفحة؛ في «بيان الحافلات» أعمدة البنود 26px والرموز ✓/!/✗ بدل كلمات «سليم/ملاحظة/تالف» لتتسع الـ21 بندًا. خلايا رقم الوحدة/الحافلة تحمل الصنف `td.plate`: `white-space:nowrap` مع `fitOneLine()` التي تُصغّر خطّ الخلية وحدها (حتى 5.4px) حتى تدخل في سطر واحد، لأن أرقام اللوحات الطويلة (مثل «كوتش 10415 لوحة أ ص ب 9553») كانت تُلَفّ على سطرين. `fitCellText` تستثني `.plate` كي لا تُقصّ بـ«…».
 

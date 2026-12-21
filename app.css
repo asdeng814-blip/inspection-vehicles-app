@@ -1182,7 +1182,7 @@ body[data-can-export="0"] #btnExport,
 body[data-can-export="0"] #btnPdf,
 body[data-can-export="0"] #btnBackup,
 body[data-can-export="0"] #fleetExport{display:none}
-body[data-can-add="0"] .card.entry,
+body[data-can-add="0"][data-can-edit="0"] .card.entry,
 body[data-can-add="0"] .card.visit{display:none!important}
 body[data-can-add="0"] .card.entry.insp-entry{display:block!important}
 body[data-can-inspect="0"] .card.entry.insp-entry{display:none!important}
@@ -1191,7 +1191,7 @@ body[data-can-inspect="1"] .view-note.view-note-insp{display:none!important}
   display:none;margin:0 0 12px;padding:11px 14px;border-radius:12px;
   border:1px solid #cfe0ea;background:#eef7fb;color:#0b4f63;font-size:13px;font-weight:600;
 }
-body[data-can-add="0"] .view-note{display:block}
+body[data-can-add="0"][data-can-edit="0"] .view-note{display:block}
 body[data-can-fleet="0"] #fleetAdd{display:none}
 body[data-can-create-user="0"] #btnNewUser,
 body[data-can-create-user="0"] #btnAddUser{display:none}

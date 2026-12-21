@@ -1021,6 +1021,19 @@ const idb = {
       tx.onabort = () => reject(tx.error || new Error('transaction aborted'));
     });
   },
+  replaceAll(data) {
+    const stores = ['records', 'photos', 'inspections', 'vehicles', 'wash'];
+    return new Promise((resolve, reject) => {
+      const tx = state.db.transaction(stores, 'readwrite');
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error('transaction aborted'));
+      stores.forEach((name) => tx.objectStore(name).clear());
+      stores.forEach((name) => {
+        for (const item of data[name] || []) tx.objectStore(name).put(item);
+      });
+    });
+  },
 };
 
 /* ---------------- images ---------------- */
@@ -1105,11 +1118,11 @@ function categoryIcon(category) {
 }
 
 function kpiCard({ cls, icon, label, value, unit, subHtml, id, unitId, valueId }) {
-  const valueAttr = id ? ` id="kpi-${id}-liters"` : (valueId ? ` id="${valueId}"` : '');
+  const valueAttr = id ? ` id="kpi-${esc(id)}-liters"` : (valueId ? ` id="${valueId}"` : '');
   return `<article class="kpi ${cls}">
     <div class="kpi-icon" aria-hidden="true">${icon}</div>
     <div class="kpi-body">
-      <span class="kpi-label"${id ? ` id="kpi-${id}-name"` : ''}>${esc(label)}</span>
+      <span class="kpi-label"${id ? ` id="kpi-${esc(id)}-name"` : ''}>${esc(label)}</span>
       <strong class="kpi-value"><span${valueAttr}>${value}</span><small${unitId ? ` id="${unitId}"` : ''}>${esc(unit)}</small></strong>
       <span class="kpi-sub">${subHtml}</span>
     </div>
@@ -1238,7 +1251,7 @@ function renderFilterOptions() {
     if (!select) return;
     const current = select.value;
     select.innerHTML = `<option value="">كل الأنواع</option>${list
-      .map((category) => `<option value="${category.id}">${esc(category.name)}</option>`).join('')}`;
+      .map((category) => `<option value="${esc(category.id)}">${esc(category.name)}</option>`).join('')}`;
     if (list.some((category) => category.id === current)) select.value = current;
   };
   fill('#gType', state.settings.categories);
@@ -1265,7 +1278,7 @@ function applySettings() {
 
 function renderSettingsCategories() {
   $('#catList').innerHTML = state.settings.categories.map((category) => `
-    <div class="cat-row" data-id="${category.id}">
+    <div class="cat-row" data-id="${esc(category.id)}">
       <input class="cat-name" type="text" maxlength="30" value="${esc(category.name)}" aria-label="اسم الوحدة" required>
       <label class="cat-bus"><input type="checkbox"${category.bus ? ' checked' : ''}> حافلة</label>
       <button class="icon-btn danger" type="button" data-act="del-cat" aria-label="حذف الوحدة" title="حذف">
@@ -1350,7 +1363,7 @@ class PhotoPicker {
   render() {
     this.list.innerHTML = this.photos.map((photo, index) => `
       <figure class="thumb">
-        <img src="${photo.thumb}" alt="${esc(photo.name)}">
+        <img src="${esc(photo.thumb)}" alt="${esc(photo.name)}">
         ${photo.id ? '<span class="tag">محفوظة</span>' : ''}
         <button class="del" type="button" data-index="${index}" aria-label="حذف الصورة">×</button>
       </figure>`).join('');
@@ -1845,11 +1858,12 @@ function updateTotal() {
 
 async function saveRecord(event) {
   event.preventDefault();
-  if (!can('add') && !can('edit')) {
-    toast('لا تملك صلاحية الإضافة');
+  const form = $('#entryForm');
+  const previous = state.editingId ? state.records.find((record) => record.id === state.editingId) : null;
+  if (!can(previous ? 'edit' : 'add')) {
+    toast(previous ? 'لا تملك صلاحية التعديل' : 'لا تملك صلاحية الإضافة');
     return;
   }
-  const form = $('#entryForm');
 
   if (!form.plate.value.trim()) {
     form.plate.focus();
@@ -1868,7 +1882,6 @@ async function saveRecord(event) {
     return;
   }
 
-  const previous = state.editingId ? state.records.find((record) => record.id === state.editingId) : null;
   const plate = form.plate.value.trim();
   const type = previous && plateKey(previous.plate) === plateKey(plate)
     ? previous.type
@@ -2052,7 +2065,7 @@ function renderKpis(rows) {
       label: category.name,
       value: nf.format(sum(list, (record) => record.liters)),
       unit: 'لتر',
-      subHtml: `<span id="kpi-${category.id}-count">${nf.format(list.length)}</span> عملية تعبئة`,
+      subHtml: `<span id="kpi-${esc(category.id)}-count">${nf.format(list.length)}</span> عملية تعبئة`,
       id: category.id,
     });
   });
@@ -2085,15 +2098,15 @@ function renderTable(rows) {
   body.innerHTML = rows.map((record) => {
     const photos = record.photos || [];
     const thumbs = photos.slice(0, 3).map((photo, index) => `
-      <button type="button" data-act="photo" data-id="${record.id}" data-index="${index}" title="${esc(photo.name)}">
-        <img src="${photo.thumb}" alt="">
+      <button type="button" data-act="photo" data-id="${esc(record.id)}" data-index="${index}" title="${esc(photo.name)}">
+        <img src="${esc(photo.thumb)}" alt="">
       </button>`).join('');
     const more = photos.length > 3 ? `<span class="more">+${photos.length - 3}</span>` : '';
     const consumptionValue = consumption.get(record.id);
 
 
     return `
-      <tr data-id="${record.id}">
+      <tr data-id="${esc(record.id)}">
         <td class="date" data-label="التاريخ"${record.user ? ` title="أدخله: ${esc(record.user)}"` : ''}><span dir="ltr">${formatDateTime(record.date)}</span></td>
         <td data-label="النوع">${categoryChip(record)}</td>
         <td class="plate" data-label="الوحدة" title="${esc(record.plate)}">${esc(record.plate)}</td>
@@ -2108,10 +2121,10 @@ function renderTable(rows) {
         <td data-label="الموقع الحالي">${locationCell(record.currentLocation, record.currentLocationAt, record.plate)}</td>
         <td>
           <div class="row-actions">
-            <button class="icon-btn" type="button" data-act="edit" data-id="${record.id}" title="تعديل" aria-label="تعديل">
+            <button class="icon-btn" type="button" data-act="edit" data-id="${esc(record.id)}" title="تعديل" aria-label="تعديل">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
             </button>
-            <button class="icon-btn danger" type="button" data-act="delete" data-id="${record.id}" title="حذف" aria-label="حذف">
+            <button class="icon-btn danger" type="button" data-act="delete" data-id="${esc(record.id)}" title="حذف" aria-label="حذف">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>
             </button>
           </div>
@@ -2294,7 +2307,7 @@ function buildPartsGrid() {
     const open = inspectionDraft.openKey === item.key && status !== 'ok';
     const photos = inspectionDraft.photos[item.key] || [];
     const thumbs = photos.map((photo, index) => `
-      <figure><img src="${photo.thumb}" alt=""><button class="del" type="button" data-index="${index}" aria-label="حذف الصورة">×</button></figure>`).join('');
+      <figure><img src="${esc(photo.thumb)}" alt=""><button class="del" type="button" data-index="${index}" aria-label="حذف الصورة">×</button></figure>`).join('');
     return `
     <div class="part${open ? ' is-open' : ''}" data-key="${item.key}">
       <span class="part-label">${item.label}</span>
@@ -2912,8 +2925,8 @@ function renderInspectionsAll() {
   $('#inspectionsBody').innerHTML = rows.map((record) => {
     const photos = inspectionPhotosOf(record);
     const thumbs = photos.slice(0, 3).map((photo, index) => `
-      <button type="button" data-act="iphoto" data-id="${record.id}" data-index="${index}" title="${esc(photo.name)}">
-        <img src="${photo.thumb}" alt="">
+      <button type="button" data-act="iphoto" data-id="${esc(record.id)}" data-index="${index}" title="${esc(photo.name)}">
+        <img src="${esc(photo.thumb)}" alt="">
       </button>`).join('');
     const more = photos.length > 3 ? `<span class="more">+${photos.length - 3}</span>` : '';
     const focus = state.filters.status;
@@ -2923,11 +2936,11 @@ function renderInspectionsAll() {
       const status = ITEM_STATUS[value] || ITEM_STATUS.ok;
       const flagged = focus && focus !== 'ok' && value === focus;
       const hit = flagged || itemFocus === item.key ? ' hit' : '';
-      return `<td class="num cell-status${hit}" data-label="${item.label}" data-act="iedit" data-id="${record.id}" data-item="${item.key}" title="تعديل البيان — ${item.label}"><span class="st ${status.cls}">${status.label}</span></td>`;
+      return `<td class="num cell-status${hit}" data-label="${item.label}" data-act="iedit" data-id="${esc(record.id)}" data-item="${item.key}" title="تعديل البيان — ${item.label}"><span class="st ${status.cls}">${status.label}</span></td>`;
     }).join('');
 
     return `
-      <tr data-id="${record.id}">
+      <tr data-id="${esc(record.id)}">
         <td class="date" data-label="التاريخ" title="${formatDateTime(record.date)}${record.user ? ` — أدخله: ${esc(record.user)}` : ''}"><span dir="ltr">${formatDate(record.date)}</span></td>
         <td data-label="النوع">${categoryChip(record)}</td>
         <td class="plate" data-label="الحافلة" title="${esc(record.plate)}">${esc(record.plate)}</td>
@@ -2943,10 +2956,10 @@ function renderInspectionsAll() {
         <td data-label="مرفقات"><div class="cell-photos">${thumbs}${more}${photos.length ? '' : '<span class="no-photos">لا يوجد</span>'}</div></td>
         <td>
           <div class="row-actions">
-            <button class="icon-btn" type="button" data-act="iedit" data-id="${record.id}" title="تعديل" aria-label="تعديل">
+            <button class="icon-btn" type="button" data-act="iedit" data-id="${esc(record.id)}" title="تعديل" aria-label="تعديل">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
             </button>
-            <button class="icon-btn danger" type="button" data-act="idelete" data-id="${record.id}" title="حذف" aria-label="حذف">
+            <button class="icon-btn danger" type="button" data-act="idelete" data-id="${esc(record.id)}" title="حذف" aria-label="حذف">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>
             </button>
           </div>
@@ -2967,12 +2980,12 @@ function renderWash() {
     const notes = String(record.notes || '').trim();
     const photos = record.photos || [];
     const thumbs = photos.slice(0, 3).map((photo, photoIndex) => `
-      <button type="button" data-act="wphoto" data-id="${record.id}" data-index="${photoIndex}" title="${esc(photo.name)}">
-        <img src="${photo.thumb}" alt="">
+      <button type="button" data-act="wphoto" data-id="${esc(record.id)}" data-index="${photoIndex}" title="${esc(photo.name)}">
+        <img src="${esc(photo.thumb)}" alt="">
       </button>`).join('');
     const more = photos.length > 3 ? `<span class="more">+${photos.length - 3}</span>` : '';
     return `
-      <tr data-id="${record.id}">
+      <tr data-id="${esc(record.id)}">
         <td class="num" data-label="م">${index + 1}</td>
         <td class="plate" data-label="رقم الحافلة" title="${esc(record.plate)}">${esc(record.plate)}</td>
         <td data-label="نوع الغسيل">${washTypeBadges(record)}</td>
@@ -2985,10 +2998,10 @@ function renderWash() {
         <td class="date" data-label="وقت الغسيل" title="${time}${record.user ? ` — أدخله: ${esc(record.user)}` : ''}"><span dir="ltr">${time}</span></td>
         <td>
           <div class="row-actions">
-            <button class="icon-btn" type="button" data-act="wedit" data-id="${record.id}" title="تعديل" aria-label="تعديل">
+            <button class="icon-btn" type="button" data-act="wedit" data-id="${esc(record.id)}" title="تعديل" aria-label="تعديل">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
             </button>
-            <button class="icon-btn danger" type="button" data-act="wdelete" data-id="${record.id}" title="حذف" aria-label="حذف">
+            <button class="icon-btn danger" type="button" data-act="wdelete" data-id="${esc(record.id)}" title="حذف" aria-label="حذف">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>
             </button>
           </div>
@@ -3617,7 +3630,7 @@ function fitCellText(root) {
 function thumbsHtml(photos) {
   const list = (photos || []).slice(0, 3);
   if (!list.length) return '<span class="rpt-empty">لا يوجد</span>';
-  return `<div class="rpt-thumbs">${list.map((photo) => `<img src="${photo.thumb}" alt="">`).join('')}</div>`;
+  return `<div class="rpt-thumbs">${list.map((photo) => `<img src="${esc(photo.thumb)}" alt="">`).join('')}</div>`;
 }
 
 function buildDieselReport(rows, meta) {
@@ -4063,37 +4076,72 @@ async function backupText(file) {
   return decodeTextFile(json.bytes.slice().buffer);
 }
 
+function backupRecordIssue(record, label) {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return `${label} غير صالح`;
+  if (typeof record.id !== 'string' || !record.id.trim()) return `${label} بلا معرّف`;
+  if (record.photos !== undefined && !Array.isArray(record.photos)) return `${label} بصور غير صالحة`;
+  return '';
+}
+
+function validateBackupPayload(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ملف غير صالح');
+  if (!Array.isArray(payload.records)) throw new Error('ملف غير صالح');
+  for (const [key, label] of [['records', 'سجل ديزل'], ['inspections', 'بيان حالة'], ['vehicles', 'مركبة'], ['wash', 'سجل غسيل']]) {
+    if (payload[key] !== undefined && !Array.isArray(payload[key])) throw new Error(`${label} غير صالح`);
+  }
+  for (const [key, label] of [['records', 'سجل ديزل'], ['inspections', 'بيان حالة'], ['vehicles', 'مركبة'], ['wash', 'سجل غسيل']]) {
+    for (const record of payload[key] || []) {
+      const issue = backupRecordIssue(record, label);
+      if (issue) throw new Error(issue);
+    }
+  }
+  const photos = payload.photos === undefined ? {} : payload.photos;
+  if (!photos || typeof photos !== 'object' || Array.isArray(photos)) throw new Error('صور النسخة غير صالحة');
+  for (const [id, photo] of Object.entries(photos)) {
+    if (!id || !photo || typeof photo !== 'object' || typeof photo.data !== 'string'
+      || !/^data:image\/[a-z0-9.+-]+;base64,/i.test(photo.data)) {
+      throw new Error('صورة غير صالحة داخل النسخة');
+    }
+  }
+  if (payload.settings !== undefined && (!payload.settings || typeof payload.settings !== 'object')) {
+    throw new Error('إعدادات النسخة غير صالحة');
+  }
+  return {
+    records: payload.records,
+    inspections: payload.inspections || [],
+    vehicles: payload.vehicles || [],
+    wash: payload.wash || [],
+    photos,
+    settings: payload.settings,
+  };
+}
+
 async function importBackup(file) {
   if (!can('restore')) {
     toast('لا تملك صلاحية الاستعادة');
     return;
   }
   try {
-    const payload = JSON.parse(await backupText(file));
-    if (!payload || !Array.isArray(payload.records)) throw new Error('ملف غير صالح');
-    const inspectionCount = Array.isArray(payload.inspections) ? payload.inspections.length : 0;
-    const vehicleCount = Array.isArray(payload.vehicles) ? payload.vehicles.length : 0;
-    const washPart = Array.isArray(payload.wash) ? ` و${payload.wash.length} سجل غسيل` : '';
+    const payload = validateBackupPayload(JSON.parse(await backupText(file)));
+    const inspectionCount = payload.inspections.length;
+    const vehicleCount = payload.vehicles.length;
+    const washPart = payload.wash.length ? ` و${payload.wash.length} سجل غسيل` : '';
     const message = `سيتم استبدال البيانات الحالية بـ ${payload.records.length} سجل ديزل و${inspectionCount} بيان حالة و${vehicleCount} مركبة${washPart}. متابعة؟`;
     if (!confirm(message)) return;
 
-    await idb.clear('records');
-    await idb.clear('photos');
-    await idb.clear('inspections');
-    for (const [id, photo] of Object.entries(payload.photos || {})) {
-      if (!photo?.data) continue;
-      await idb.put('photos', { id, blob: dataURLToBlob(photo.data), name: photo.name || 'صورة' });
-    }
-    for (const record of payload.records) await idb.put('records', record);
-    for (const record of payload.inspections || []) await idb.put('inspections', record);
-    if (Array.isArray(payload.vehicles)) {
-      await idb.clear('vehicles');
-      for (const vehicle of payload.vehicles) await idb.put('vehicles', vehicle);
-    }
-    if (Array.isArray(payload.wash)) {
-      await idb.clear('wash');
-      for (const record of payload.wash) await idb.put('wash', record);
-    }
+    // نبني كل الصور قبل فتح المعاملة كي لا تُمسح البيانات إذا كانت إحداها تالفة.
+    const photoRows = Object.entries(payload.photos).map(([id, photo]) => ({
+      id,
+      blob: dataURLToBlob(photo.data),
+      name: String(photo.name || 'صورة'),
+    }));
+    await idb.replaceAll({
+      records: payload.records,
+      photos: photoRows,
+      inspections: payload.inspections,
+      vehicles: payload.vehicles,
+      wash: payload.wash,
+    });
     if (payload.settings) {
       const incoming = payload.settings;
       if (Array.isArray(incoming.categories) && incoming.categories.length) {
@@ -4613,7 +4661,7 @@ function renderVisitParts() {
     const buttons = ['ok', 'note', 'bad'].map((value) => `
       <label><input type="radio" name="vp-${item.key}" value="${value}"${part.status === value ? ' checked' : ''}><span>${ITEM_STATUS[value].label}</span></label>`).join('');
     const thumbs = part.photos.map((photo, index) => `
-      <figure><img src="${photo.thumb}" alt=""><button class="del" type="button" data-index="${index}" aria-label="حذف الصورة">×</button></figure>`).join('');
+      <figure><img src="${esc(photo.thumb)}" alt=""><button class="del" type="button" data-index="${index}" aria-label="حذف الصورة">×</button></figure>`).join('');
     const bad = part.status === 'bad';
     return `<div class="vpart${flagged ? ' flagged' : ''}${bad ? ' bad' : ''}" data-vpart="${item.key}">
       <div class="vpart-head">
@@ -4642,7 +4690,7 @@ function renderOdoPreview() {
     clear.hidden = true;
     return;
   }
-  box.innerHTML = `<img src="${visit.odometerPhoto.thumb}" alt="صورة العداد">`;
+  box.innerHTML = `<img src="${esc(visit.odometerPhoto.thumb)}" alt="صورة العداد">`;
   clear.hidden = false;
 }
 
@@ -4959,7 +5007,7 @@ function renderTodayVisits() {
       ${washStatusBadge(inspection.plate, inspection.date)}
       <span class="v-meta">${photoCount} صورة</span>
       <span class="v-spacer"></span>
-      <button class="btn ghost sm" type="button" data-act="visit-view" data-id="${inspection.id}">تفاصيل</button>
+      <button class="btn ghost sm" type="button" data-act="visit-view" data-id="${esc(inspection.id)}">تفاصيل</button>
     </div>`;
   }).join('');
 }
@@ -4982,8 +5030,8 @@ function openVisitDetails(id) {
   }).join('');
   const photos = [...(diesel?.photos || []), ...inspectionPhotosOf(inspection)];
   const gallery = photos.length ? `<div class="summary-gallery">${photos.map((photo, index) => `
-    <button type="button" data-act="visit-photo" data-id="${inspection.id}" data-index="${index}">
-      <img src="${photo.thumb}" alt="">
+    <button type="button" data-act="visit-photo" data-id="${esc(inspection.id)}" data-index="${index}">
+      <img src="${esc(photo.thumb)}" alt="">
     </button>`).join('')}</div>` : '';
 
   $('#visitDialogBody').innerHTML = `
@@ -5585,7 +5633,7 @@ function renderFleet() {
   const visible = rows.slice(0, state.fleetPage);
   body.innerHTML = visible.map((vehicle, index) => {
     const stat = stats.get(vehicle.plateKey);
-    return `<tr data-id="${vehicle.id}">
+    return `<tr data-id="${esc(vehicle.id)}">
       <td class="num idx hide-sm">${nf.format(index + 1)}</td>
       <td class="plate"><span class="idx-badge">${nf.format(index + 1)}</span>${esc(vehicle.plate)}</td>
       <td>${categoryChip(vehicle)}</td>
@@ -5596,16 +5644,16 @@ function renderFleet() {
       <td data-label="الموقع الحالي">${locationCell(vehicle.currentLocation, vehicle.currentLocationAt, vehicle.plate)}</td>
       <td>
         <div class="row-actions">
-          <button class="icon-btn" type="button" data-act="veh-visit" data-id="${vehicle.id}" title="بدء جولة" aria-label="بدء جولة">
+          <button class="icon-btn" type="button" data-act="veh-visit" data-id="${esc(vehicle.id)}" title="بدء جولة" aria-label="بدء جولة">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5v14l11-7z"/></svg>
           </button>
-          <button class="icon-btn" type="button" data-act="veh-track" data-id="${vehicle.id}" title="سجل التتبع" aria-label="سجل التتبع">
+          <button class="icon-btn" type="button" data-act="veh-track" data-id="${esc(vehicle.id)}" title="سجل التتبع" aria-label="سجل التتبع">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h6l2 3h8"/><path d="M4 6v12h16V9"/><circle cx="9" cy="14" r="2"/><path d="M9 12V9"/></svg>
           </button>
-          <button class="icon-btn" type="button" data-act="veh-edit" data-id="${vehicle.id}" title="تعديل" aria-label="تعديل">
+          <button class="icon-btn" type="button" data-act="veh-edit" data-id="${esc(vehicle.id)}" title="تعديل" aria-label="تعديل">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
           </button>
-          <button class="icon-btn danger" type="button" data-act="veh-del" data-id="${vehicle.id}" title="حذف" aria-label="حذف">
+          <button class="icon-btn danger" type="button" data-act="veh-del" data-id="${esc(vehicle.id)}" title="حذف" aria-label="حذف">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>
           </button>
         </div>
@@ -5640,7 +5688,7 @@ function renderFleetDatalists() {
 function renderFleetOptions() {
   const options = [...state.settings.categories]
     .sort((a, b) => typeRank(a.id) - typeRank(b.id))
-    .map((category) => `<option value="${category.id}">${esc(category.name)}</option>`).join('');
+    .map((category) => `<option value="${esc(category.id)}">${esc(category.name)}</option>`).join('');
   const select = $('#vehType');
   if (select) select.innerHTML = options;
 }
@@ -5659,8 +5707,9 @@ function openVehicleDialog(vehicle) {
 
 async function saveVehicle(event) {
   event.preventDefault();
-  if (!can('add') && !can('edit')) {
-    toast('لا تملك صلاحية الإضافة');
+  const previous = state.vehicles.find((vehicle) => vehicle.id === state.editingVehicleId);
+  if (!can(previous ? 'edit' : 'add')) {
+    toast(previous ? 'لا تملك صلاحية التعديل' : 'لا تملك صلاحية الإضافة');
     return;
   }
   const plate = $('#vehPlate').value.trim();
@@ -5675,7 +5724,6 @@ async function saveVehicle(event) {
     toast('هذه الحافلة مسجلة مسبقًا');
     return;
   }
-  const previous = state.vehicles.find((vehicle) => vehicle.id === state.editingVehicleId);
   const type = $('#vehType').value || busCategories()[0]?.id || '';
   const now = new Date().toISOString();
   const currentLocation = $('#vehCurrentLocation').value.trim();
@@ -7640,7 +7688,7 @@ function renderUserPick(locked = false) {
   host.innerHTML = usersState.users.filter((user) => user.active).map((user) => {
     const blocked = locked && !user.pinHash;
     return `
-    <button class="user-option${user.id === usersState.currentId ? ' on' : ''}" type="button" data-user="${user.id}"${blocked ? ' disabled' : ''}>
+    <button class="user-option${user.id === usersState.currentId ? ' on' : ''}" type="button" data-user="${esc(user.id)}"${blocked ? ' disabled' : ''}>
       <span class="user-option-main">
         <strong>${esc(user.name)}</strong>
         <small>${roleOf(user.role).label}${hasCustomPerms(user) ? ' · مخصص' : ''}${user.pinHash ? ' · محمي برقم سري' : blocked ? ' · بلا رقم سري' : ''}</small>
@@ -7691,7 +7739,7 @@ function renderUserList() {
         </fieldset>`).join('');
 
     return `
-    <div class="user-card${user.active ? '' : ' is-off'}" data-id="${user.id}" data-open="${open ? '1' : '0'}">
+    <div class="user-card${user.active ? '' : ' is-off'}" data-id="${esc(user.id)}" data-open="${open ? '1' : '0'}">
       <div class="user-card-head">
         <span class="user-avatar" aria-hidden="true">${esc(userInitials(user.name))}</span>
         <input class="user-name" type="text" maxlength="30" value="${esc(user.name)}" placeholder="اسم المستخدم" aria-label="اسم المستخدم">
@@ -9387,7 +9435,7 @@ function wireUsers() {
     usersState.users.push(user);
     saveUsers();
     applyPermissions();
-    const card = $(`#userList .user-card[data-id="${user.id}"]`);
+    const card = $(`#userList .user-card[data-id="${CSS.escape(user.id)}"]`);
     card?.setAttribute('data-open', '1');
     card?.querySelector('.user-perms')?.removeAttribute('hidden');
     const nameInput = card?.querySelector('.user-name');
