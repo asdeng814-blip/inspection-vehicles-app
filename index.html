@@ -1366,6 +1366,17 @@
     <h2>المستخدم الحالي</h2>
     <p class="muted">اختر المستخدم لتُسجَّل العمليات باسمه وتُطبَّق صلاحياته على الأزرار والجداول.</p>
     <div class="user-pick" id="userPick"></div>
+    <div class="user-bio bio-panel" id="bioPanel" hidden>
+      <span class="user-bio-text">
+        <strong>بصمة الدخول لهذا التطبيق</strong>
+        <small id="bioPanelStatus">جارٍ التحقق من دعم البصمة…</small>
+      </span>
+      <div class="bio-panel-actions">
+        <button class="btn primary sm" type="button" id="bioRegisterBtn">تسجيل البصمة</button>
+        <button class="btn ghost sm" type="button" id="bioRemoveBtn" hidden>إزالة</button>
+      </div>
+      <small class="bio-panel-note" id="bioPanelNote">البصمة مرتبطة بهذا التطبيق وهذا الجهاز، ويمكن تغييرها في أي وقت. يبقى الرقم السري بديلًا للدخول.</small>
+    </div>
     <p class="muted user-hint" id="userHint"></p>
     <div class="modal-actions">
       <button class="btn ghost" id="btnLock" type="button">قفل الشاشة</button>

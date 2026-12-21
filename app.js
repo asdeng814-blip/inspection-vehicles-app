@@ -8155,7 +8155,8 @@ function renderUserList() {
               <strong>الدخول بالبصمة</strong>
               <small>${user.bio ? (user.bio.rp === bioHost() ? 'مفعّلة على هذا الجهاز' : 'مفعّلة على جهاز آخر — أعد التفعيل هنا') : 'غير مفعّلة'}</small>
             </span>
-            <button class="btn ghost sm" type="button" data-act="bio-toggle">${user.bio ? 'إزالة' : 'تفعيل'}</button>
+            ${user.bio ? `<button class="btn ghost sm" type="button" data-act="bio-change">تغيير</button>
+            <button class="btn ghost sm" type="button" data-act="bio-toggle">إزالة</button>` : `<button class="btn ghost sm" type="button" data-act="bio-toggle">تفعيل</button>`}
           </div>
         </div>
       </div>
@@ -8435,7 +8436,7 @@ function bioCapable() {
   return bioCapability;
 }
 
-async function bioRegister(user) {
+async function bioRegister(user, { change = false } = {}) {
   const credential = await navigator.credentials.create({
     publicKey: {
       challenge: crypto.getRandomValues(new Uint8Array(32)),
@@ -8455,7 +8456,75 @@ async function bioRegister(user) {
   user.bio = { id: b64urlEncode(credential.rawId), rp: bioHost(), at: new Date().toISOString() };
   saveUsers();
   renderUserList();
-  toast(`تم تفعيل الدخول بالبصمة لـ${user.name}`);
+  renderUserBioPanel();
+  toast(change ? `تم تغيير بصمة الدخول لـ${user.name}` : `تم تفعيل الدخول بالبصمة لـ${user.name}`);
+}
+
+async function renderUserBioPanel() {
+  const panel = $('#bioPanel');
+  if (!panel) return;
+  const user = currentUser();
+  if (!user) {
+    panel.hidden = true;
+    return;
+  }
+  const capable = await bioCapable();
+  panel.hidden = !capable;
+  if (!capable) return;
+  const enabled = bioOn(user);
+  const otherHost = Boolean(user.bio && !enabled);
+  const status = $('#bioPanelStatus');
+  if (status) {
+    status.textContent = enabled
+      ? 'مفعّلة على هذا الجهاز — يمكنك تغييرها أو إزالتها'
+      : otherHost
+        ? 'مسجّلة على جهاز أو رابط آخر — أعد تسجيلها هنا'
+        : 'غير مسجّلة على هذا الجهاز';
+  }
+  const register = $('#bioRegisterBtn');
+  if (register) {
+    register.textContent = enabled ? 'تغيير البصمة' : otherHost ? 'إعادة التسجيل هنا' : 'تسجيل البصمة';
+    register.disabled = !(user.pinHash || isAdminRecord(user));
+  }
+  const remove = $('#bioRemoveBtn');
+  if (remove) remove.hidden = !user.bio;
+  const note = $('#bioPanelNote');
+  if (note) {
+    const blocked = !(user.pinHash || isAdminRecord(user));
+    note.textContent = blocked
+      ? 'عيّن رقمًا سريًا لهذا المستخدم أولًا، ثم يمكنك تسجيل بصمة الدخول.'
+      : 'البصمة مرتبطة بهذا التطبيق وهذا الجهاز، ويمكن تغييرها في أي وقت. يبقى الرقم السري بديلًا للدخول.';
+    note.classList.toggle('is-warn', blocked);
+  }
+}
+
+async function setupUserBio(user, { dialogSelector = '', rerender = null, change = false } = {}) {
+  if (!user) return;
+  if (!(user.pinHash || isAdminRecord(user))) {
+    toast('عيّن رقمًا سريًا أولًا — البصمة بديل سريع ويبقى الرقم السري للتجاوز');
+    return;
+  }
+  if (!(await bioCapable())) {
+    toast('البصمة غير متاحة على هذا الجهاز أو المتصفح');
+    return;
+  }
+  const dialog = dialogSelector ? $(dialogSelector) : null;
+  const reopen = () => {
+    if (dialog && !dialog.open) {
+      rerender?.();
+      dialog.showModal();
+    }
+  };
+  if (dialog?.open) dialog.close();
+  const isChange = change || Boolean(user.bio);
+  askPin(user, 'bio', () => {
+    reopen();
+    bioRegister(user, { change: isChange }).catch((error) => {
+      toast(error && error.name === 'NotAllowedError'
+        ? 'أُلغيت عملية البصمة'
+        : 'تعذّر تفعيل البصمة على هذا الجهاز');
+    });
+  }, isChange ? 'أدخل الرقم السري لتغيير البصمة' : 'أدخل الرقم السري لتفعيل البصمة', reopen);
 }
 
 async function bioVerify(user) {
@@ -9622,7 +9691,29 @@ function wireUsers() {
   $('#userChip')?.addEventListener('click', () => {
     closeDrawer();
     renderUserPick();
+    renderUserBioPanel();
     $('#userDialog')?.showModal();
+  });
+
+  $('#bioRegisterBtn')?.addEventListener('click', async () => {
+    const user = currentUser();
+    if (!user) return;
+    await setupUserBio(user, {
+      dialogSelector: '#userDialog',
+      rerender: () => { renderUserPick(); renderUserBioPanel(); },
+      change: Boolean(user.bio),
+    });
+  });
+
+  $('#bioRemoveBtn')?.addEventListener('click', () => {
+    const user = currentUser();
+    if (!user?.bio) return;
+    delete user.bio;
+    saveUsers();
+    renderUserPick();
+    renderUserBioPanel();
+    renderUserList();
+    toast(`أُزيلت بصمة الدخول لـ${user.name}`);
   });
 
   $('#userPick')?.addEventListener('click', (event) => {
@@ -9960,6 +10051,14 @@ function wireUsers() {
       return;
     }
 
+    const bioChange = event.target.closest('[data-act="bio-change"]');
+    if (bioChange) {
+      const card = bioChange.closest('.user-card');
+      const user = card && usersState.users.find((item) => item.id === card.dataset.id);
+      if (user) await setupUserBio(user, { dialogSelector: '#usersDialog', rerender: renderUserList, change: true });
+      return;
+    }
+
     const bioToggle = event.target.closest('[data-act="bio-toggle"]');
     if (bioToggle) {
       const card = bioToggle.closest('.user-card');
@@ -9969,33 +10068,11 @@ function wireUsers() {
         delete user.bio;
         saveUsers();
         renderUserList();
+        renderUserBioPanel();
         toast(`أُوقف الدخول بالبصمة لـ${user.name}`);
         return;
       }
-      if (!user.pinHash) {
-        toast('عيّن رقمًا سريًا أولًا — البصمة بديل سريع ويبقى الرقم السري للتجاوز');
-        return;
-      }
-      if (!(await bioCapable())) {
-        toast('البصمة غير متاحة على هذا الجهاز أو المتصفح');
-        return;
-      }
-      const dialog = $('#usersDialog');
-      const reopen = () => {
-        if (dialog && !dialog.open) {
-          renderUserList();
-          dialog.showModal();
-        }
-      };
-      if (dialog?.open) dialog.close();
-      askPin(user, 'bio', () => {
-        reopen();
-        bioRegister(user).catch((error) => {
-          toast(error && error.name === 'NotAllowedError'
-            ? 'أُلغيت عملية البصمة'
-            : 'تعذّر تفعيل البصمة على هذا الجهاز');
-        });
-      }, 'أدخل الرقم السري لتفعيل البصمة', reopen);
+      await setupUserBio(user, { dialogSelector: '#usersDialog', rerender: renderUserList });
       return;
     }
 
