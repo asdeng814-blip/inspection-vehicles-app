@@ -6946,10 +6946,6 @@ async function createNewUser(event) {
 }
 
 function wireNewUser() {
-  $('#btnNewUser')?.addEventListener('click', () => {
-    closeDrawer();
-    openNewUserDialog();
-  });
   $('#newUserCancel')?.addEventListener('click', closeNewUserDialog);
   $('#newUserForm')?.addEventListener('submit', createNewUser);
   $('#newUserDialog')?.addEventListener('click', (event) => {
