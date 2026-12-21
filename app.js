@@ -10144,8 +10144,11 @@ function isStandalone() {
 }
 
 function setInstallVisible(visible) {
-  const button = $('#btnInstallApp');
-  if (button) button.hidden = !visible || isStandalone();
+  const standalone = isStandalone();
+  const button = $('#btnInstall');
+  if (button) button.hidden = standalone || !visible;
+  const state = $('#installState');
+  if (state) state.hidden = visible && !standalone;
 }
 
 function setupPwa() {
@@ -10176,7 +10179,7 @@ function setupPwa() {
       ? 'من زر المشاركة ⤴ اختر «إضافة إلى الشاشة الرئيسية»'
       : 'من قائمة المتصفح ⋮ اختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية»');
   };
-  $('#btnInstallApp')?.addEventListener('click', runInstall);
+  $('#btnInstall')?.addEventListener('click', runInstall);
 
   setInstallVisible(true);
   window.matchMedia('(display-mode: standalone)').addEventListener('change', (event) => {
