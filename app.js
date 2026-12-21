@@ -19,8 +19,10 @@ const SUPABASE_VEHICLES_TABLE = 'app_vehicles';
 const SYNC_STORAGE_KEY = 'diesel.sync.v1';
 const SYNC_DELETES_KEY = 'diesel.sync.deletes.v1';
 const SYNC_AUTO_KEY = 'diesel.sync.auto.v1';
-const SYNC_AUTO_EMAIL = 'inspectionvehicles@gmail.com';
 const SYNC_AUTO_INTERVAL = 5 * 60 * 1000;
+const SYNC_BG_TAG = 'diesel-sync';
+const SYNC_PERIODIC_TAG = 'diesel-sync-periodic';
+const SYNC_SW_MESSAGE = 'diesel-sync-now';
 
 const DEFAULT_CATEGORIES = [
   { id: 'A', name: 'كوتش', bus: true },
@@ -5844,7 +5846,7 @@ function syncTime(value) {
 function loadAutoSyncSetting() {
   try {
     const saved = localStorage.getItem(SYNC_AUTO_KEY);
-    if (saved !== null) sync.auto = saved !== '0';
+    sync.auto = saved === null || saved !== '0';
   } catch {
     sync.auto = true;
   }
@@ -5859,11 +5861,16 @@ function saveAutoSyncSetting() {
 }
 
 function autoSyncEligible() {
-  return String(sync.session?.email || '').trim().toLowerCase() === SYNC_AUTO_EMAIL;
+  return Boolean(sync.session?.access_token || sync.session?.refresh_token);
 }
 
 function autoSyncActive() {
   return sync.auto && autoSyncEligible();
+}
+
+function autoSyncDue() {
+  if (!sync.lastSync) return true;
+  return Date.now() - syncTime(sync.lastSync) >= SYNC_AUTO_INTERVAL;
 }
 
 function autoSyncNow() {
@@ -5884,13 +5891,64 @@ function startAutoSyncTimer() {
   stopAutoSyncTimer();
   if (!autoSyncActive() || !sync.ready) return;
   sync.autoTimer = setInterval(() => {
-    if (navigator.onLine) autoSyncNow();
+    if (!navigator.onLine || sync.busy || !autoSyncDue()) return;
+    autoSyncNow();
   }, SYNC_AUTO_INTERVAL);
+}
+
+let swReadyPromise = null;
+
+function serviceWorkerReady() {
+  if (!navigator.serviceWorker || !/^https?:$/.test(location.protocol)) return Promise.resolve(null);
+  swReadyPromise = swReadyPromise || navigator.serviceWorker.ready.catch(() => null);
+  return swReadyPromise;
+}
+
+/* مزامنة في الخلفية عبر عامل الخدمة: تُنبّه الصفحة عند عودة الاتصال أو حسب
+   الفاصل الذي يسمح به المتصفح، ثم تتولى الصفحة المزامنة الفعلية. */
+async function registerBackgroundSync() {
+  const registration = await serviceWorkerReady();
+  if (!registration || !autoSyncActive()) return;
+  try {
+    await registration.sync?.register(SYNC_BG_TAG);
+  } catch {
+    /* Background Sync غير مدعوم أو مرفوض */
+  }
+  try {
+    if (registration.periodicSync) {
+      const permissions = navigator.permissions;
+      const status = permissions
+        ? await permissions.query({ name: 'periodic-background-sync' }).catch(() => null)
+        : null;
+      if (!status || status.state === 'granted') {
+        await registration.periodicSync.register(SYNC_PERIODIC_TAG, { minInterval: SYNC_AUTO_INTERVAL });
+      }
+    }
+  } catch {
+    /* Periodic Background Sync يحتاج تثبيت التطبيق وموافقة المتصفح */
+  }
+}
+
+async function unregisterBackgroundSync() {
+  const registration = await serviceWorkerReady();
+  if (!registration) return;
+  try {
+    await registration.sync?.unregister(SYNC_BG_TAG);
+  } catch {
+    /* غير مسجّل أصلًا */
+  }
+  try {
+    await registration.periodicSync?.unregister(SYNC_PERIODIC_TAG);
+  } catch {
+    /* غير مسجّل أصلًا */
+  }
 }
 
 function refreshAutoSync() {
   startAutoSyncTimer();
   syncRenderDialog();
+  if (autoSyncActive()) registerBackgroundSync();
+  else unregisterBackgroundSync();
 }
 
 function syncApiHeaders(token) {
@@ -5941,6 +5999,8 @@ async function syncAccessToken() {
   if (!response.ok || !data.access_token) {
     sync.session = null;
     saveSyncSession();
+    stopAutoSyncTimer();
+    unregisterBackgroundSync();
     throw new Error('انتهت جلسة المزامنة — أعد الاتصال');
   }
   sync.session = {
@@ -6025,6 +6085,10 @@ async function syncDeleteRemote(table, id) {
     const detail = await response.text().catch(() => '');
     throw new Error(`حذف ${table} فشل (${response.status})${detail ? ` — ${detail.slice(0, 120)}` : ''}`);
   }
+}
+
+function syncableUser(user) {
+  return Boolean(user) && !isAdminRecord(user) && user.id !== ADMIN_USER_ID && user.role !== 'admin';
 }
 
 function syncUserRow(user) {
@@ -6253,7 +6317,7 @@ async function syncPullUsers() {
   try {
     let changed = false;
     for (const row of rows) {
-      if (row.id === ADMIN_USER_ID || row.role === 'admin') continue;
+      if (!syncableUser(row)) continue;
       if (row.deleted_at) {
         const index = usersState.users.findIndex((user) => user.id === row.id);
         if (index >= 0) {
@@ -6310,7 +6374,7 @@ async function syncPullInspections() {
 }
 
 async function syncPushUsers() {
-  const rows = usersState.users.filter((user) => !isAdminRecord(user)).map(syncUserRow);
+  const rows = usersState.users.filter(syncableUser).map(syncUserRow);
   for (let index = 0; index < rows.length; index += 200) {
     await syncUpsert(SUPABASE_USERS_TABLE, rows.slice(index, index + 200));
   }
@@ -6413,6 +6477,10 @@ async function syncNow(options = {}) {
   } finally {
     sync.busy = false;
     syncRenderDialog();
+    if (!sync.session) {
+      stopAutoSyncTimer();
+      unregisterBackgroundSync();
+    }
     if (sync.pending) {
       sync.pending = false;
       if (autoSyncActive()) scheduleSync(0);
@@ -6437,16 +6505,14 @@ function syncRenderDialog() {
   const autoNote = $('#syncAutoNote');
   if (autoNote) {
     autoNote.textContent = !autoSyncEligible()
-      ? `المزامنة التلقائية تعمل فقط مع حساب ${SYNC_AUTO_EMAIL}.`
+      ? 'اتصل بحساب المزامنة أولًا لتفعيل المزامنة التلقائية.'
       : sync.auto
         ? 'تتم المزامنة عند فتح التطبيق، بعد كل تغيير، وكل 5 دقائق أثناء فتح التبويب.'
         : 'المزامنة التلقائية متوقفة — يبقى زر «مزامنة الآن» متاحًا.';
   }
   const status = $('#syncStatus');
   if (status) {
-    const autoText = autoSyncEligible()
-      ? (sync.auto ? 'المزامنة التلقائية مفعّلة' : 'المزامنة التلقائية متوقفة')
-      : 'المزامنة التلقائية غير متاحة لهذا الحساب';
+    const autoText = sync.auto ? 'المزامنة التلقائية مفعّلة' : 'المزامنة التلقائية متوقفة';
     status.textContent = sync.busy
       ? 'تتم المزامنة…'
       : sync.lastError
@@ -6561,6 +6627,7 @@ function wireSync() {
     sync.lastWarning = '';
     sync.vehiclesReady = null;
     stopAutoSyncTimer();
+    unregisterBackgroundSync();
     saveSyncSession();
     syncShowError('');
     syncRenderDialog();
@@ -6568,10 +6635,16 @@ function wireSync() {
     toast('تم قطع اتصال المزامنة');
   });
   window.addEventListener('online', () => {
-    if (autoSyncActive()) autoSyncNow();
+    if (!autoSyncActive()) return;
+    registerBackgroundSync();
+    autoSyncNow();
   });
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && autoSyncActive()) autoSyncNow();
+    if (document.hidden || !autoSyncActive()) return;
+    if (autoSyncDue()) autoSyncNow();
+  });
+  navigator.serviceWorker?.addEventListener('message', (event) => {
+    if (event.data?.type === SYNC_SW_MESSAGE) autoSyncNow();
   });
 }
 
@@ -6638,7 +6711,7 @@ async function init() {
     inferPriceFromRecords();
     sync.ready = true;
     openSyncGateIfNeeded();
-    startAutoSyncTimer();
+    refreshAutoSync();
     if (autoSyncActive()) setTimeout(() => autoSyncNow(), 800);
   } catch (error) {
     console.error(error);
@@ -8588,7 +8661,7 @@ async function syncFindUserByName(name) {
   const target = normalizeArabic(name);
   const rows = await syncSelect(SUPABASE_USERS_TABLE);
   const row = rows.find((item) => item && !item.deleted_at
-    && item.id !== ADMIN_USER_ID && item.role !== 'admin'
+    && syncableUser(item)
     && normalizeArabic(item.name) === target);
   return row ? syncUserFromRow(row) : null;
 }
