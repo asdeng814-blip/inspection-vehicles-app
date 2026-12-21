@@ -341,6 +341,8 @@
       </div>
       <div class="fleet-kpis" id="fleetKpis"></div>
       <div class="tools fleet-tools">
+        <button class="btn danger-ghost" id="fleetDeleteSelected" type="button" hidden>حذف المحدد (<span id="fleetSelectedCount">0</span>)</button>
+        <button class="btn ghost" id="fleetSelectAllBtn" type="button">تحديد الكل</button>
         <button class="btn ghost" id="fleetResetOrder" type="button" hidden title="إرجاع الترتيب الافتراضي: كوتش ثم سيتي ثم تويوتا ثم الفيات ثم الونش ثم الشاحنة">الترتيب الافتراضي</button>
         <button class="btn primary" id="fleetAdd" type="button">+ إضافة مركبة</button>
         <button class="btn ghost" id="fleetLocationSettings" type="button">إعدادات مشاركة الموقع</button>
@@ -349,6 +351,7 @@
         <table class="data-table" id="fleetTable">
           <thead>
             <tr>
+              <th class="num select-col"><input type="checkbox" id="fleetSelectAll" title="تحديد كل المركبات المطابقة" aria-label="تحديد كل المركبات المطابقة"></th>
               <th class="num idx hide-sm" title="المسلسل">م</th>
               <th>رقم الحافلة</th>
               <th>النوع</th>
@@ -395,6 +398,7 @@
             <button class="plate-scan-btn" type="button" data-scan-target="plate" aria-label="تصوير رقم الحافلة" title="تصوير رقم الحافلة"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></button>
           </div>
           <datalist id="plateList"></datalist>
+          <div class="suggest" id="dieselSuggest" hidden></div>
           <p class="type-note" id="dieselTypeNote" hidden></p>
         </div>
 
@@ -622,6 +626,7 @@
               <input id="inspPlate" name="inspPlate" type="text" list="plateList" placeholder="مثال: ١٢٣٤ — أ ب ج" autocomplete="off" required>
               <button class="plate-scan-btn" type="button" data-scan-target="inspPlate" aria-label="تصوير رقم الحافلة" title="تصوير رقم الحافلة"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></button>
             </div>
+            <div class="suggest" id="inspSuggest" hidden></div>
             <p class="type-note" id="inspTypeNote" hidden></p>
             <p class="type-note wash-note" id="inspWashStatus" hidden></p>
           </div>
@@ -803,6 +808,7 @@
               <input id="washPlate" name="plate" type="text" list="plateList" placeholder="مثال: ١٢٣٤ — أ ب ج" autocomplete="off" required>
               <button class="plate-scan-btn" type="button" data-scan-target="washPlate" aria-label="تصوير رقم الحافلة" title="تصوير رقم الحافلة"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></button>
             </div>
+            <div class="suggest" id="washSuggest" hidden></div>
             <p class="type-note" id="washTypeNote" hidden></p>
           </div>
 
@@ -996,6 +1002,7 @@
             <input id="vehPlate" type="text" maxlength="40" placeholder="مثال: ١٢٣٤ — أ ب ج" required autocomplete="off">
             <button class="plate-scan-btn" type="button" data-scan-target="vehPlate" aria-label="تصوير رقم الحافلة" title="تصوير رقم الحافلة"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></button>
           </div>
+          <div class="suggest" id="vehSuggest" hidden></div>
         </div>
         <div class="field">
           <label for="vehType">النوع</label>

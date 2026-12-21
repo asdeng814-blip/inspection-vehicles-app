@@ -44,6 +44,7 @@ const state = {
   vehicles: [],
   wash: [],
   fleetPage: 120,
+  fleetSelected: new Set(),
   editingVehicleId: null,
   settings: {
     categories: DEFAULT_CATEGORIES.map((category) => ({ ...category })),
@@ -76,6 +77,11 @@ const uid = () =>
 
 const esc = (value) =>
   String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+
+const normalizeDigits = (value) => String(value ?? '')
+  .replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
+  .replace(/[۰-۹]/g, (digit) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
+  .replace(/[０-９]/g, (digit) => String(digit.charCodeAt(0) - 0xFF10));
 
 const pad = (n) => String(n).padStart(2, '0');
 
@@ -1009,6 +1015,17 @@ const idb = {
   get(name, key) { return this.req(this.store(name).get(key)); },
   put(name, value) { return this.req(this.store(name, 'readwrite').put(value)); },
   del(name, key) { return this.req(this.store(name, 'readwrite').delete(key)); },
+  delMany(name, keys) {
+    if (!keys.length) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const tx = state.db.transaction(name, 'readwrite');
+      const store = tx.objectStore(name);
+      keys.forEach((key) => store.delete(key));
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error('transaction aborted'));
+    });
+  },
   clear(name) { return this.req(this.store(name, 'readwrite').clear()); },
   putMany(name, items) {
     if (!items.length) return Promise.resolve();
@@ -1374,9 +1391,7 @@ class PhotoPicker {
 /* ---------------- plate OCR scanner ---------------- */
 const PLATE_SCAN_LIMIT = 8;
 
-const scanDigits = (value) => String(value ?? '')
-  .replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
-  .replace(/[۰-۹]/g, (digit) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)));
+const scanDigits = (value) => normalizeDigits(value);
 
 const cleanScanText = (value) => scanDigits(value)
   .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
@@ -1502,7 +1517,7 @@ const PlateScanner = {
   busy: false,
   preloading: false,
 
-  open(targetId) {
+  async open(targetId, file = null) {
     const target = document.getElementById(targetId);
     const dialog = $('#plateScanDialog');
     if (!target || !dialog) return;
@@ -1510,8 +1525,8 @@ const PlateScanner = {
     this.runId += 1;
     this.busy = false;
     this.releasePreview();
-    const file = $('#plateScanFile');
-    if (file) file.value = '';
+    const fileInput = $('#plateScanFile');
+    if (fileInput) fileInput.value = '';
     const preview = $('#plateScanPreviewWrap');
     if (preview) preview.hidden = true;
     const image = $('#plateScanPreview');
@@ -1525,6 +1540,7 @@ const PlateScanner = {
     if (!dialog.open) dialog.showModal();
     setTimeout(() => $('#plateScanPick')?.focus(), 60);
     this.preload();
+    if (file) await this.scan(file);
   },
 
   async preload() {
@@ -1605,6 +1621,8 @@ const PlateScanner = {
     const runId = ++this.runId;
     this.releasePreview();
     this.previewUrl = URL.createObjectURL(file);
+    const target = document.getElementById(this.targetId);
+    if (target) setPlateThumb(target, file);
     const preview = $('#plateScanPreview');
     const wrap = $('#plateScanPreviewWrap');
     if (preview) preview.src = this.previewUrl;
@@ -1721,6 +1739,36 @@ const PlateScanner = {
 
 window.OCR = PlateScanner;
 
+function wirePlateDrops() {
+  $$('.plate-scan-wrap').forEach((wrap) => {
+    const input = wrap.querySelector('input');
+    if (!input) return;
+    wrap.title = 'اسحب صورة اللوحة هنا أو اضغط الكاميرا';
+    input.addEventListener('input', () => {
+      if (!input.value.trim()) clearPlateThumb(input);
+    });
+    ['dragenter', 'dragover'].forEach((type) => wrap.addEventListener(type, (event) => {
+      if (!Array.from(event.dataTransfer?.types || []).includes('Files')) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'copy';
+      wrap.classList.add('dragover');
+    }));
+    wrap.addEventListener('dragleave', (event) => {
+      if (!wrap.contains(event.relatedTarget)) wrap.classList.remove('dragover');
+    });
+    wrap.addEventListener('drop', (event) => {
+      event.preventDefault();
+      wrap.classList.remove('dragover');
+      const file = [...(event.dataTransfer?.files || [])].find((item) => String(item.type || '').startsWith('image/'));
+      if (!file) {
+        toast('اسحب صورة واضحة للوحة');
+        return;
+      }
+      PlateScanner.open(input.id, file);
+    });
+  });
+}
+
 function wirePlateScan() {
   document.addEventListener('click', (event) => {
     const button = event.target.closest('.plate-scan-btn');
@@ -1800,6 +1848,7 @@ async function deletePhotos(photos) {
 /* ---------------- form ---------------- */
 function setEditing(record) {
   const form = $('#entryForm');
+  clearPlateThumb(form.plate);
   state.editingId = record ? record.id : null;
   state.editingPrice = record && Number(record.price) > 0 ? Number(record.price) : null;
   $('#editBadge').hidden = !record;
@@ -1830,6 +1879,7 @@ function setEditing(record) {
 function resetForm() {
   stopAllLocationTracking();
   const form = $('#entryForm');
+  clearPlateThumb(form.plate);
   form.reset();
   setLocationInputValue(form.currentLocation, '', '');
   form.date.value = nowInputValue();
@@ -1945,6 +1995,26 @@ async function refresh() {
   state.wash = wash.sort(
     (a, b) => new Date(b.washTime) - new Date(a.washTime) || new Date(b.createdAt) - new Date(a.createdAt),
   );
+  const plateKeyUpdates = [];
+  [['vehicles', state.vehicles], ['wash', state.wash], ['records', state.records], ['inspections', state.inspections]]
+    .forEach(([store, list]) => {
+      const changed = [];
+      list.forEach((item) => {
+        const key = plateKey(item.plate);
+        if (key && item.plateKey !== key) {
+          item.plateKey = key;
+          changed.push(item);
+        }
+      });
+      if (changed.length) plateKeyUpdates.push([store, changed]);
+    });
+  if (plateKeyUpdates.length) {
+    try {
+      await Promise.all(plateKeyUpdates.map(([store, items]) => idb.putMany(store, items)));
+    } catch (error) {
+      console.warn('plateKey migration failed', error);
+    }
+  }
   renderAll();
   renderInspectionsAll();
   renderWash();
@@ -2355,6 +2425,7 @@ function overallStatus(items) {
 
 function setInspEditing(record) {
   const form = $('#inspectionForm');
+  clearPlateThumb(form.inspPlate);
   state.editingInspId = record ? record.id : null;
   $('#inspEditBadge').hidden = !record;
   $('#inspCancelEdit').hidden = !record;
@@ -2738,6 +2809,7 @@ function resetWashForm() {
   stopAllLocationTracking();
   const form = $('#washForm');
   if (!form) return;
+  clearPlateThumb(form.plate);
   form.reset();
   setLocationInputValue(form.washCurrentLocation, '', '');
   if ($('#washOpsCheck')) $('#washOpsCheck').checked = false;
@@ -2758,6 +2830,7 @@ function resetWashForm() {
 function setWashEditing(record) {
   const form = $('#washForm');
   if (!form) return;
+  clearPlateThumb(form.plate);
   if (!record) {
     resetWashForm();
     return;
@@ -3426,7 +3499,7 @@ function vehicleSheet(rows) {
     widths: [6, 20, 18, 18, 14, 12, 26, 24],
     header: ['م', 'رقم الحافلة', 'النوع', 'السائق', 'آخر جولة', 'عدد الجولات', 'ملاحظات', 'الموقع الحالي'],
     rows: [...rows].sort(compareVehicles).map((vehicle, index) => {
-      const stat = stats.get(vehicle.plateKey);
+      const stat = stats.get(plateKey(vehicle.plate));
       return [
         index + 1,
         vehicle.plate,
@@ -3824,12 +3897,12 @@ function buildFleetReport(rows, meta) {
   const sorted = [...rows].sort(compareVehicles);
   const kpis = [
     ['المركبات', `${nf.format(sorted.length)} مركبة`, `${nf.format(new Set(sorted.map((vehicle) => categoryName(vehicle))).size)} نوع`],
-    ['لها جولات', `${nf.format(sorted.filter((vehicle) => stats.get(vehicle.plateKey)).length)}`, 'تم فحصها مرة على الأقل'],
+    ['لها جولات', `${nf.format(sorted.filter((vehicle) => stats.get(plateKey(vehicle.plate))).length)}`, 'تم فحصها مرة على الأقل'],
     ['بها ملاحظات', `${nf.format(sorted.filter((vehicle) => (vehicle.notes || '').trim()).length)}`, 'ملاحظات مسجلة'],
   ];
 
   const body = sorted.map((vehicle, index) => {
-    const stat = stats.get(vehicle.plateKey);
+    const stat = stats.get(plateKey(vehicle.plate));
     return `<tr>
       <td class="num">${index + 1}</td>
       <td class="plate">${esc(vehicle.plate)}</td>
@@ -4605,6 +4678,7 @@ function inspectionNoteText(record) {
 
 function resetVisitState(keepType) {
   stopAllLocationTracking();
+  clearPlateThumb($('#visitPlate'));
   const list = state.settings.categories;
   visit.id = uid();
   visit.step = 1;
@@ -5163,7 +5237,7 @@ function wireVisit() {
 const FLEET_PAGE = 120;
 const MAX_IMPORT_ROWS = 5000;
 
-const normalizeArabic = (value) => String(value ?? '')
+const normalizeArabic = (value) => normalizeDigits(value)
   .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
   .replace(/[أإآ]/g, 'ا')
   .replace(/ى/g, 'ي')
@@ -5482,7 +5556,7 @@ function exportFleet() {
   [...state.vehicles]
     .sort(compareVehicles)
     .forEach((vehicle, index) => {
-      const stat = stats.get(vehicle.plateKey);
+      const stat = stats.get(plateKey(vehicle.plate));
       rows.push([
         index + 1,
         vehicle.plate,
@@ -5521,7 +5595,7 @@ async function updateVehicleLocation(plate, location) {
   const key = plateKey(plate);
   const value = String(location || '').trim();
   if (!key || !value) return;
-  const existing = state.vehicles.find((vehicle) => vehicle.plateKey === key);
+  const existing = state.vehicles.find((vehicle) => plateKey(vehicle.plate) === key);
   if (!existing || existing.currentLocation === value) return;
   const now = new Date().toISOString();
   await idb.put('vehicles', {
@@ -5536,7 +5610,7 @@ async function updateVehicleLocation(plate, location) {
 async function upsertVehicle(plate, type, driver, location = '') {
   const key = plateKey(plate);
   if (!key) return;
-  const existing = state.vehicles.find((vehicle) => vehicle.plateKey === key);
+  const existing = state.vehicles.find((vehicle) => plateKey(vehicle.plate) === key);
   const now = new Date().toISOString();
   const currentLocation = String(location || '').trim();
   if (existing) {
@@ -5613,6 +5687,10 @@ function renderFleet() {
   const body = $('#fleetBody');
   if (!body) return;
   const rows = filteredVehicles();
+  const visibleIds = new Set(rows.map((vehicle) => vehicle.id));
+  for (const id of [...state.fleetSelected]) {
+    if (!visibleIds.has(id)) state.fleetSelected.delete(id);
+  }
   const stats = visitStatsByPlate();
   const today = localDateKey(new Date().toISOString());
   const visitedToday = new Set(
@@ -5628,12 +5706,14 @@ function renderFleet() {
     <div class="fchip"><span>إجمالي المركبات</span><strong>${nf.format(state.vehicles.length)}</strong></div>
     ${[...byType.entries()].map(([type, count]) => `
       <div class="fchip"><span>${esc(categoryOf(type)?.name || 'غير محدد')}</span><strong>${nf.format(count)}</strong></div>`).join('')}
-    <div class="fchip"><span>لم تُزار اليوم</span><strong>${nf.format(rows.filter((vehicle) => !visitedToday.has(vehicle.plateKey)).length)}</strong></div>`;
+    <div class="fchip"><span>لم تُزار اليوم</span><strong>${nf.format(rows.filter((vehicle) => !visitedToday.has(plateKey(vehicle.plate))).length)}</strong></div>`;
 
   const visible = rows.slice(0, state.fleetPage);
   body.innerHTML = visible.map((vehicle, index) => {
-    const stat = stats.get(vehicle.plateKey);
-    return `<tr data-id="${esc(vehicle.id)}">
+    const stat = stats.get(plateKey(vehicle.plate));
+    const selected = state.fleetSelected.has(vehicle.id);
+    return `<tr data-id="${esc(vehicle.id)}"${selected ? ' class="is-selected"' : ''}>
+      <td class="num select-col" data-label="تحديد"><input class="fleet-select" type="checkbox" data-id="${esc(vehicle.id)}" aria-label="تحديد ${esc(vehicle.plate)}"${selected ? ' checked' : ''}></td>
       <td class="num idx hide-sm">${nf.format(index + 1)}</td>
       <td class="plate"><span class="idx-badge">${nf.format(index + 1)}</span>${esc(vehicle.plate)}</td>
       <td>${categoryChip(vehicle)}</td>
@@ -5673,6 +5753,60 @@ function renderFleet() {
   fleetEmpty.hidden = rows.length > 0;
   $('#fleetTable').hidden = rows.length === 0;
   $('#fleetMore').hidden = rows.length <= state.fleetPage;
+  syncFleetSelection();
+}
+
+function syncFleetSelection() {
+  const rows = filteredVehicles();
+  const ids = rows.map((vehicle) => vehicle.id);
+  $$('.fleet-select').forEach((box) => {
+    const checked = state.fleetSelected.has(box.dataset.id);
+    box.checked = checked;
+    box.closest('tr')?.classList.toggle('is-selected', checked);
+  });
+  const all = $('#fleetSelectAll');
+  const allSelected = ids.length > 0 && ids.every((id) => state.fleetSelected.has(id));
+  if (all) {
+    const selected = ids.filter((id) => state.fleetSelected.has(id)).length;
+    all.checked = allSelected;
+    all.indeterminate = selected > 0 && selected < ids.length;
+    all.disabled = ids.length === 0;
+  }
+  const allButton = $('#fleetSelectAllBtn');
+  if (allButton) {
+    allButton.textContent = allSelected ? 'إلغاء تحديد الكل' : 'تحديد الكل';
+    allButton.hidden = ids.length === 0;
+  }
+  const count = state.fleetSelected.size;
+  const label = $('#fleetSelectedCount');
+  if (label) label.textContent = nf.format(count);
+  const button = $('#fleetDeleteSelected');
+  if (button) {
+    button.hidden = count === 0;
+    button.disabled = count === 0;
+  }
+}
+
+async function deleteSelectedVehicles() {
+  if (!can('delete')) {
+    toast('لا تملك صلاحية الحذف');
+    return;
+  }
+  const ids = [...state.fleetSelected];
+  if (!ids.length) return;
+  if (!confirm(`حذف ${nf.format(ids.length)} مركبة من القائمة؟`)) return;
+  try {
+    await idb.delMany('vehicles', ids);
+  } catch (error) {
+    console.error(error);
+    toast('تعذر حذف المركبات — حاول مرة أخرى');
+    return;
+  }
+  ids.forEach((id) => queueSyncDelete(SUPABASE_VEHICLES_TABLE, id));
+  state.fleetSelected.clear();
+  await refresh();
+  scheduleSync();
+  toast(`تم حذف ${nf.format(ids.length)} مركبة`);
 }
 
 function renderFleetDatalists() {
@@ -5694,6 +5828,7 @@ function renderFleetOptions() {
 }
 
 function openVehicleDialog(vehicle) {
+  clearPlateThumb($('#vehPlate'));
   state.editingVehicleId = vehicle ? vehicle.id : null;
   $('#vehicleDialogTitle').textContent = vehicle ? 'تعديل مركبة' : 'إضافة مركبة';
   $('#vehPlate').value = vehicle?.plate || '';
@@ -5767,6 +5902,41 @@ function wireFleet() {
   if (!$('#fleetAdd')) return;
   $('#fleetAdd').addEventListener('click', () => openVehicleDialog(null));
   $('#fleetResetOrder').addEventListener('click', resetFleetOrder);
+  $('#fleetDeleteSelected').addEventListener('click', deleteSelectedVehicles);
+  $('#fleetSelectAllBtn').addEventListener('click', () => {
+    if (!can('delete')) {
+      toast('لا تملك صلاحية الحذف');
+      return;
+    }
+    const ids = filteredVehicles().map((vehicle) => vehicle.id);
+    const allSelected = ids.length > 0 && ids.every((id) => state.fleetSelected.has(id));
+    if (allSelected) state.fleetSelected.clear();
+    else ids.forEach((id) => state.fleetSelected.add(id));
+    syncFleetSelection();
+  });
+  $('#fleetSelectAll').addEventListener('change', (event) => {
+    if (!can('delete')) {
+      event.target.checked = false;
+      toast('لا تملك صلاحية الحذف');
+      return;
+    }
+    const ids = filteredVehicles().map((vehicle) => vehicle.id);
+    if (event.target.checked) ids.forEach((id) => state.fleetSelected.add(id));
+    else state.fleetSelected.clear();
+    syncFleetSelection();
+  });
+  $('#fleetBody').addEventListener('change', (event) => {
+    const box = event.target.closest('.fleet-select');
+    if (!box) return;
+    if (!can('delete')) {
+      box.checked = false;
+      toast('لا تملك صلاحية الحذف');
+      return;
+    }
+    if (box.checked) state.fleetSelected.add(box.dataset.id);
+    else state.fleetSelected.delete(box.dataset.id);
+    syncFleetSelection();
+  });
   $('#fleetMore').addEventListener('click', () => {
     state.fleetPage += 200;
     renderFleet();
@@ -5872,9 +6042,70 @@ function pickVehicle(plate) {
   $('#visitSuggest').hidden = true;
 }
 
+function plateSuggestMatches(input) {
+  const query = normalizeArabic(input?.value);
+  if (!query) return [];
+  return state.vehicles
+    .filter((vehicle) => normalizeArabic(vehicle.plate).includes(query)
+      || normalizeArabic(vehicle.driver).includes(query))
+    .slice(0, 6);
+}
+
+function renderPlateSuggest(inputSelector, boxSelector) {
+  const input = $(inputSelector);
+  const box = $(boxSelector);
+  if (!input || !box) return;
+  const matches = plateSuggestMatches(input);
+  if (!matches.length) {
+    box.hidden = true;
+    box.innerHTML = '';
+    return;
+  }
+  box.innerHTML = matches.map((vehicle) => `
+    <button type="button" data-plate="${esc(vehicle.plate)}">
+      <span class="s-plate">${esc(vehicle.plate)}</span>
+      <span class="s-meta">${esc(categoryName(vehicle))}</span>
+      ${vehicle.driver ? `<span class="s-meta">${esc(vehicle.driver)}</span>` : ''}
+    </button>`).join('');
+  box.hidden = false;
+}
+
+function wirePlateSuggest(inputSelector, boxSelector) {
+  const input = $(inputSelector);
+  const box = $(boxSelector);
+  if (!input || !box) return;
+  const render = () => renderPlateSuggest(inputSelector, boxSelector);
+  input.addEventListener('input', render);
+  input.addEventListener('change', render);
+  input.addEventListener('focus', render);
+  input.addEventListener('blur', () => {
+    setTimeout(() => {
+      if (document.activeElement !== input) box.hidden = true;
+    }, 180);
+  });
+  const pick = (event) => {
+    const button = event.target.closest('button[data-plate]');
+    if (!button) return;
+    event.preventDefault();
+    input.value = button.dataset.plate;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    box.hidden = true;
+  };
+  box.addEventListener('pointerdown', pick);
+  box.addEventListener('click', pick);
+}
+
+function wirePlateSuggestions() {
+  wirePlateSuggest('#plate', '#dieselSuggest');
+  wirePlateSuggest('#inspPlate', '#inspSuggest');
+  wirePlateSuggest('#washPlate', '#washSuggest');
+  wirePlateSuggest('#vehPlate', '#vehSuggest');
+}
+
 function autofillVisitVehicle() {
   const key = plateKey($('#visitPlate').value);
-  const vehicle = key ? state.vehicles.find((item) => item.plateKey === key) : null;
+  const vehicle = key ? state.vehicles.find((item) => plateKey(item.plate) === key) : null;
   if (!vehicle) return;
   if (!$('#visitDriver').value.trim() && vehicle.driver) $('#visitDriver').value = vehicle.driver;
   renderVisitTypeChips();
@@ -5898,12 +6129,14 @@ function wireVisitVehicles() {
       if (box) box.hidden = true;
     }, 120);
   });
-  $('#visitSuggest').addEventListener('mousedown', (event) => {
+  const pickVisit = (event) => {
     const button = event.target.closest('button[data-plate]');
     if (!button) return;
     event.preventDefault();
     pickVehicle(button.dataset.plate);
-  });
+  };
+  $('#visitSuggest').addEventListener('pointerdown', pickVisit);
+  $('#visitSuggest').addEventListener('click', pickVisit);
 }
 
 
@@ -6764,11 +6997,13 @@ async function init() {
   resetVisitState();
   wireVisit();
   wireVisitVehicles();
+  wirePlateSuggestions();
   wireFleet();
   wireLocation();
   enhanceLocationInputs();
   wireWash();
   wirePlateScan();
+  wirePlateDrops();
   wireExpiryTones();
   startWashClock();
   dieselPhotos = new PhotoPicker({
