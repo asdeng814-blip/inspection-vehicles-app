@@ -82,30 +82,6 @@ svg{width:100%;height:100%;display:block}
 .btn.sm{padding:6px 10px;font-size:12.5px;border-radius:9px}
 .btn.lg{padding:12px 22px;font-size:15px;border-radius:12px}
 .btn[disabled]{opacity:.5;cursor:not-allowed;transform:none}
-.btn.install{
-  color:#fff;border-color:transparent;font-weight:700;
-  background:linear-gradient(180deg,#0f766e,#0b5f57);
-  box-shadow:0 8px 18px -12px rgba(15,118,110,.9);
-}
-.btn.install:hover{background:linear-gradient(180deg,#118a7f,#0c6b62)}
-.btn.install[hidden]{display:none}
-.settings-install{
-  display:flex;align-items:center;justify-content:space-between;gap:14px;
-  margin-top:16px;padding-top:14px;border-top:1px dashed var(--line);
-}
-.settings-install>div{flex:1 1 auto;min-width:0}
-.settings-install strong{font-size:14px}
-.settings-install p{margin:2px 0 0;font-size:12px;line-height:1.6}
-.settings-install .btn.install{flex:0 0 auto}
-@media (max-width:520px){
-  .settings-install{flex-direction:column;align-items:stretch}
-  .settings-install .btn.install{width:100%;justify-content:center}
-}
-.install-state{
-  display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;
-  background:#dcfae6;color:#067647;font-size:12px;font-weight:700;
-}
-.install-state[hidden]{display:none}
 
 /* ---------- layout ---------- */
 .wrap{

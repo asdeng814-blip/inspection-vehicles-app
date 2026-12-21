@@ -9725,10 +9725,8 @@ function isStandalone() {
 }
 
 function setInstallVisible(visible) {
-  const installed = isStandalone();
-  $$('#btnInstall, #btnInstallApp').forEach((button) => { button.hidden = !visible || installed; });
-  const badge = $('#installState');
-  if (badge) badge.hidden = !installed;
+  const button = $('#btnInstallApp');
+  if (button) button.hidden = !visible || isStandalone();
 }
 
 function setupPwa() {
@@ -9743,11 +9741,6 @@ function setupPwa() {
   window.addEventListener('appinstalled', () => {
     promptEvent = null;
     setInstallVisible(false);
-    const badge = $('#installState');
-    if (badge) {
-      badge.textContent = 'تم تثبيت التطبيق على هذا الجهاز';
-      badge.hidden = false;
-    }
     toast('تم تثبيت التطبيق على جهازك');
   });
 
@@ -9764,7 +9757,7 @@ function setupPwa() {
       ? 'من زر المشاركة ⤴ اختر «إضافة إلى الشاشة الرئيسية»'
       : 'من قائمة المتصفح ⋮ اختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية»');
   };
-  $$('#btnInstall, #btnInstallApp').forEach((button) => button.addEventListener('click', runInstall));
+  $('#btnInstallApp')?.addEventListener('click', runInstall);
 
   setInstallVisible(true);
   window.matchMedia('(display-mode: standalone)').addEventListener('change', (event) => {
