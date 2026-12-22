@@ -1610,7 +1610,7 @@ body.drawer-open{overflow:hidden}
 }
 .part-photos .del:hover{background:#fee2e2}
 .part-photo-actions{width:100%;flex:0 0 auto;min-width:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.part-file{display:none}
+.part-file,.part-gallery-file{display:none}
 .part-photo-count{font-size:11.5px}
 
 /* تغيير رقم مدير النظام */

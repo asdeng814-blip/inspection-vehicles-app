@@ -2483,10 +2483,12 @@ function buildPartsGrid() {
         <input class="part-note" type="text" maxlength="120" placeholder="ملاحظة على ${item.label}…" value="${esc(inspectionDraft.notes[item.key] || '')}" aria-label="ملاحظة ${item.label}">
         <div class="part-photos">${thumbs}</div>
         <div class="part-photo-actions">
-          <button class="btn ghost sm part-add" type="button"${photos.length >= MAX_INSPECTION_PHOTOS ? ' disabled' : ''}>إضافة صور</button>
+          <button class="btn ghost sm part-add" type="button"${photos.length >= MAX_INSPECTION_PHOTOS ? ' disabled' : ''}>التقاط صورة</button>
+          <button class="btn ghost sm part-gallery" type="button"${photos.length >= MAX_INSPECTION_PHOTOS ? ' disabled' : ''}>من المعرض</button>
           <span class="muted part-photo-count">${photos.length} من ${MAX_INSPECTION_PHOTOS} صور</span>
         </div>
-        <input class="part-file" type="file" accept="image/*" capture="environment" multiple hidden>
+        <input class="part-file" type="file" accept="image/*" capture="environment" hidden>
+        <input class="part-gallery-file" type="file" accept="image/*" multiple hidden>
       ` : ''}
     </div>`;
   }).join('');
@@ -4427,6 +4429,12 @@ function wireWash() {
 function wireEvents() {
   const form = $('#entryForm');
 
+  document.addEventListener('click', (event) => {
+    if (event.target.closest('input[type="file"], .part-add, .part-gallery, .vpart-add, .plate-scan-btn, #washCamera, #inspCamera')) {
+      markSessionHandoff();
+    }
+  }, true);
+
   form.addEventListener('submit', saveRecord);
   $('#plate').addEventListener('input', renderTypeChips);
   $('#inspPlate').addEventListener('input', renderInspTypeChips);
@@ -4622,7 +4630,7 @@ function wireEvents() {
     const part = event.target.closest('.part');
     if (!part) return;
     const key = part.dataset.key;
-    if (event.target.classList.contains('part-file')) {
+    if (event.target.matches('.part-file, .part-gallery-file')) {
       const files = Array.from(event.target.files || []);
       event.target.value = '';
       await addInspectionPartPhotos(key, files);
@@ -4652,6 +4660,10 @@ function wireEvents() {
     const key = part.dataset.key;
     if (event.target.closest('.part-add')) {
       part.querySelector('.part-file')?.click();
+      return;
+    }
+    if (event.target.closest('.part-gallery')) {
+      part.querySelector('.part-gallery-file')?.click();
       return;
     }
     const remove = event.target.closest('.part-photos .del');
@@ -7324,6 +7336,8 @@ const USERS_KEY = 'diesel.users.v1';
 const LOCK_KEY = 'diesel.locked.v1';
 const SESSION_KEY = 'diesel.session.v1';
 const ADMIN_SESSION_KEY = 'diesel.admin.v1';
+const SESSION_HANDOFF_KEY = 'diesel.session.handoff.v1';
+const SESSION_HANDOFF_TTL = 10 * 60 * 1000;
 
 const PERMS = {
   add: { label: 'إضافة', group: 'data', hint: 'تسجيل الجولات وسجلات الديزل' },
@@ -7788,6 +7802,47 @@ const removeSessionValue = (key) => {
     /* تجاهل */
   }
 };
+
+function clearSessionHandoff() {
+  try {
+    localStorage.removeItem(SESSION_HANDOFF_KEY);
+  } catch {
+    /* تجاهل */
+  }
+}
+
+function markSessionHandoff() {
+  const user = currentUser();
+  if (!user?.active) return;
+  try {
+    localStorage.setItem(SESSION_HANDOFF_KEY, JSON.stringify({
+      id: user.id,
+      at: Date.now(),
+    }));
+  } catch {
+    /* تجاهل */
+  }
+}
+
+function restoreSessionHandoff() {
+  if (sessionValue(SESSION_KEY) || sessionValue(LOCK_KEY)) return null;
+  try {
+    const raw = localStorage.getItem(SESSION_HANDOFF_KEY);
+    if (!raw) return null;
+    localStorage.removeItem(SESSION_HANDOFF_KEY);
+    const data = JSON.parse(raw);
+    if (!data?.id || Date.now() - Number(data.at || 0) > SESSION_HANDOFF_TTL) return null;
+    const user = usersState.users.find((item) => item.id === data.id && item.active);
+    if (!user) return null;
+    usersState.currentId = user.id;
+    setSessionValue(SESSION_KEY, user.id);
+    if (isAdminRecord(user)) setSessionValue(ADMIN_SESSION_KEY, '1');
+    return user;
+  } catch {
+    return null;
+  }
+}
+
 const adminSessionOn = () => sessionValue(ADMIN_SESSION_KEY) === '1';
 
 function isAdminRecord(user) {
@@ -8374,6 +8429,7 @@ async function verifyUserPin(user, pin) {
 
 async function startSession(user, options = {}) {
   resetAppLanguage();
+  clearSessionHandoff();
   const admin = isAdminRecord(user);
   usersState.currentId = user.id;
   saveUsers();
@@ -9356,6 +9412,7 @@ function completeUnlock(request) {
 
 function logout() {
   const user = currentUser();
+  clearSessionHandoff();
   stopAllLocationTracking();
   closeDrawer();
   removeSessionValue(SESSION_KEY);
@@ -9371,6 +9428,7 @@ function logout() {
 
 function lockApp() {
   const user = currentUser();
+  clearSessionHandoff();
   stopAllLocationTracking();
   if (!user) {
     openGate('login');
@@ -9388,6 +9446,13 @@ function lockApp() {
 
 function restoreLock() {
   if (document.body.classList.contains('public-mode')) return;
+  const handoffUser = restoreSessionHandoff();
+  if (handoffUser) {
+    sync.gatePending = false;
+    saveUsers();
+    applyPermissions();
+    return;
+  }
   const admin = ensureAdminUser();
   if (!admin.pinHash && !sync.session) {
     removeSessionValue(SESSION_KEY);
