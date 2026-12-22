@@ -45,6 +45,7 @@ const state = {
   wash: [],
   fleetPage: 120,
   fleetSelected: new Set(),
+  fleetFocus: null,
   editingVehicleId: null,
   settings: {
     categories: DEFAULT_CATEGORIES.map((category) => ({ ...category })),
@@ -2207,6 +2208,7 @@ function applyFilters() {
 
 function clearFilters() {
   state.filters = { q: '', type: '', status: '', item: '', itemStatus: '', from: '', to: '' };
+  state.fleetFocus = null;
   ['#gSearch', '#gType', '#gStatus', '#gItem', '#gItemStatus', '#gFrom', '#gTo'].forEach((selector) => {
     const el = $(selector);
     if (el) el.value = '';
@@ -5778,7 +5780,14 @@ async function resetFleetOrder() {
   toast('تم إرجاع الترتيب الأبجدي');
 }
 
-function filteredVehicles() {
+function fleetVisitedToday() {
+  const today = localDateKey(new Date().toISOString());
+  return new Set(
+    state.inspections.filter((record) => localDateKey(record.date) === today).map((record) => plateKey(record.plate)),
+  );
+}
+
+function fleetBaseVehicles() {
   const query = normalizeArabic(state.filters.q);
   return [...state.vehicles].sort(compareVehicles).filter((vehicle) => {
     if (state.filters.type && vehicle.type !== state.filters.type) return false;
@@ -5787,30 +5796,50 @@ function filteredVehicles() {
   });
 }
 
+function filteredVehicles() {
+  const rows = fleetBaseVehicles();
+  const focus = state.fleetFocus;
+  if (focus?.kind === 'type') return rows.filter((vehicle) => (vehicle.type || '') === focus.type);
+  if (focus?.kind === 'unvisited') {
+    const visitedToday = fleetVisitedToday();
+    return rows.filter((vehicle) => !visitedToday.has(plateKey(vehicle.plate)));
+  }
+  return rows;
+}
+
 function renderFleet() {
   const body = $('#fleetBody');
   if (!body) return;
   const rows = filteredVehicles();
+  const baseRows = fleetBaseVehicles();
   const visibleIds = new Set(rows.map((vehicle) => vehicle.id));
   for (const id of [...state.fleetSelected]) {
     if (!visibleIds.has(id)) state.fleetSelected.delete(id);
   }
   const stats = visitStatsByPlate();
-  const today = localDateKey(new Date().toISOString());
-  const visitedToday = new Set(
-    state.inspections.filter((record) => localDateKey(record.date) === today).map((record) => plateKey(record.plate)),
-  );
+  const visitedToday = fleetVisitedToday();
   const byType = new Map();
-  rows.forEach((vehicle) => byType.set(vehicle.type, (byType.get(vehicle.type) || 0) + 1));
+  baseRows.forEach((vehicle) => {
+    const type = vehicle.type || '';
+    byType.set(type, (byType.get(type) || 0) + 1);
+  });
+  const focus = state.fleetFocus;
+  const activeType = focus?.kind === 'type' ? focus.type : null;
 
   $('#fleetCount').textContent = state.vehicles.length
     ? `${nf.format(rows.length)} من ${nf.format(state.vehicles.length)} مركبة`
     : '';
   $('#fleetKpis').innerHTML = `
-    <div class="fchip"><span>إجمالي المركبات</span><strong>${nf.format(state.vehicles.length)}</strong></div>
+    <button class="fchip${focus ? '' : ' is-active'}" type="button" data-fleet-focus="all" aria-pressed="${focus ? 'false' : 'true'}" title="عرض كل المركبات">
+      <span>إجمالي المركبات</span><strong>${nf.format(state.vehicles.length)}</strong>
+    </button>
     ${[...byType.entries()].map(([type, count]) => `
-      <div class="fchip"><span>${esc(categoryOf(type)?.name || 'غير محدد')}</span><strong>${nf.format(count)}</strong></div>`).join('')}
-    <div class="fchip"><span>لم تُزار اليوم</span><strong>${nf.format(rows.filter((vehicle) => !visitedToday.has(plateKey(vehicle.plate))).length)}</strong></div>`;
+      <button class="fchip${activeType === type ? ' is-active' : ''}" type="button" data-fleet-focus="type" data-type="${esc(type)}" aria-pressed="${activeType === type ? 'true' : 'false'}" title="عرض مركبات ${esc(categoryOf(type)?.name || 'غير محدد')}">
+        <span>${esc(categoryOf(type)?.name || 'غير محدد')}</span><strong>${nf.format(count)}</strong>
+      </button>`).join('')}
+    <button class="fchip${focus?.kind === 'unvisited' ? ' is-active' : ''}" type="button" data-fleet-focus="unvisited" aria-pressed="${focus?.kind === 'unvisited' ? 'true' : 'false'}" title="عرض المركبات التي لم تُزر اليوم">
+      <span>لم تُزار اليوم</span><strong>${nf.format(baseRows.filter((vehicle) => !visitedToday.has(plateKey(vehicle.plate))).length)}</strong>
+    </button>`;
 
   const visible = rows.slice(0, state.fleetPage);
   body.innerHTML = visible.map((vehicle, index) => {
@@ -6005,6 +6034,21 @@ function wireFleet() {
   if (!$('#fleetAdd')) return;
   $('#fleetAdd').addEventListener('click', () => openVehicleDialog(null));
   $('#fleetResetOrder').addEventListener('click', resetFleetOrder);
+  $('#fleetKpis').addEventListener('click', (event) => {
+    const card = event.target.closest('[data-fleet-focus]');
+    if (!card) return;
+    const kind = card.dataset.fleetFocus;
+    if (kind === 'all') state.fleetFocus = null;
+    else if (kind === 'unvisited') state.fleetFocus = state.fleetFocus?.kind === 'unvisited' ? null : { kind: 'unvisited' };
+    else if (kind === 'type') {
+      const type = card.dataset.type || '';
+      state.fleetFocus = state.fleetFocus?.kind === 'type' && state.fleetFocus.type === type ? null : { kind: 'type', type };
+    }
+    state.fleetPage = FLEET_PAGE;
+    renderFleet();
+    const table = $('#fleetTable');
+    if (table && !table.hidden) table.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
   $('#fleetDeleteSelected').addEventListener('click', deleteSelectedVehicles);
   $('#fleetSelectAllBtn').addEventListener('click', () => {
     if (!can('delete')) {
