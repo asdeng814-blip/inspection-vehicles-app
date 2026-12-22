@@ -1397,7 +1397,7 @@ body[data-can-import="0"] .import-steps{display:none}
 .lock-link.admin:hover{background:#eef2f6}
 .lock-link.admin svg{width:16px;height:16px;color:#0f766e}
 .lock-actions{display:flex;justify-content:center;gap:8px;width:100%}
-#lockUnlock{width:100%;flex:1 1 auto;min-height:44px;color:#fff}
+#lockUnlock{width:100%;flex:1 1 auto;min-height:44px;color:#fff;font-weight:700}
 html[dir="rtl"] #lockPin{text-align:right}
 .lock-actions .btn{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:8px}
 .lock-actions .btn svg{width:17px;height:17px;flex:0 0 auto}
