@@ -1076,6 +1076,30 @@
   </form>
 </dialog>
 
+
+<dialog id="iosInstallDialog" class="modal install-dialog" aria-labelledby="iosInstallTitle">
+  <div class="install-dialog-body">
+    <div class="install-dialog-head">
+      <h2 id="iosInstallTitle">تثبيت التطبيق على iPhone</h2>
+      <button class="icon-btn" type="button" id="iosInstallClose" aria-label="إغلاق نافذة التثبيت">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <p class="muted">متصفح Safari لا يسمح للتطبيق بفتح نافذة تثبيت تلقائية. أضفه يدويًا من زر المشاركة:</p>
+    <ol class="install-steps">
+      <li><span class="install-step-num">1</span><span>افتح التطبيق في متصفح <strong>Safari</strong>.</span></li>
+      <li><span class="install-step-num">2</span><span>اضغط زر المشاركة <span class="ios-share-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m8 7 4-4 4 4"/><path d="M5 11v8h14v-8"/></svg></span> في شريط Safari.</span></li>
+      <li><span class="install-step-num">3</span><span>مرّر القائمة واختر <strong>«إضافة إلى الشاشة الرئيسية»</strong>.</span></li>
+      <li><span class="install-step-num">4</span><span>اضغط <strong>«إضافة»</strong> — ستظهر أيقونة التطبيق على الشاشة.</span></li>
+    </ol>
+    <p class="install-browser-note" id="iosInstallBrowserNote" hidden>أنت تستخدم متصفحًا غير Safari. انسخ رابط التطبيق وافتحه في Safari أولًا، ثم أضفه إلى الشاشة الرئيسية.</p>
+    <div class="modal-actions">
+      <button class="btn ghost" type="button" id="iosInstallCopy">نسخ رابط التطبيق</button>
+      <button class="btn primary" type="button" id="iosInstallDone">تم</button>
+    </div>
+  </div>
+</dialog>
+
 <dialog id="usersDialog" class="modal">
   <form method="dialog" id="usersForm">
     <h2>المستخدمون والصلاحيات</h2>
