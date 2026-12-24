@@ -7313,15 +7313,16 @@ async function createNewUser(event) {
   }
   const name = $('#newUserName')?.value.trim() || '';
   const role = $('#newUserRole')?.value || '';
-  const phone = normalizePhone($('#newUserPhone')?.value || '');
+  const phoneInput = $('#newUserPhone')?.value.trim() || '';
+  const phone = normalizePhone(phoneInput);
   const pin = $('#newUserPin')?.value.trim() || '';
   if (name.length < 2) {
     toast('اكتب اسمًا من حرفين على الأقل');
     $('#newUserName')?.focus();
     return;
   }
-  if (!phoneValid(phone)) {
-    toast('أدخل رقم هاتف دوليًا صحيحًا مثل +966501234567 — مطلوب للدخول');
+  if (phoneInput && !phoneValid(phone)) {
+    toast('رقم الهاتف غير صحيح — اكتبه دوليًا مثل +966501234567 أو اتركه فارغًا');
     $('#newUserPhone')?.focus();
     return;
   }
@@ -8219,10 +8220,10 @@ function renderUserList() {
       </div>` : ''}
       <div class="user-phone-row">
         <label class="user-phone-field">
-          <span>${lockedAdmin ? 'هاتف مدير النظام' : 'هاتف المستخدم'}</span>
+          <span>${lockedAdmin ? 'هاتف مدير النظام' : 'هاتف المستخدم (اختياري)'}</span>
           <input class="user-phone" type="tel" maxlength="20" dir="ltr" inputmode="tel" value="${esc(user.phone || '')}" placeholder="+966501234567" aria-label="${lockedAdmin ? 'رقم هاتف مدير النظام' : 'رقم هاتف المستخدم'} لـ${esc(user.name)}">
         </label>
-        <small class="user-phone-hint">${lockedAdmin ? 'يُطلب آخر 3 أرقام منه عند فتح حساب المدير.' : 'مطلوب للدخول — يُطلب آخر 3 أرقام منه، ويُستخدم لاستعادة كلمة المرور.'}</small>
+        <small class="user-phone-hint">${lockedAdmin ? 'يُطلب آخر 3 أرقام منه عند فتح حساب المدير.' : 'اختياري — يُستخدم لاستعادة كلمة المرور فقط، ولا يُطلب عند الدخول.'}</small>
       </div>
       <div class="user-card-mid">
         <select class="user-role" aria-label="دور ${esc(user.name)}"${lockedAdmin ? ' disabled' : ''}>
@@ -8544,17 +8545,6 @@ async function finishAdminAuth(admin) {
   await startSession(admin);
 }
 
-async function finishUserAuth(user) {
-  if (!phoneTail(user)) {
-    openGate('login', {
-      message: 'تعذر الدخول — لم يُسجَّل رقم هاتف لهذا الحساب. اطلب من مدير النظام تسجيله في الصلاحيات.',
-    });
-    return;
-  }
-  if (openPhoneGate(user, `أدخل آخر 3 أرقام من رقم هاتف ${user.name}`)) return;
-  await startSession(user);
-}
-
 async function verifyUserPin(user, pin) {
   if (!user) return false;
   if (isAdminRecord(user)) return verifyAdminPin(pin);
@@ -8589,8 +8579,7 @@ async function switchUser(id, options = {}) {
   const user = usersState.users.find((item) => item.id === id);
   if (!user || !user.active) return;
   if (isAdminRecord(user) && !options.adminVerified && !adminSessionOn()) return;
-  if (isAdminRecord(user)) await startSession(user, options);
-  else await finishUserAuth(user);
+  await startSession(user, options);
 }
 
 /* ---------------- الدخول بالبصمة (WebAuthn) ---------------- */
@@ -9401,7 +9390,7 @@ async function loginNormalUser(username, pin) {
       usersState.users.push(remote);
     }
     saveUsers();
-    await finishUserAuth(remote);
+    await startSession(remote);
     rememberLoginName(username);
     return;
   }
@@ -9414,7 +9403,7 @@ async function loginNormalUser(username, pin) {
     gateError(cloudError ? lt('errCloud') : lt('errInvalid'));
     return;
   }
-  await finishUserAuth(local);
+  await startSession(local);
   rememberLoginName(username);
 }
 
@@ -9496,7 +9485,7 @@ async function submitPin() {
         return;
       }
       if (isAdminRecord(request.user)) await finishAdminAuth(request.user);
-      else await finishUserAuth(request.user);
+      else await startSession(request.user);
       return;
     }
     const username = $('#lockUsername')?.value.trim() || '';
@@ -9562,7 +9551,7 @@ async function submitPin() {
     await finishAdminAuth(request.user);
     return;
   }
-  await finishUserAuth(request.user);
+  await startSession(request.user);
 }
 
 function cancelLock() {
@@ -9975,7 +9964,7 @@ function wireUsers() {
     }
     $('#userDialog')?.close();
     if (user.pinHash) {
-      askPin(user, 'switch', () => (isAdminRecord(user) ? finishAdminAuth(user) : finishUserAuth(user)));
+      askPin(user, 'switch', () => (isAdminRecord(user) ? finishAdminAuth(user) : startSession(user)));
       return;
     }
     switchUser(user.id);
