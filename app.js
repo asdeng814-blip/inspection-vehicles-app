@@ -7533,8 +7533,8 @@ const USER_PIN_LENGTH = 6;
 const USER_PIN_RE = /^[\p{L}\p{N}]{6}$/u;
 
 const ADMIN_USER_ID = 'u-owner';
-/* الرقم السري الإداري ثابت ومدمج في التطبيق: لا يُخزَّن هنا، فقط بصمة
-   sha256(salt + ':' + pin). يبقى قابلاً للدخول من أي جهاز. */
+/* البصمة الافتراضية لمدير النظام تبقى مدمجة كخطة بديلة. بعد تغيير الرقم
+   يُخزَّن الرقم المخصص مشفّرًا في سجل u-owner المحلي. */
 const ADMIN_PIN_SALT = '3e09f4aeb3208d3f13bca118';
 const ADMIN_PIN_HASH = 'f007fa5114fea59ccb52bab11b66823c47b3bed54502663ee07668e8ddd4fed3';
 const ADMIN_PIN_MIN = 12;
@@ -7900,14 +7900,18 @@ function adminHasPin() {
 }
 
 function adminUserRecord(raw = {}) {
+  const customPin = raw.pinCustom === true
+    && /^[0-9a-f]{64}$/i.test(String(raw.pinHash || ''))
+    && /^[0-9a-f]{16,}$/i.test(String(raw.pinSalt || ''));
   const user = {
     id: ADMIN_USER_ID,
     name: String(raw.name || 'مدير النظام').slice(0, 30),
     role: 'admin',
     phone: normalizePhone(raw.phone),
-    pinHash: ADMIN_PIN_HASH,
-    pinSalt: ADMIN_PIN_SALT,
-    pinCustom: false,
+    pinHash: customPin ? String(raw.pinHash) : ADMIN_PIN_HASH,
+    pinSalt: customPin ? String(raw.pinSalt) : ADMIN_PIN_SALT,
+    pinCustom: customPin,
+    pinUpdatedAt: customPin ? String(raw.pinUpdatedAt || '') : '',
     active: true,
     perms: rolePerms('admin'),
   };
@@ -8198,8 +8202,8 @@ function renderUserList() {
       </div>
       ${lockedAdmin ? `
       <div class="admin-pin-row">
-        <button class="btn ghost sm" type="button" data-act="admin-pin" disabled>الرقم السري مدمج</button>
-        <small>الرقم السري لمدير النظام ثابت ومدمج ولا يمكن تغييره.</small>
+        <button class="btn ghost sm" type="button" data-act="admin-pin">تغيير الرقم السري</button>
+        <small>${user.pinCustom ? 'رقم مخصص محفوظ محليًا، ويفتحه آخر 3 أرقام من هاتف المدير.' : 'الرقم الافتراضي المدمج — يمكنك تعيين رقم جديد وربطه بالهاتف.'}</small>
       </div>
       <div class="admin-totp-row">
         <button class="btn ghost sm" type="button" data-act="admin-totp">${user.totp?.secret ? 'إدارة المصادقة الثنائية' : 'تفعيل المصادقة الثنائية'}</button>
@@ -8209,10 +8213,10 @@ function renderUserList() {
       </div>` : ''}
       <div class="user-phone-row">
         <label class="user-phone-field">
-          <span>هاتف الاستعادة (اختياري)</span>
-          <input class="user-phone" type="tel" maxlength="20" dir="ltr" inputmode="tel" value="${esc(user.phone || '')}" placeholder="+966501234567" aria-label="هاتف استعادة كلمة المرور لـ${esc(user.name)}">
+          <span>${lockedAdmin ? 'هاتف مدير النظام' : 'هاتف الاستعادة (اختياري)'}</span>
+          <input class="user-phone" type="tel" maxlength="20" dir="ltr" inputmode="tel" value="${esc(user.phone || '')}" placeholder="+966501234567" aria-label="${lockedAdmin ? 'رقم هاتف مدير النظام' : 'هاتف استعادة كلمة المرور'} لـ${esc(user.name)}">
         </label>
-        <small class="user-phone-hint">يُستخدم لاستعادة كلمة المرور برمز SMS.</small>
+        <small class="user-phone-hint">${lockedAdmin ? 'يُطلب آخر 3 أرقام منه عند فتح حساب المدير.' : 'يُستخدم لاستعادة كلمة المرور برمز SMS.'}</small>
       </div>
       <div class="user-card-mid">
         <select class="user-role" aria-label="دور ${esc(user.name)}"${lockedAdmin ? ' disabled' : ''}>
@@ -8237,7 +8241,7 @@ function renderUserList() {
           <label class="user-pin-field">
             <span>الرقم السري</span>
             <span class="pin-box">
-              <input class="user-pin" type="password" maxlength="${lockedAdmin ? PIN_MAX : USER_PIN_LENGTH}" autocomplete="new-password" value="" placeholder="${lockedAdmin ? (user.pinCustom ? 'رقم إداري مخصص' : 'رقم إداري مدمج') : user.pinHash ? '•••• محفوظ' : '6 أحرف أو أرقام'}" aria-label="${lockedAdmin ? 'الرقم السري الإداري' : 'الرقم السري (6 أحرف أو أرقام)'}"${lockedAdmin ? ' disabled' : ''}>
+              <input class="user-pin" type="password" maxlength="${lockedAdmin ? PIN_MAX : USER_PIN_LENGTH}" autocomplete="new-password" value="" placeholder="${lockedAdmin ? '•••• محفوظ' : user.pinHash ? '•••• محفوظ' : '6 أحرف أو أرقام'}" aria-label="${lockedAdmin ? 'الرقم السري الإداري' : 'الرقم السري (6 أحرف أو أرقام)'}"${lockedAdmin ? ' disabled' : ''}>
               <button class="pin-eye" type="button" data-act="pin-eye" aria-label="إظهار الرقم السري المكتوب" aria-pressed="false"${lockedAdmin ? ' disabled' : ''}>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/><path class="eye-slash" d="M4 20 20 4"/></svg>
               </button>
@@ -8246,7 +8250,7 @@ function renderUserList() {
               </button>` : ''}
             </span>
           </label>
-          <small class="user-pin-hint">${lockedAdmin ? 'الرقم السري لمدير النظام مدمج وثابت في التطبيق' : 'اكتب 6 أحرف أو أرقام فقط ثم اضغط Enter'}</small>
+          <small class="user-pin-hint">${lockedAdmin ? 'استخدم زر «تغيير الرقم السري» بالأعلى' : 'اكتب 6 أحرف أو أرقام فقط ثم اضغط Enter'}</small>
         </div>
         ${groups}
         <div class="user-extra">
@@ -8287,7 +8291,21 @@ function openAdminPinDialog() {
     toast('تغيير رقم مدير النظام متاح لمدير النظام فقط');
     return;
   }
-  toast('الرقم السري لمدير النظام مدمج في التطبيق ولا يمكن تغييره');
+  const admin = ensureAdminUser();
+  const dialog = $('#adminPinDialog');
+  if (!dialog) return;
+  $('#adminCurrentPin').value = '';
+  $('#adminNewPin').value = '';
+  $('#adminNewPin2').value = '';
+  const phone = $('#adminPhone');
+  if (phone) phone.value = admin.phone || '';
+  const error = $('#adminPinError');
+  if (error) {
+    error.hidden = true;
+    error.textContent = '';
+  }
+  if (!dialog.open) dialog.showModal();
+  setTimeout(() => $('#adminCurrentPin')?.focus(), 80);
 }
 
 function closeAdminPinDialog() {
@@ -8455,13 +8473,62 @@ async function saveAdminPin(event) {
     toast('تغيير رقم مدير النظام متاح لمدير النظام فقط');
     return;
   }
-  toast('الرقم السري لمدير النظام مدمج في التطبيق ولا يمكن تغييره');
+  const admin = ensureAdminUser();
+  const current = $('#adminCurrentPin')?.value.trim() || '';
+  const next = $('#adminNewPin')?.value.trim() || '';
+  const confirm = $('#adminNewPin2')?.value.trim() || '';
+  if (!(await verifyAdminPin(current))) {
+    adminPinError('الرقم السري الحالي غير صحيح', $('#adminCurrentPin'));
+    return;
+  }
+  const issue = adminPinIssue(next, confirm);
+  if (issue) {
+    adminPinError(issue.message, issue.field === 'confirm' ? $('#adminNewPin2') : $('#adminNewPin'));
+    return;
+  }
+  const phone = normalizePhone($('#adminPhone')?.value || '');
+  if (!phoneValid(phone)) {
+    adminPinError('سجّل رقم هاتف صالح لمدير النظام — يُستخدم للتحقق عند الفتح', $('#adminPhone'));
+    return;
+  }
+  admin.phone = phone;
+  admin.pinSalt = randomSalt();
+  admin.pinHash = await hashPin(next, admin.pinSalt);
+  admin.pinCustom = true;
+  admin.pinUpdatedAt = new Date().toISOString();
+  saveUsers();
+  renderUserList();
+  closeAdminPinDialog();
+  toast('تم تغيير رقم مدير النظام — ستحتاج آخر 3 أرقام من هاتفه عند الفتح');
 }
 
 async function verifyAdminPin(pin) {
   const value = String(pin || '').trim();
   if (!value) return false;
+  const admin = ensureAdminUser();
+  if (admin.pinCustom) return (await hashPin(value, admin.pinSalt)) === admin.pinHash;
   return (await hashPin(value, ADMIN_PIN_SALT)) === ADMIN_PIN_HASH;
+}
+
+function adminPhoneTail(admin) {
+  const digits = String(admin?.phone || '').replace(/\D/g, '');
+  return digits.length >= 3 ? digits.slice(-3) : '';
+}
+
+function openAdminPhoneGate(admin, message = '') {
+  const tail = adminPhoneTail(admin);
+  if (!tail) return false;
+  openGate('phone', {
+    user: admin,
+    message: message || 'أدخل آخر 3 أرقام من رقم هاتف مدير النظام',
+    onCancel: () => openGate('login'),
+  });
+  return true;
+}
+
+async function finishAdminAuth(admin) {
+  if (openAdminPhoneGate(admin)) return;
+  await startSession(admin);
 }
 
 async function verifyUserPin(user, pin) {
@@ -8711,7 +8778,8 @@ async function unlockWithBio() {
     if (request.mode === 'bio') completeUnlock(request);
     else if (isAdminRecord(user) && user.totp?.secret) {
       openGate('totp', { user, message: 'أدخل رمز المصادقة لإكمال الدخول' });
-    } else await startSession(user);
+    } else if (isAdminRecord(user)) await finishAdminAuth(user);
+    else await startSession(user);
   } catch (error) {
     toast(error && error.name === 'NotAllowedError'
       ? 'لم يتم التحقق من البصمة — يمكنك استخدام الرقم السري'
@@ -9087,14 +9155,16 @@ function renderLockScreen() {
   const isAdmin = mode === 'admin';
   const isSetup = mode === 'setup';
   const isTotp = mode === 'totp';
+  const isPhone = mode === 'phone';
   const recovery = isTotp && Boolean(request.recovery);
-  const needsPin = isLogin || Boolean(user) || isAdmin || isSetup || isTotp;
+  const needsPin = isLogin || Boolean(user) || isAdmin || isSetup || isTotp || isPhone;
 
   const titles = {
     login: lt('titleLogin'),
     admin: lt('titleAdmin'),
     setup: lt('titleSetup'),
     totp: recovery ? lt('titleRecovery') : lt('titleTotp'),
+    phone: 'تأكيد رقم الهاتف',
     lock: 'الشاشة مقفلة',
     switch: 'تأكيد المستخدم',
     bio: lt('titleBio'),
@@ -9104,6 +9174,7 @@ function renderLockScreen() {
     admin: lt('labelAdmin'),
     setup: lt('labelSetup'),
     totp: recovery ? lt('labelRecovery') : lt('labelTotp'),
+    phone: 'آخر 3 أرقام من رقم الهاتف',
   };
 
   const title = $('#lockTitle');
@@ -9156,14 +9227,16 @@ function renderLockScreen() {
   if (pin) {
     pin.hidden = !needsPin;
     pin.value = '';
-    pin.type = isTotp ? 'text' : 'password';
-    pin.maxLength = isTotp ? 12 : 40;
-    pin.inputMode = isTotp && !recovery ? 'numeric' : 'text';
-    pin.autocomplete = isTotp ? 'one-time-code' : isSetup ? 'new-password' : 'off';
-    pin.placeholder = isTotp
-      ? (recovery ? lt('passwordRecovery') : lt('passwordTotp'))
-      : isSetup ? lt('passwordSetup') : lt('passwordField');
-    pin.setAttribute('aria-label', isTotp ? lt('passwordTotp') : lt('passwordField'));
+    pin.type = isTotp || isPhone ? 'text' : 'password';
+    pin.maxLength = isPhone ? 3 : isTotp ? 12 : 40;
+    pin.inputMode = (isTotp && !recovery) || isPhone ? 'numeric' : 'text';
+    pin.autocomplete = isTotp || isPhone ? 'one-time-code' : isSetup ? 'new-password' : 'off';
+    pin.placeholder = isPhone
+      ? '•••'
+      : isTotp
+        ? (recovery ? lt('passwordRecovery') : lt('passwordTotp'))
+        : isSetup ? lt('passwordSetup') : lt('passwordField');
+    pin.setAttribute('aria-label', isPhone ? 'آخر 3 أرقام من رقم الهاتف' : isTotp ? lt('passwordTotp') : lt('passwordField'));
     const wrap = pin.closest('.lock-pass');
     if (wrap) wrap.hidden = !needsPin;
   }
@@ -9180,12 +9253,14 @@ function renderLockScreen() {
 
   const hint = $('#lockHint');
   if (hint) {
-    hint.hidden = !(isSetup || isTotp);
-    hint.textContent = isSetup
-      ? lt('hintSetup')
-      : isTotp
-        ? (recovery ? lt('hintRecovery') : lt('hintTotp'))
-        : lt('hintLogin');
+    hint.hidden = !(isSetup || isTotp || isPhone);
+    hint.textContent = isPhone
+      ? 'أدخل آخر 3 أرقام من رقم الهاتف المسجل لمدير النظام.'
+      : isSetup
+        ? lt('hintSetup')
+        : isTotp
+          ? (recovery ? lt('hintRecovery') : lt('hintTotp'))
+          : lt('hintLogin');
   }
 
   const recoveryButton = $('#lockTotpRecovery');
@@ -9201,7 +9276,7 @@ function renderLockScreen() {
   if (unlock) {
     unlock.hidden = !needsPin;
     const unlockText = $('#lockUnlockText');
-    if (unlockText) unlockText.textContent = isSetup ? lt('save') : isTotp ? lt('verify') : lt('login');
+    if (unlockText) unlockText.textContent = isPhone ? 'تأكيد' : isSetup ? lt('save') : isTotp ? lt('verify') : lt('login');
     const arrow = $('#lockUnlockArrow');
     if (arrow) arrow.hidden = !(isLogin || isAdmin);
   }
@@ -9210,10 +9285,10 @@ function renderLockScreen() {
   if (switchButton) switchButton.hidden = mode !== 'lock';
 
   const cancel = $('#lockCancel');
-  if (cancel) cancel.hidden = !(mode === 'switch' || mode === 'bio');
+  if (cancel) cancel.hidden = !(mode === 'switch' || mode === 'bio' || isPhone);
 
   const back = $('#lockBack');
-  if (back) back.hidden = !(isAdmin || isTotp || (isLogin && Boolean(user)));
+  if (back) back.hidden = !(isAdmin || isTotp || isPhone || (isLogin && Boolean(user)));
 
   const syncButton = $('#lockSync');
   if (syncButton) syncButton.hidden = !(isLogin && !user && !adminHasPin() && !sync.session);
@@ -9315,6 +9390,26 @@ async function submitPin() {
   const field = $('#lockPin');
   const value = field ? field.value.trim() : '';
 
+  if (request.mode === 'phone') {
+    const admin = request.user;
+    const expected = adminPhoneTail(admin);
+    if (!expected) {
+      await startSession(admin);
+      return;
+    }
+    if (value.replace(/\D/g, '') !== expected) {
+      request.phoneAttempts = (request.phoneAttempts || 0) + 1;
+      if (request.phoneAttempts >= 3) {
+        openGate('login', { message: 'محاولات تحقق كثيرة — أعد إدخال رقم المدير' });
+        return;
+      }
+      gateError(`الأرقام الثلاثة لا تطابق رقم هاتف مدير النظام — بقيت ${3 - request.phoneAttempts} محاولات`);
+      return;
+    }
+    await startSession(admin);
+    return;
+  }
+
   if (request.mode === 'totp') {
     const admin = request.user;
     if (!admin?.totp?.secret) {
@@ -9326,7 +9421,7 @@ async function submitPin() {
         gateError('رمز الاسترداد غير صحيح');
         return;
       }
-      await startSession(admin);
+      await finishAdminAuth(admin);
       toast('تم الدخول برمز الاسترداد — أنشئ رموز استرداد جديدة');
       return;
     }
@@ -9334,7 +9429,7 @@ async function submitPin() {
       gateError('رمز المصادقة غير صحيح — تحقق من الوقت وحاول مجددًا');
       return;
     }
-    await startSession(admin);
+    await finishAdminAuth(admin);
     return;
   }
 
@@ -9394,7 +9489,7 @@ async function submitPin() {
         openGate('totp', { user: admin, message: 'أدخل رمز المصادقة لإكمال الدخول' });
         return;
       }
-      await startSession(admin);
+      await finishAdminAuth(admin);
       return;
     }
     await loginNormalUser(username, value);
@@ -9411,7 +9506,7 @@ async function submitPin() {
       openGate('totp', { user: admin, message: 'أدخل رمز المصادقة لإكمال الدخول' });
       return;
     }
-    await startSession(admin);
+    await finishAdminAuth(admin);
     return;
   }
 
@@ -9426,6 +9521,10 @@ async function submitPin() {
   }
   if (isAdminRecord(request.user) && request.user.totp?.secret) {
     openGate('totp', { user: request.user, message: 'أدخل رمز المصادقة لإكمال الدخول' });
+    return;
+  }
+  if (isAdminRecord(request.user)) {
+    await finishAdminAuth(request.user);
     return;
   }
   await startSession(request.user);
@@ -10021,7 +10120,7 @@ function wireUsers() {
     if (event.target.classList.contains('user-pin')) {
       if (isAdminRecord(user)) {
         event.target.value = '';
-        toast('الرقم السري لمدير النظام مدمج في التطبيق ولا يمكن تغييره من هنا');
+        toast('غيّر رقم مدير النظام من زر «تغيير الرقم السري» في بطاقته');
         return;
       }
       const value = event.target.value.trim();

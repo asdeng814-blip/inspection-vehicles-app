@@ -1219,10 +1219,15 @@
 <dialog id="adminPinDialog" class="modal" aria-labelledby="adminPinTitle">
   <form id="adminPinForm" novalidate>
     <h2 id="adminPinTitle">تغيير الرقم السري لمدير النظام</h2>
-    <p class="muted">أدخل الرقم السري الحالي، ثم اختر رقمًا جديدًا. يبقى الدخول بالبصمة متاحًا بعد التغيير.</p>
+    <p class="muted">أدخل الرقم السري الحالي، ثم اختر رقمًا جديدًا. يُستخدم رقم الهاتف للتحقق عند الفتح بآخر 3 أرقام.</p>
     <div class="field">
       <label for="adminCurrentPin">الرقم السري الحالي <span class="req">*</span></label>
       <input id="adminCurrentPin" type="password" maxlength="40" autocomplete="current-password" placeholder="الرقم السري الحالي" required>
+    </div>
+    <div class="field">
+      <label for="adminPhone">رقم هاتف مدير النظام <span class="req">*</span></label>
+      <input id="adminPhone" type="tel" maxlength="20" dir="ltr" inputmode="tel" autocomplete="tel" placeholder="+966501234567" required>
+      <small class="muted">يُسجَّل في صلاحيات المستخدم ويُطلب آخر 3 أرقام منه عند فتح حساب المدير.</small>
     </div>
     <div class="field">
       <label for="adminNewPin">الرقم السري الجديد <span class="req">*</span></label>
