@@ -9128,7 +9128,12 @@ function applyLoginLanguage() {
 
 function rememberedLoginName() {
   try {
-    return localStorage.getItem(REMEMBER_LOGIN_KEY) || '';
+    const saved = localStorage.getItem(REMEMBER_LOGIN_KEY) || '';
+    if (saved && isAdminLoginName(saved)) {
+      localStorage.removeItem(REMEMBER_LOGIN_KEY);
+      return '';
+    }
+    return saved;
   } catch {
     return '';
   }
@@ -9136,6 +9141,10 @@ function rememberedLoginName() {
 
 function rememberLoginName(name) {
   try {
+    if (isAdminLoginName(name)) {
+      localStorage.removeItem(REMEMBER_LOGIN_KEY);
+      return;
+    }
     if ($('#lockRemember')?.checked && name) localStorage.setItem(REMEMBER_LOGIN_KEY, name);
     else localStorage.removeItem(REMEMBER_LOGIN_KEY);
   } catch {
