@@ -8124,7 +8124,9 @@ function renderUserPick(locked = false) {
   const host = $('#userPick');
   if (!host) return;
   host.dataset.locked = locked ? '1' : '0';
-  host.innerHTML = usersState.users.filter((user) => user.active).map((user) => {
+  const adminView = isAdminUser();
+  const listed = usersState.users.filter((user) => user.active && (adminView || (!isAdminRecord(user) && user.role !== 'admin')));
+  host.innerHTML = listed.map((user) => {
     const blocked = locked && !user.pinHash;
     return `
     <button class="user-option${user.id === usersState.currentId ? ' on' : ''}" type="button" data-user="${esc(user.id)}"${blocked ? ' disabled' : ''}>
