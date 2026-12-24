@@ -10254,6 +10254,29 @@ function isStandalone() {
   return window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 }
 
+function isIpadDevice() {
+  return /ipad/i.test(navigator.userAgent)
+    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+
+function isIosDevice() {
+  return /iphone|ipad|ipod/i.test(navigator.userAgent) || isIpadDevice();
+}
+
+function isIosNonSafari() {
+  return /crios|fxios|edgios|opios/i.test(navigator.userAgent);
+}
+
+function openIosInstallDialog() {
+  const dialog = $('#iosInstallDialog');
+  if (!dialog) return;
+  const title = $('#iosInstallTitle');
+  if (title) title.textContent = `تثبيت التطبيق على ${isIpadDevice() ? 'iPad' : 'iPhone'}`;
+  const note = $('#iosInstallBrowserNote');
+  if (note) note.hidden = !isIosNonSafari();
+  if (!dialog.open) dialog.showModal();
+}
+
 function setInstallVisible(visible) {
   const standalone = isStandalone();
   const button = $('#btnInstall');
@@ -10285,12 +10308,23 @@ function setupPwa() {
       promptEvent = null;
       return;
     }
-    const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
-    toast(ios
-      ? 'من زر المشاركة ⤴ اختر «إضافة إلى الشاشة الرئيسية»'
-      : 'من قائمة المتصفح ⋮ اختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية»');
+    if (isIosDevice()) {
+      openIosInstallDialog();
+      return;
+    }
+    toast('من قائمة المتصفح ⋮ اختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية»');
   };
   $('#btnInstall')?.addEventListener('click', runInstall);
+  const iosDialog = $('#iosInstallDialog');
+  $('#iosInstallClose')?.addEventListener('click', () => iosDialog?.close());
+  $('#iosInstallDone')?.addEventListener('click', () => iosDialog?.close());
+  $('#iosInstallCopy')?.addEventListener('click', async () => {
+    const copied = await copyPlainText(location.href);
+    toast(copied ? 'تم نسخ رابط التطبيق' : 'تعذر نسخ الرابط');
+  });
+  iosDialog?.addEventListener('click', (event) => {
+    if (event.target === iosDialog) iosDialog.close();
+  });
 
   setInstallVisible(true);
   window.matchMedia('(display-mode: standalone)').addEventListener('change', (event) => {
