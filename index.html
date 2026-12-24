@@ -1313,7 +1313,7 @@
 <dialog id="newUserDialog" class="modal" aria-labelledby="newUserTitle">
   <form id="newUserForm">
     <h2 id="newUserTitle">إضافة مستخدم جديد</h2>
-    <p class="muted">أنشئ حسابًا جديدًا برقم سري محفوظ. الحساب بلا رقم سري لا يظهر في شاشة الدخول.</p>
+    <p class="muted">أنشئ حسابًا جديدًا برقم سري وهاتف. الدخول يتطلب الرقم السري ثم آخر 3 أرقام من الهاتف.</p>
     <div class="field">
       <label for="newUserName">الاسم</label>
       <input id="newUserName" type="text" maxlength="30" autocomplete="off" required>
@@ -1321,6 +1321,11 @@
     <div class="field">
       <label for="newUserRole">الدور</label>
       <select id="newUserRole"></select>
+    </div>
+    <div class="field">
+      <label for="newUserPhone">رقم الهاتف <span class="req">*</span></label>
+      <input id="newUserPhone" type="tel" maxlength="20" dir="ltr" inputmode="tel" autocomplete="tel" placeholder="+966501234567" required>
+      <small class="muted">مطلوب للدخول — ستُطلب آخر 3 أرقام منه بعد الرقم السري.</small>
     </div>
     <div class="field">
       <label for="newUserPin">الرقم السري (6 أحرف أو أرقام فقط)</label>

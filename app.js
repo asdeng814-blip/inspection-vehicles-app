@@ -7313,10 +7313,16 @@ async function createNewUser(event) {
   }
   const name = $('#newUserName')?.value.trim() || '';
   const role = $('#newUserRole')?.value || '';
+  const phone = normalizePhone($('#newUserPhone')?.value || '');
   const pin = $('#newUserPin')?.value.trim() || '';
   if (name.length < 2) {
     toast('اكتب اسمًا من حرفين على الأقل');
     $('#newUserName')?.focus();
+    return;
+  }
+  if (!phoneValid(phone)) {
+    toast('أدخل رقم هاتف دوليًا صحيحًا مثل +966501234567 — مطلوب للدخول');
+    $('#newUserPhone')?.focus();
     return;
   }
   if (usersState.users.some((user) => normalizeArabic(user.name) === normalizeArabic(name))) {
@@ -7334,7 +7340,7 @@ async function createNewUser(event) {
     $('#newUserPin')?.focus();
     return;
   }
-  const user = normalizeUser({ id: uid(), name, role });
+  const user = normalizeUser({ id: uid(), name, role, phone });
   user.perms = rolePerms(role);
   user.pinSalt = randomSalt();
   user.pinHash = await hashPin(pin, user.pinSalt);
@@ -8213,10 +8219,10 @@ function renderUserList() {
       </div>` : ''}
       <div class="user-phone-row">
         <label class="user-phone-field">
-          <span>${lockedAdmin ? 'هاتف مدير النظام' : 'هاتف الاستعادة (اختياري)'}</span>
-          <input class="user-phone" type="tel" maxlength="20" dir="ltr" inputmode="tel" value="${esc(user.phone || '')}" placeholder="+966501234567" aria-label="${lockedAdmin ? 'رقم هاتف مدير النظام' : 'هاتف استعادة كلمة المرور'} لـ${esc(user.name)}">
+          <span>${lockedAdmin ? 'هاتف مدير النظام' : 'هاتف المستخدم'}</span>
+          <input class="user-phone" type="tel" maxlength="20" dir="ltr" inputmode="tel" value="${esc(user.phone || '')}" placeholder="+966501234567" aria-label="${lockedAdmin ? 'رقم هاتف مدير النظام' : 'رقم هاتف المستخدم'} لـ${esc(user.name)}">
         </label>
-        <small class="user-phone-hint">${lockedAdmin ? 'يُطلب آخر 3 أرقام منه عند فتح حساب المدير.' : 'يُستخدم لاستعادة كلمة المرور برمز SMS.'}</small>
+        <small class="user-phone-hint">${lockedAdmin ? 'يُطلب آخر 3 أرقام منه عند فتح حساب المدير.' : 'مطلوب للدخول — يُطلب آخر 3 أرقام منه، ويُستخدم لاستعادة كلمة المرور.'}</small>
       </div>
       <div class="user-card-mid">
         <select class="user-role" aria-label="دور ${esc(user.name)}"${lockedAdmin ? ' disabled' : ''}>
@@ -8510,25 +8516,43 @@ async function verifyAdminPin(pin) {
   return (await hashPin(value, ADMIN_PIN_SALT)) === ADMIN_PIN_HASH;
 }
 
-function adminPhoneTail(admin) {
-  const digits = String(admin?.phone || '').replace(/\D/g, '');
+function phoneTail(user) {
+  const digits = String(user?.phone || '').replace(/\D/g, '');
   return digits.length >= 3 ? digits.slice(-3) : '';
 }
 
-function openAdminPhoneGate(admin, message = '') {
-  const tail = adminPhoneTail(admin);
-  if (!tail) return false;
+function openPhoneGate(user, message = '', onCancel = null) {
+  if (!phoneTail(user)) return false;
   openGate('phone', {
-    user: admin,
-    message: message || 'أدخل آخر 3 أرقام من رقم هاتف مدير النظام',
-    onCancel: () => openGate('login'),
+    user,
+    message: message || `أدخل آخر 3 أرقام من رقم هاتف ${user.name}`,
+    onCancel: onCancel || (() => openGate('login')),
   });
   return true;
+}
+
+function adminPhoneTail(admin) {
+  return phoneTail(admin);
+}
+
+function openAdminPhoneGate(admin, message = '') {
+  return openPhoneGate(admin, message || 'أدخل آخر 3 أرقام من رقم هاتف مدير النظام');
 }
 
 async function finishAdminAuth(admin) {
   if (openAdminPhoneGate(admin)) return;
   await startSession(admin);
+}
+
+async function finishUserAuth(user) {
+  if (!phoneTail(user)) {
+    openGate('login', {
+      message: 'تعذر الدخول — لم يُسجَّل رقم هاتف لهذا الحساب. اطلب من مدير النظام تسجيله في الصلاحيات.',
+    });
+    return;
+  }
+  if (openPhoneGate(user, `أدخل آخر 3 أرقام من رقم هاتف ${user.name}`)) return;
+  await startSession(user);
 }
 
 async function verifyUserPin(user, pin) {
@@ -8565,7 +8589,8 @@ async function switchUser(id, options = {}) {
   const user = usersState.users.find((item) => item.id === id);
   if (!user || !user.active) return;
   if (isAdminRecord(user) && !options.adminVerified && !adminSessionOn()) return;
-  await startSession(user, options);
+  if (isAdminRecord(user)) await startSession(user, options);
+  else await finishUserAuth(user);
 }
 
 /* ---------------- الدخول بالبصمة (WebAuthn) ---------------- */
@@ -9255,7 +9280,7 @@ function renderLockScreen() {
   if (hint) {
     hint.hidden = !(isSetup || isTotp || isPhone);
     hint.textContent = isPhone
-      ? 'أدخل آخر 3 أرقام من رقم الهاتف المسجل لمدير النظام.'
+      ? 'أدخل آخر 3 أرقام من رقم الهاتف المسجل لهذا الحساب.'
       : isSetup
         ? lt('hintSetup')
         : isTotp
@@ -9367,7 +9392,7 @@ async function loginNormalUser(username, pin) {
       usersState.users.push(remote);
     }
     saveUsers();
-    await startSession(remote);
+    await finishUserAuth(remote);
     rememberLoginName(username);
     return;
   }
@@ -9380,7 +9405,7 @@ async function loginNormalUser(username, pin) {
     gateError(cloudError ? lt('errCloud') : lt('errInvalid'));
     return;
   }
-  await startSession(local);
+  await finishUserAuth(local);
   rememberLoginName(username);
 }
 
@@ -9391,22 +9416,22 @@ async function submitPin() {
   const value = field ? field.value.trim() : '';
 
   if (request.mode === 'phone') {
-    const admin = request.user;
-    const expected = adminPhoneTail(admin);
+    const user = request.user;
+    const expected = phoneTail(user);
     if (!expected) {
-      await startSession(admin);
+      await startSession(user);
       return;
     }
     if (value.replace(/\D/g, '') !== expected) {
       request.phoneAttempts = (request.phoneAttempts || 0) + 1;
       if (request.phoneAttempts >= 3) {
-        openGate('login', { message: 'محاولات تحقق كثيرة — أعد إدخال رقم المدير' });
+        openGate('login', { message: 'محاولات تحقق كثيرة — أعد تسجيل الدخول' });
         return;
       }
-      gateError(`الأرقام الثلاثة لا تطابق رقم هاتف مدير النظام — بقيت ${3 - request.phoneAttempts} محاولات`);
+      gateError(`الأرقام الثلاثة لا تطابق رقم هاتف ${user.name} — بقيت ${3 - request.phoneAttempts} محاولات`);
       return;
     }
-    await startSession(admin);
+    await startSession(user);
     return;
   }
 
@@ -9461,7 +9486,8 @@ async function submitPin() {
         gateError('الرقم السري غير صحيح');
         return;
       }
-      await startSession(request.user);
+      if (isAdminRecord(request.user)) await finishAdminAuth(request.user);
+      else await finishUserAuth(request.user);
       return;
     }
     const username = $('#lockUsername')?.value.trim() || '';
@@ -9527,7 +9553,7 @@ async function submitPin() {
     await finishAdminAuth(request.user);
     return;
   }
-  await startSession(request.user);
+  await finishUserAuth(request.user);
 }
 
 function cancelLock() {
@@ -9940,7 +9966,7 @@ function wireUsers() {
     }
     $('#userDialog')?.close();
     if (user.pinHash) {
-      askPin(user, 'switch', () => startSession(user));
+      askPin(user, 'switch', () => (isAdminRecord(user) ? finishAdminAuth(user) : finishUserAuth(user)));
       return;
     }
     switchUser(user.id);
