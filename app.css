@@ -1418,6 +1418,11 @@ html[dir="rtl"] #lockPin{text-align:right}
 .lock-card .lock-eye:hover{background:#fdf8e7;color:#7a5a00}
 .lock-card .btn.bio{background:#fdf8e7;border-color:#d9bd6a;color:#6b4f00}
 .lock-card .btn.bio:hover{background:#f7edc8;border-color:#c9a94a}
+.lock-card .btn.wa{width:100%;margin-top:10px;display:flex;align-items:center;justify-content:center;gap:8px;background:#25D366;border-color:#1EBE5A;color:#052e16;font-weight:700;text-decoration:none}
+.lock-card .btn.wa:hover{background:#20BD5A;border-color:#18A94F}
+.lock-card .btn.wa:active{background:#1BAF53}
+.lock-card .btn.wa[hidden]{display:none}
+.btn.wa svg{width:19px;height:19px}
 .lock-bio,.btn.bio{width:100%;margin-top:10px;display:flex;align-items:center;justify-content:center;gap:8px;background:#eef7f5;border:1px solid #b9e0d8;color:#0c6b62;font-weight:700}
 #lockBio{width:100%;margin-inline:0;min-height:44px;border-radius:12px}
 .btn.bio[hidden]{display:none}
