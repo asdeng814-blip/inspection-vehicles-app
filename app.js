@@ -8517,32 +8517,41 @@ async function verifyAdminPin(pin) {
   return (await hashPin(value, ADMIN_PIN_SALT)) === ADMIN_PIN_HASH;
 }
 
-function phoneTail(user) {
-  const digits = String(user?.phone || '').replace(/\D/g, '');
-  return digits.length >= 3 ? digits.slice(-3) : '';
+const ADMIN_OTP_TTL = 10 * 60 * 1000;
+
+function adminTempCode() {
+  const bytes = new Uint32Array(1);
+  crypto.getRandomValues(bytes);
+  return String(100000 + (bytes[0] % 900000));
 }
 
-function openPhoneGate(user, message = '', onCancel = null) {
-  if (!phoneTail(user)) return false;
-  openGate('phone', {
-    user,
-    message: message || `أدخل آخر 3 أرقام من رقم هاتف ${user.name}`,
-    onCancel: onCancel || (() => openGate('login')),
+function adminWhatsAppHref(phone, code) {
+  const digits = normalizePhone(phone).replace(/\D/g, '');
+  const message = `رمز تحقق دخول مدير النظام في تطبيق فحص المركبات: ${code}\nصالح لمدة 10 دقائق. لا تشاركه مع أحد.`;
+  return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
+}
+
+async function finishAdminAuth(admin, options = {}) {
+  const phone = normalizePhone(admin.phone || '');
+  if (!phoneValid(phone)) {
+    if (options.totpVerified) {
+      await startSession(admin);
+      toast('تم الدخول باستخدام رمز المصادقة لعدم وجود هاتف مسجل');
+      return;
+    }
+    openGate('phoneMissing', {
+      user: admin,
+      message: 'رقم هاتف مدير النظام مطلوب لإكمال التحقق',
+    });
+    return;
+  }
+  openGate('otp', {
+    user: admin,
+    phone,
+    code: adminTempCode(),
+    codeExpiresAt: Date.now() + ADMIN_OTP_TTL,
+    message: 'خطوة تحقق إضافية لحساب مدير النظام',
   });
-  return true;
-}
-
-function adminPhoneTail(admin) {
-  return phoneTail(admin);
-}
-
-function openAdminPhoneGate(admin, message = '') {
-  return openPhoneGate(admin, message || 'أدخل آخر 3 أرقام من رقم هاتف مدير النظام');
-}
-
-async function finishAdminAuth(admin) {
-  if (openAdminPhoneGate(admin)) return;
-  await startSession(admin);
 }
 
 async function verifyUserPin(user, pin) {
@@ -8815,7 +8824,11 @@ function openGate(mode, options = {}) {
   lockRequest = {
     mode,
     user: options.user || null,
+    phone: options.phone || '',
+    code: options.code || '',
+    codeExpiresAt: options.codeExpiresAt || 0,
     recovery: Boolean(options.recovery),
+    emergency: Boolean(options.emergency),
     onSuccess: options.onSuccess || null,
     onCancel: options.onCancel || null,
   };
@@ -9178,16 +9191,18 @@ function renderLockScreen() {
   const isAdmin = mode === 'admin';
   const isSetup = mode === 'setup';
   const isTotp = mode === 'totp';
-  const isPhone = mode === 'phone';
+  const isOtp = mode === 'otp';
+  const isPhoneMissing = mode === 'phoneMissing';
   const recovery = isTotp && Boolean(request.recovery);
-  const needsPin = isLogin || Boolean(user) || isAdmin || isSetup || isTotp || isPhone;
+  const needsPin = isLogin || (Boolean(user) && !isPhoneMissing) || isAdmin || isSetup || isTotp || isOtp;
 
   const titles = {
     login: lt('titleLogin'),
     admin: lt('titleAdmin'),
     setup: lt('titleSetup'),
     totp: recovery ? lt('titleRecovery') : lt('titleTotp'),
-    phone: 'تأكيد رقم الهاتف',
+    otp: 'تأكيد الدخول عبر واتساب',
+    phoneMissing: 'رقم الهاتف مطلوب',
     lock: 'الشاشة مقفلة',
     switch: 'تأكيد المستخدم',
     bio: lt('titleBio'),
@@ -9197,7 +9212,8 @@ function renderLockScreen() {
     admin: lt('labelAdmin'),
     setup: lt('labelSetup'),
     totp: recovery ? lt('labelRecovery') : lt('labelTotp'),
-    phone: 'آخر 3 أرقام من رقم الهاتف',
+    otp: 'رمز واتساب',
+    phoneMissing: 'لا يمكن الدخول بدون هاتف مدير النظام',
   };
 
   const title = $('#lockTitle');
@@ -9250,16 +9266,16 @@ function renderLockScreen() {
   if (pin) {
     pin.hidden = !needsPin;
     pin.value = '';
-    pin.type = isTotp || isPhone ? 'text' : 'password';
-    pin.maxLength = isPhone ? 3 : isTotp ? 12 : 40;
-    pin.inputMode = (isTotp && !recovery) || isPhone ? 'numeric' : 'text';
-    pin.autocomplete = isTotp || isPhone ? 'one-time-code' : isSetup ? 'new-password' : 'off';
-    pin.placeholder = isPhone
-      ? '•••'
+    pin.type = isTotp || isOtp ? 'text' : 'password';
+    pin.maxLength = isOtp ? 6 : isTotp ? 12 : 40;
+    pin.inputMode = (isTotp && !recovery) || isOtp ? 'numeric' : 'text';
+    pin.autocomplete = isTotp || isOtp ? 'one-time-code' : isSetup ? 'new-password' : 'off';
+    pin.placeholder = isOtp
+      ? '••••••'
       : isTotp
         ? (recovery ? lt('passwordRecovery') : lt('passwordTotp'))
         : isSetup ? lt('passwordSetup') : lt('passwordField');
-    pin.setAttribute('aria-label', isPhone ? 'آخر 3 أرقام من رقم الهاتف' : isTotp ? lt('passwordTotp') : lt('passwordField'));
+    pin.setAttribute('aria-label', isOtp ? 'رمز التحقق المرسل عبر واتساب' : isTotp ? lt('passwordTotp') : lt('passwordField'));
     const wrap = pin.closest('.lock-pass');
     if (wrap) wrap.hidden = !needsPin;
   }
@@ -9275,19 +9291,38 @@ function renderLockScreen() {
   syncLockPasswordEyes();
 
   const hint = $('#lockHint');
-  if (hint) {
-    hint.hidden = !(isSetup || isTotp || isPhone);
-    hint.textContent = isPhone
-      ? 'أدخل آخر 3 أرقام من رقم الهاتف المسجل لهذا الحساب.'
-      : isSetup
-        ? lt('hintSetup')
-        : isTotp
-          ? (recovery ? lt('hintRecovery') : lt('hintTotp'))
-          : lt('hintLogin');
+  if (hint && isPhoneMissing) {
+    hint.hidden = false;
+    hint.textContent = 'سجّل رقم هاتف صالحاً لمدير النظام من بطاقة المدير على جهاز مفعّل، ثم أعد تسجيل الدخول.';
+  } else if (hint && isOtp) {
+    const expired = request.codeExpiresAt && Date.now() > request.codeExpiresAt;
+    hint.hidden = false;
+    hint.textContent = expired
+      ? 'انتهت صلاحية الرمز — أعد تسجيل الدخول لتوليد رمز جديد.'
+      : `تم توليد رمز مؤقت. أرسله عبر واتساب إلى ${maskPhone(request.phone)} ثم أدخل الرمز الذي وصلك.`;
+  } else if (hint) {
+    hint.hidden = !(isSetup || isTotp);
+    hint.textContent = isSetup
+      ? lt('hintSetup')
+      : isTotp
+        ? (recovery ? lt('hintRecovery') : lt('hintTotp'))
+        : lt('hintLogin');
   }
 
   const recoveryButton = $('#lockTotpRecovery');
   if (recoveryButton) recoveryButton.hidden = !(isTotp && !recovery);
+  const otpResend = $('#lockOtpResend');
+  if (otpResend) otpResend.hidden = !isOtp;
+  const emergencyTotp = $('#lockEmergencyTotp');
+  if (emergencyTotp) emergencyTotp.hidden = !(isPhoneMissing && request.user?.totp?.secret);
+  const emergencyRecovery = $('#lockEmergencyRecovery');
+  if (emergencyRecovery) emergencyRecovery.hidden = !(isPhoneMissing && request.user?.totp?.recovery?.length);
+  const waSend = $('#lockWhatsAppSend');
+  if (waSend) {
+    const expired = isOtp && request.codeExpiresAt && Date.now() > request.codeExpiresAt;
+    waSend.hidden = !(isOtp && request.code && !expired);
+    if (isOtp && request.code) waSend.href = adminWhatsAppHref(request.phone, request.code);
+  }
 
   const error = $('#lockError');
   if (error) {
@@ -9299,7 +9334,7 @@ function renderLockScreen() {
   if (unlock) {
     unlock.hidden = !needsPin;
     const unlockText = $('#lockUnlockText');
-    if (unlockText) unlockText.textContent = isPhone ? 'تأكيد' : isSetup ? lt('save') : isTotp ? lt('verify') : lt('login');
+    if (unlockText) unlockText.textContent = isOtp ? 'تحقق' : isSetup ? lt('save') : isTotp ? lt('verify') : lt('login');
     const arrow = $('#lockUnlockArrow');
     if (arrow) arrow.hidden = !(isLogin || isAdmin);
   }
@@ -9308,10 +9343,10 @@ function renderLockScreen() {
   if (switchButton) switchButton.hidden = mode !== 'lock';
 
   const cancel = $('#lockCancel');
-  if (cancel) cancel.hidden = !(mode === 'switch' || mode === 'bio' || isPhone);
+  if (cancel) cancel.hidden = !(mode === 'switch' || mode === 'bio' || isOtp || isPhoneMissing);
 
   const back = $('#lockBack');
-  if (back) back.hidden = !(isAdmin || isTotp || isPhone || (isLogin && Boolean(user)));
+  if (back) back.hidden = !(isAdmin || isTotp || isOtp || isPhoneMissing || (isLogin && Boolean(user)));
 
   const syncButton = $('#lockSync');
   if (syncButton) syncButton.hidden = !(isLogin && !user && !adminHasPin() && !sync.session);
@@ -9413,23 +9448,29 @@ async function submitPin() {
   const field = $('#lockPin');
   const value = field ? field.value.trim() : '';
 
-  if (request.mode === 'phone') {
-    const user = request.user;
-    const expected = phoneTail(user);
-    if (!expected) {
-      await startSession(user);
+  if (request.mode === 'otp') {
+    if (!request.user || !request.code || !request.phone) {
+      openGate('login', { message: 'انتهت جلسة التحقق — أعد تسجيل الدخول' });
       return;
     }
-    if (value.replace(/\D/g, '') !== expected) {
-      request.phoneAttempts = (request.phoneAttempts || 0) + 1;
-      if (request.phoneAttempts >= 3) {
+    if (request.codeExpiresAt && Date.now() > request.codeExpiresAt) {
+      gateError('انتهت صلاحية الرمز — أعد تسجيل الدخول لتوليد رمز جديد');
+      return;
+    }
+    if (!/^\d{6}$/.test(value)) {
+      gateError('أدخل الرمز المكوّن من 6 أرقام');
+      return;
+    }
+    if (value !== request.code) {
+      request.otpAttempts = (request.otpAttempts || 0) + 1;
+      if (request.otpAttempts >= 5) {
         openGate('login', { message: 'محاولات تحقق كثيرة — أعد تسجيل الدخول' });
         return;
       }
-      gateError(`الأرقام الثلاثة لا تطابق رقم هاتف ${user.name} — بقيت ${3 - request.phoneAttempts} محاولات`);
+      gateError(`رمز التحقق غير صحيح — بقيت ${5 - request.otpAttempts} محاولات`);
       return;
     }
-    await startSession(user);
+    await startSession(request.user);
     return;
   }
 
@@ -9444,15 +9485,23 @@ async function submitPin() {
         gateError('رمز الاسترداد غير صحيح');
         return;
       }
-      await finishAdminAuth(admin);
-      toast('تم الدخول برمز الاسترداد — أنشئ رموز استرداد جديدة');
+      if (request.emergency) {
+        await startSession(admin);
+        toast('تم الدخول برمز الاسترداد — أنشئ رموز استرداد جديدة');
+        return;
+      }
+      await finishAdminAuth(admin, { totpVerified: true });
       return;
     }
     if (!(await verifyTotp(admin.totp.secret, value))) {
       gateError('رمز المصادقة غير صحيح — تحقق من الوقت وحاول مجددًا');
       return;
     }
-    await finishAdminAuth(admin);
+    if (request.emergency) {
+      await startSession(admin);
+      return;
+    }
+    await finishAdminAuth(admin, { totpVerified: true });
     return;
   }
 
@@ -10078,8 +10127,37 @@ function wireUsers() {
     openGate('totp', {
       user: request.user,
       recovery: true,
+      emergency: Boolean(request.emergency),
       message: 'أدخل أحد رموز الاسترداد المحفوظة',
     });
+  });
+  $('#lockEmergencyTotp')?.addEventListener('click', () => {
+    const request = lockRequest;
+    if (request?.mode !== 'phoneMissing' || !request.user?.totp?.secret) return;
+    openGate('totp', {
+      user: request.user,
+      emergency: true,
+      message: 'أدخل رمز المصادقة للدخول بدون هاتف',
+    });
+  });
+  $('#lockEmergencyRecovery')?.addEventListener('click', () => {
+    const request = lockRequest;
+    if (request?.mode !== 'phoneMissing' || !request.user?.totp?.secret) return;
+    openGate('totp', {
+      user: request.user,
+      recovery: true,
+      emergency: true,
+      message: 'أدخل أحد رموز الاسترداد للدخول بدون هاتف',
+    });
+  });
+  $('#lockOtpResend')?.addEventListener('click', () => {
+    const request = lockRequest;
+    if (request?.mode !== 'otp' || !request.phone) return;
+    request.code = adminTempCode();
+    request.codeExpiresAt = Date.now() + ADMIN_OTP_TTL;
+    request.otpAttempts = 0;
+    renderLockScreen();
+    $('#lockWhatsAppSend')?.click();
   });
   $('#lockBack')?.addEventListener('click', () => openGate('login'));
 
