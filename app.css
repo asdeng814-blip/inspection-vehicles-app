@@ -1357,6 +1357,9 @@ body[data-can-import="0"] .import-steps{display:none}
 .lock-pass{position:relative;width:100%}
 .lock-pass[hidden]{display:none}
 .lock-pass input{padding-inline-end:44px}
+.lock-phone{width:100%}
+.lock-phone[hidden]{display:none}
+.lock-phone input{letter-spacing:normal;direction:ltr;text-align:center}
 .lock-eye{
   position:absolute;inset-inline-end:7px;top:50%;transform:translateY(-50%);
   width:32px;height:32px;border:0;border-radius:9px;background:transparent;
